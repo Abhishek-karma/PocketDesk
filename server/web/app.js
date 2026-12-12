@@ -1,79 +1,283 @@
+"use strict";
+
+const TOKEN_KEY = "pocketdesk.token";
+const DEVICE_KEY = "pocketdesk.device";
+const SETTINGS_KEYS = ["sensitivity", "scrollSpeed", "naturalScroll", "haptics"];
+
 const params = new URLSearchParams(location.search);
-const code = params.get("code") || "";
-const fingerprint = params.get("fp") || "";
+let qrCode = params.get("code") || "";
+const qrFingerprint = params.get("fp") || "";
 
-const fpEl = document.getElementById("fp");
-const verifiedEl = document.getElementById("verified");
-const deviceEl = document.getElementById("device");
-const pairBtn = document.getElementById("pairBtn");
-const statusEl = document.getElementById("status");
-const connectedEl = document.getElementById("connected");
-const connectionEl = document.getElementById("connection");
-const rttEl = document.getElementById("rtt");
+const elements = {
+  connection: document.getElementById("connection"),
+  rtt: document.getElementById("rtt"),
+  pairSection: document.getElementById("pairSection"),
+  pairHint: document.getElementById("pairHint"),
+  fingerprint: document.getElementById("fingerprint"),
+  verified: document.getElementById("verified"),
+  device: document.getElementById("device"),
+  pairButton: document.getElementById("pairButton"),
+  pairStatus: document.getElementById("pairStatus"),
+  connectedSection: document.getElementById("connectedSection"),
+  touchpad: document.getElementById("touchpad"),
+  textInput: document.getElementById("textInput"),
+  shortcuts: document.getElementById("shortcuts"),
+  keybar: document.getElementById("keybar"),
+  sensitivity: document.getElementById("sensitivity"),
+  sensitivityValue: document.getElementById("sensitivityValue"),
+  scrollSpeed: document.getElementById("scrollSpeed"),
+  scrollSpeedValue: document.getElementById("scrollSpeedValue"),
+  naturalScroll: document.getElementById("naturalScroll"),
+  haptics: document.getElementById("haptics"),
+  forgetButton: document.getElementById("forgetButton"),
+};
 
-fpEl.textContent = fingerprint || "not supplied";
+const defaults = {
+  sensitivity: 1.0,
+  scrollSpeed: 1.0,
+  naturalScroll: true,
+  haptics: true,
+};
+const settings = { ...defaults };
 
-function refreshButton() {
-  pairBtn.disabled = !verifiedEl.checked || !code;
+let client = null;
+let keyboard = null;
+let ready = false;
+let connectedLabel = "connected";
+
+function haptic(ms = 8) {
+  if (settings.haptics && navigator.vibrate) navigator.vibrate(ms);
 }
-verifiedEl.addEventListener("change", refreshButton);
-refreshButton();
 
-pairBtn.addEventListener("click", async () => {
-  const device = deviceEl.value.trim() || "This browser";
-  pairBtn.disabled = true;
-  statusEl.textContent = "Pairing…";
-  try {
-    const response = await fetch("/pair", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ code, device }),
-    });
-    const body = await response.json();
-    if (!response.ok) {
-      statusEl.textContent = body.msg || "Pairing failed";
-      refreshButton();
-      return;
-    }
-    localStorage.setItem("pocketdesk.token", body.token);
-    localStorage.setItem("pocketdesk.device", device);
-    history.replaceState(null, "", location.pathname);
-    statusEl.textContent = "Paired";
-    connect(body.token, device);
-  } catch (error) {
-    statusEl.textContent = "PC not reachable — are both devices on the same Wi-Fi?";
-    refreshButton();
+function setStatus(text) {
+  elements.connection.textContent = text;
+}
+
+function setRtt(milliseconds) {
+  if (milliseconds === null || milliseconds === undefined) {
+    elements.rtt.textContent = "— ms";
+    elements.rtt.classList.remove("poor");
+    return;
   }
+  elements.rtt.textContent = `${milliseconds} ms`;
+  elements.rtt.classList.toggle("poor", milliseconds > 300);
+}
+
+function setPairStatus(text) {
+  elements.pairStatus.textContent = text;
+}
+
+function showPairing(hint) {
+  elements.pairSection.hidden = false;
+  elements.connectedSection.hidden = true;
+  if (hint) elements.pairHint.textContent = hint;
+  refreshPairButton();
+}
+
+function showControls() {
+  elements.pairSection.hidden = true;
+  elements.connectedSection.hidden = false;
+}
+
+function setReady(value) {
+  ready = value;
+  elements.connectedSection.classList.toggle("offline", !value);
+  elements.textInput.disabled = !value;
+  if (!value) {
+    if (keyboard) keyboard.clearText();
+    setRtt(null);
+  }
+}
+
+function refreshPairButton() {
+  elements.pairButton.disabled = !qrCode || !elements.verified.checked;
+}
+
+function loadSettings() {
+  for (const key of SETTINGS_KEYS) {
+    const stored = localStorage.getItem(`pocketdesk.${key}`);
+    if (stored === null) continue;
+    if (typeof defaults[key] === "boolean") {
+      settings[key] = stored === "true";
+    } else {
+      const number = Number(stored);
+      if (Number.isFinite(number)) settings[key] = number;
+    }
+  }
+  elements.sensitivity.value = String(settings.sensitivity);
+  elements.scrollSpeed.value = String(settings.scrollSpeed);
+  elements.naturalScroll.checked = settings.naturalScroll;
+  elements.haptics.checked = settings.haptics;
+  updateSettingLabels();
+}
+
+function saveSetting(key) {
+  localStorage.setItem(`pocketdesk.${key}`, String(settings[key]));
+}
+
+function updateSettingLabels() {
+  elements.sensitivityValue.textContent = `${settings.sensitivity.toFixed(1)}×`;
+  elements.scrollSpeedValue.textContent = `${settings.scrollSpeed.toFixed(1)}×`;
+}
+
+function startClient(token, device) {
+  if (client) client.stop();
+  setReady(false);
+  setStatus("connecting…");
+  setPairStatus("");
+  client = new DeskSocket({
+    onStatus: (text) => setStatus(text),
+    onHello: (message) => {
+      setReady(true);
+      showControls();
+      connectedLabel = `connected to ${message.server}`;
+      setStatus(connectedLabel);
+    },
+    onRtt: setRtt,
+    onDisconnect: () => {
+      setReady(false);
+      setStatus("disconnected");
+    },
+    onAuthFailed: () => {
+      localStorage.removeItem(TOKEN_KEY);
+      localStorage.removeItem(DEVICE_KEY);
+      if (client) client.stop();
+      showPairing("Device revoked or not paired. Scan the QR code on the PC again.");
+      setStatus("not connected");
+    },
+    onFatal: (message) => {
+      if (client) client.stop();
+      showPairing(
+        `Server rejected this client (${message.code}). Update and try again.`
+      );
+      setStatus("not connected");
+    },
+    onError: (message) => {
+      if (message.code === "rate_limited") {
+        setStatus("busy — messages throttled");
+        setTimeout(() => {
+          if (ready) setStatus(connectedLabel);
+        }, 1500);
+      } else {
+        setStatus(`error: ${message.code}`);
+      }
+    },
+  });
+  client.connect(token, device);
+}
+
+function pair() {
+  const device = elements.device.value.trim() || "This browser";
+  elements.pairButton.disabled = true;
+  setPairStatus("Pairing…");
+  fetch("/pair", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code: qrCode, device }),
+  })
+    .then(async (response) => {
+      let body = {};
+      try {
+        body = await response.json();
+      } catch (error) {
+        body = {};
+      }
+      if (!response.ok) {
+        setPairStatus(body.msg || "Pairing failed");
+        return;
+      }
+      localStorage.setItem(TOKEN_KEY, body.token);
+      localStorage.setItem(DEVICE_KEY, device);
+      qrCode = "";
+      history.replaceState(null, "", location.pathname);
+      showControls();
+      startClient(body.token, device);
+    })
+    .catch(() => {
+      setPairStatus("PC not reachable — are both devices on the same Wi-Fi?");
+    })
+    .finally(() => refreshPairButton());
+}
+
+function setupMouseButtons() {
+  for (const button of document.querySelectorAll("[data-button]")) {
+    button.addEventListener("click", () => {
+      if (!ready) return;
+      client.send({ t: "click", b: button.dataset.button, n: 1 });
+      haptic();
+    });
+  }
+}
+
+function setupSettings() {
+  elements.sensitivity.addEventListener("input", () => {
+    settings.sensitivity = Number(elements.sensitivity.value);
+    updateSettingLabels();
+    saveSetting("sensitivity");
+  });
+  elements.scrollSpeed.addEventListener("input", () => {
+    settings.scrollSpeed = Number(elements.scrollSpeed.value);
+    updateSettingLabels();
+    saveSetting("scrollSpeed");
+  });
+  elements.naturalScroll.addEventListener("change", () => {
+    settings.naturalScroll = elements.naturalScroll.checked;
+    saveSetting("naturalScroll");
+  });
+  elements.haptics.addEventListener("change", () => {
+    settings.haptics = elements.haptics.checked;
+    saveSetting("haptics");
+  });
+  elements.forgetButton.addEventListener("click", () => {
+    if (client) client.stop();
+    client = null;
+    setReady(false);
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(DEVICE_KEY);
+    history.replaceState(null, "", location.pathname);
+    showPairing("Forget this PC. Scan the QR code on the PC to pair again.");
+    setStatus("not connected");
+  });
+}
+
+function setupTouchpad() {
+  new Touchpad(elements.touchpad, {
+    send: (message) => Boolean(client && client.send(message)),
+    getSettings: () => settings,
+    haptic,
+  });
+}
+
+function init() {
+  loadSettings();
+  setupMouseButtons();
+  setupSettings();
+  setupTouchpad();
+  keyboard = initKeyboard({
+    elements,
+    send: (message) => Boolean(client && client.send(message)),
+    isReady: () => ready,
+    haptic,
+  });
+  elements.fingerprint.textContent = qrFingerprint || "not supplied";
+  elements.verified.addEventListener("change", refreshPairButton);
+  elements.pairButton.addEventListener("click", pair);
+
+  const token = localStorage.getItem(TOKEN_KEY);
+  const device = localStorage.getItem(DEVICE_KEY) || "This browser";
+  if (qrCode) {
+    showPairing("Compare the fingerprint, tick the box, then pair.");
+  } else if (token) {
+    showControls();
+    startClient(token, device);
+  } else {
+    showPairing("Scan the QR code shown on the PC to pair.");
+  }
+  refreshPairButton();
+}
+
+window.addEventListener("beforeunload", () => {
+  if (client) client.stop();
 });
 
-function connect(token, device) {
-  const scheme = location.protocol === "https:" ? "wss:" : "ws:";
-  const socket = new WebSocket(`${scheme}//${location.host}/ws`);
-
-  socket.addEventListener("open", () => {
-    socket.send(JSON.stringify({ t: "hello", v: 1, token, device }));
-  });
-
-  socket.addEventListener("message", (event) => {
-    if (typeof event.data !== "string") return;
-    const message = JSON.parse(event.data);
-    if (message.t === "hello_ok") {
-      connectedEl.hidden = false;
-      connectionEl.textContent = `connected to ${message.server}`;
-    } else if (message.t === "pong") {
-      rttEl.textContent = String(Date.now() - message.n);
-    } else if (message.t === "error") {
-      connectionEl.textContent = `error: ${message.code}`;
-    }
-  });
-
-  socket.addEventListener("close", () => {
-    connectionEl.textContent = "disconnected";
-  });
-
-  setInterval(() => {
-    if (socket.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify({ t: "ping", n: Date.now() }));
-    }
-  }, 5000);
-}
+init();

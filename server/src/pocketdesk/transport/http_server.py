@@ -63,7 +63,13 @@ def create_app(ctx: HttpContext) -> web.Application:
 
     async def asset(request: web.Request) -> web.StreamResponse:
         name = request.match_info["name"]
-        if name not in {"app.js", "style.css"}:
+        if name not in {
+            "app.js",
+            "protocol.js",
+            "touchpad.js",
+            "keyboard.js",
+            "style.css",
+        }:
             return _error_response(404, "bad_message", "not found")
         return web.FileResponse(ctx.web_dir / name)
 
@@ -91,8 +97,12 @@ def create_app(ctx: HttpContext) -> web.Application:
         LOGGER.info("device paired device=%s ip=%s", device, peer)
         return web.json_response({"token": token})
 
+    async def favicon(request: web.Request) -> web.StreamResponse:
+        return web.Response(status=204)
+
     app.router.add_get("/", index)
     app.router.add_post("/pair", pair)
     app.router.add_get("/ws", ctx.ws_server.handle)
+    app.router.add_get("/favicon.ico", favicon)
     app.router.add_get("/{name}", asset)
     return app

@@ -13,7 +13,9 @@ import pytest
 from aiohttp import ClientSession, WSMsgType
 
 from pocketdesk.app import PocketDeskServer
+from pocketdesk.clock import FakeClock
 from pocketdesk.config import Settings
+from pocketdesk.input.base import Injectors
 from pocketdesk.transport.discovery import Discovery
 from pocketdesk.transport.ws_server import is_private_ip
 
@@ -29,9 +31,12 @@ def make_server(
         server_name="TEST-PC",
         pairing_global_rate_per_min=1000,
     )
+    kwargs.setdefault("injectors", Injectors())
     return PocketDeskServer(
-        settings, web_dir=Path(__file__).parents[1] / "web", **kwargs
-    )  # type: ignore[arg-type]
+        settings,
+        web_dir=Path(__file__).parents[1] / "web",
+        **kwargs,  # type: ignore[arg-type]
+    )
 
 
 @pytest.fixture
@@ -316,9 +321,149 @@ async def test_no_private_interface_refuses_start(
     monkeypatch.setattr("pocketdesk.app.private_addresses", lambda: ())
     monkeypatch.setattr(PocketDeskServer, "show_qr", lambda self: None)
     settings = Settings(config_dir=tmp_path, port=0, server_name="TEST-PC")
-    instance = PocketDeskServer(settings, web_dir=Path(__file__).parents[1] / "web")
+    instance = PocketDeskServer(
+        settings,
+        injectors=Injectors(),
+        web_dir=Path(__file__).parents[1] / "web",
+    )
     with pytest.raises(RuntimeError, match="no private LAN interface"):
         await instance.start()
+
+
+async def test_bad_key_is_rejected(
+    client: ClientSession, server: PocketDeskServer
+) -> None:
+    token = await pair_token(client, server)
+    ws, _ = await auth_ws(client, server, token)
+    await ws.send_str(json.dumps({"t": "key", "k": "powershell", "a": "press"}))
+    assert (await ws.receive_json())["code"] == "bad_key"
+
+    await ws.send_str(json.dumps({"t": "ping", "n": 11}))
+    assert await ws.receive_json() == {"t": "pong", "n": 11}
+    await ws.close()
+
+
+async def test_media_is_forbidden_without_cap(
+    client: ClientSession, server: PocketDeskServer
+) -> None:
+    token = await pair_token(client, server)
+    ws, reply = await auth_ws(client, server, token)
+    assert "media" not in reply["caps"]
+    await ws.send_str(json.dumps({"t": "media", "a": "playpause"}))
+    assert (await ws.receive_json())["code"] == "forbidden"
+    await ws.close()
+
+
+async def test_typed_text_is_not_logged(
+    client: ClientSession,
+    server: PocketDeskServer,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    token = await pair_token(client, server)
+    ws, _ = await auth_ws(client, server, token)
+    canary = "CANARY-ñ-😀"
+    with caplog.at_level(logging.INFO):
+        await ws.send_str(json.dumps({"t": "text", "s": canary}))
+        await ws.send_str(json.dumps({"t": "ping", "n": 12}))
+        assert await ws.receive_json() == {"t": "pong", "n": 12}
+    assert canary not in caplog.text
+    await ws.close()
+
+
+async def test_move_coalescing_keeps_total_delta(
+    client: ClientSession, server: PocketDeskServer
+) -> None:
+    token = await pair_token(client, server)
+    ws, _ = await auth_ws(client, server, token)
+    for dx, dy in ((1, 2), (3, 4), (-1, 0)):
+        await ws.send_str(json.dumps({"t": "move", "dx": dx, "dy": dy}))
+    await asyncio.sleep(0.03)
+    moves = [call for call in server.injectors.mouse.calls if call[0] == "move"]
+    assert sum(call[1] for call in moves) == 3
+    assert sum(call[2] for call in moves) == 6
+    await ws.close()
+
+
+async def test_text_rate_limit_reports_and_keeps_socket(
+    client: ClientSession, server: PocketDeskServer
+) -> None:
+    token = await pair_token(client, server)
+    ws, _ = await auth_ws(client, server, token)
+    for _ in range(21):
+        await ws.send_str(json.dumps({"t": "text", "s": "a"}))
+    assert (await ws.receive_json())["code"] == "rate_limited"
+
+    await ws.send_str(json.dumps({"t": "ping", "n": 13}))
+    assert await ws.receive_json() == {"t": "pong", "n": 13}
+    await ws.close()
+
+
+async def test_hotkey_rate_limit_reports(
+    client: ClientSession, server: PocketDeskServer
+) -> None:
+    token = await pair_token(client, server)
+    ws, _ = await auth_ws(client, server, token)
+    for _ in range(11):
+        await ws.send_str(json.dumps({"t": "hotkey", "keys": ["ctrl", "c"]}))
+    assert (await ws.receive_json())["code"] == "rate_limited"
+
+    await ws.send_str(json.dumps({"t": "ping", "n": 14}))
+    assert await ws.receive_json() == {"t": "pong", "n": 14}
+    await ws.close()
+
+
+async def test_web_client_assets_are_served(
+    client: ClientSession, server: PocketDeskServer
+) -> None:
+    for path in (
+        "/",
+        "/app.js",
+        "/protocol.js",
+        "/touchpad.js",
+        "/keyboard.js",
+        "/style.css",
+    ):
+        response = await client.get(url(server, path), ssl=False)
+        assert response.status == 200, path
+        response.close()
+
+    index = await client.get(url(server, "/"), ssl=False)
+    assert index.headers["X-Content-Type-Options"] == "nosniff"
+    assert "default-src" in index.headers["Content-Security-Policy"]
+    body = await index.text()
+    assert "touchpad" in body
+    index.close()
+
+
+async def test_pointer_rate_limit_closes_after_abuse(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, client: ClientSession
+) -> None:
+    clock = FakeClock()
+    instance = make_server(tmp_path, monkeypatch, clock=clock)
+    await instance.start()
+    try:
+        token = await pair_token(client, instance)
+        ws, _ = await auth_ws(client, instance, token)
+        for window in range(3):
+            for _ in range(201):
+                await ws.send_str(json.dumps({"t": "move", "dx": 1, "dy": 0}))
+            message = await asyncio.wait_for(ws.receive(), timeout=1.0)
+            assert message.type is WSMsgType.TEXT
+            assert json.loads(message.data)["code"] == "rate_limited"
+
+            if window < 2:
+                await ws.send_str(json.dumps({"t": "ping", "n": window}))
+                while True:
+                    reply = await ws.receive_json()
+                    if reply.get("t") == "pong":
+                        break
+                clock.advance(1.5)
+            else:
+                close = await asyncio.wait_for(ws.receive(), timeout=1.0)
+                assert close.type is WSMsgType.CLOSE
+                assert close.data == 4413
+    finally:
+        await instance.stop()
 
 
 @pytest.mark.parametrize(

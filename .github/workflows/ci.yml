@@ -23,6 +23,12 @@ jobs:
         run: ruff check .
       - name: Type check
         run: mypy src
+      - name: Web client syntax
+        run: |
+          node --check web/protocol.js
+          node --check web/touchpad.js
+          node --check web/keyboard.js
+          node --check web/app.js
       - name: Test
         run: pytest
       - name: Audit dependencies

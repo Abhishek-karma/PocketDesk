@@ -8,9 +8,11 @@ import platform
 from typing import TYPE_CHECKING, Literal
 
 from aiohttp import WSMsgType, web
+from pydantic import BaseModel
 
 from pocketdesk.auth.tokens import TokenStore
 from pocketdesk.clock import Clock
+from pocketdesk.input.coalesce import MoveAccumulator
 from pocketdesk.network import is_lan_address
 from pocketdesk.protocol.codec import (
     FILE_CHUNK,
@@ -42,6 +44,7 @@ from pocketdesk.protocol.messages import (
     error,
     parse_client_message,
 )
+from pocketdesk.transport.rate_limit import RateLimiter
 
 if TYPE_CHECKING:
     from pocketdesk.config import Settings
@@ -116,6 +119,8 @@ class WebSocketServer:
         digest: str | None = None
         held_buttons: set[str] = set()
         held_keys: set[str] = set()
+        moves = MoveAccumulator(self.injectors.mouse.move)
+        limiter = RateLimiter(self.clock)
 
         hello_handle = loop.call_later(
             self.hello_timeout,
@@ -160,7 +165,36 @@ class WebSocketServer:
                                 hello_handle.cancel()
                                 self._connections.setdefault(digest, set()).add(ws)
                         continue
-                    await self._dispatch(ws, parsed, held_buttons, held_keys)
+
+                    message_type = str(getattr(parsed, "t", ""))
+                    decision = limiter.check(message_type)
+                    if decision.close:
+                        if decision.emit_error:
+                            await ws.send_str(
+                                encode_message(
+                                    error("rate_limited", "too many messages")
+                                )
+                            )
+                        await self._close(ws, 4413)
+                        break
+                    if not decision.allowed:
+                        if decision.emit_error:
+                            await ws.send_str(
+                                encode_message(
+                                    error("rate_limited", "too many messages")
+                                )
+                            )
+                        continue
+                    try:
+                        await self._dispatch(ws, parsed, held_buttons, held_keys, moves)
+                    except Exception:
+                        LOGGER.exception("input injection failed")
+                        if not ws.closed:
+                            await ws.send_str(
+                                encode_message(
+                                    error("internal", "input injection failed")
+                                )
+                            )
 
                 elif msg.type is WSMsgType.BINARY:
                     if not authenticated:
@@ -191,10 +225,20 @@ class WebSocketServer:
             idle_handle.cancel()
             if digest is not None:
                 self._connections.get(digest, set()).discard(ws)
+            try:
+                moves.flush()
+            except Exception:
+                LOGGER.exception("mouse move injection failed")
             for button in held_buttons:
-                self.injectors.mouse.up(button)
+                try:
+                    self.injectors.mouse.up(button)
+                except Exception:
+                    LOGGER.exception("mouse release failed")
             for key in held_keys:
-                self.injectors.keyboard.key(key, "up")
+                try:
+                    self.injectors.keyboard.key(key, "up")
+                except Exception:
+                    LOGGER.exception("key release failed")
 
         return ws
 
@@ -228,18 +272,22 @@ class WebSocketServer:
     async def _dispatch(
         self,
         ws: web.WebSocketResponse,
-        message: object,
+        message: BaseModel,
         held_buttons: set[str],
         held_keys: set[str],
+        moves: MoveAccumulator,
     ) -> None:
         mouse = self.injectors.mouse
         keyboard = self.injectors.keyboard
         media = self.injectors.media
 
+        if not isinstance(message, Move):
+            moves.flush()
+
         if isinstance(message, Ping):
             await ws.send_str(encode_message(Pong(n=message.n)))
         elif isinstance(message, Move):
-            mouse.move(message.dx, message.dy)
+            moves.add(message.dx, message.dy)
         elif isinstance(message, Click):
             mouse.click(message.b, message.n)
         elif isinstance(message, Down):
@@ -267,9 +315,19 @@ class WebSocketServer:
         elif isinstance(message, Hotkey):
             keyboard.hotkey(message.keys)
         elif isinstance(message, Media):
-            media.media(message.a)
+            if "media" not in self.capabilities:
+                await ws.send_str(
+                    encode_message(error("forbidden", "media controls are disabled"))
+                )
+            else:
+                media.media(message.a)
         elif isinstance(message, Present):
-            media.present(message.a)
+            if "media" not in self.capabilities:
+                await ws.send_str(
+                    encode_message(error("forbidden", "media controls are disabled"))
+                )
+            else:
+                media.present(message.a)
         elif isinstance(message, System):
             if "system" not in self.capabilities:
                 await ws.send_str(

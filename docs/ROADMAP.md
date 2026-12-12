@@ -20,11 +20,11 @@ Work top to bottom. Tick a box **in the same commit** as the work. Do not start 
 **Done when:** a Python test client can pair, connect, ping, and is rejected in every tagged M1 failure case; logs contain no token or code.
 
 ## Milestone 2 — Mouse & keyboard
-- [ ] `input/mouse.py`, `input/keyboard.py` with allowlist + Unicode injection
-- [ ] Move coalescing (~8 ms), per-bucket rate limiting
-- [ ] Minimal web client (`server/web/`): touchpad area, buttons, text box, special-key bar, RTT indicator
-- [ ] Web client pairing/verification flow and token storage
-- [ ] Security tests **6, 15 (pointer/text/hotkey), 18 (typed text)** from `SECURITY.md` §12
+- [x] `input/mouse.py`, `input/keyboard.py` with allowlist + Unicode injection
+- [x] Move coalescing (~8 ms), per-bucket rate limiting
+- [x] Minimal web client (`server/web/`): touchpad area, buttons, text box, special-key bar, RTT indicator
+- [x] Web client pairing/verification flow and token storage
+- [x] Security tests **6, 15 (pointer/text/hotkey), 18 (typed text)** from `SECURITY.md` §12
 **Done when:** from a phone browser you can verify the fingerprint, pair, move the cursor, click, scroll, and type Unicode text. (F1–F3)
 
 ## Milestone 3 — Screen view

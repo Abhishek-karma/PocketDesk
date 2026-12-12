@@ -349,10 +349,10 @@ ClientMessage = Annotated[
     | FileCancel,
     Field(discriminator="t"),
 ]
-_ADAPTER: TypeAdapter[object] = TypeAdapter(ClientMessage)
+_ADAPTER: TypeAdapter[ClientMessage] = TypeAdapter(ClientMessage)
 
 
-def parse_client_message(raw: str | bytes) -> object:
+def parse_client_message(raw: str | bytes) -> BaseModel:
     """Parse and validate one text frame, or raise :class:`ProtocolError`."""
     if isinstance(raw, bytes):
         try:

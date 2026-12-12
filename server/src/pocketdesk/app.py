@@ -13,6 +13,7 @@ from pocketdesk.auth.tokens import TokenStore
 from pocketdesk.clock import Clock, SystemClock
 from pocketdesk.config import Settings
 from pocketdesk.input.base import Injectors
+from pocketdesk.input.factory import build_injectors
 from pocketdesk.network import pick_qr_address
 from pocketdesk.transport.discovery import Discovery
 from pocketdesk.transport.http_server import HttpContext, create_app
@@ -21,8 +22,8 @@ from pocketdesk.ui.qr import qr_ascii, qr_png
 
 LOGGER = logging.getLogger("pocketdesk.app")
 # Only advertise features the current build can route. Screen arrives in M3,
-# gamepad and files in M5, and system is conditional on the PC setting.
-BASE_CAPS: tuple[str, ...] = ("mouse", "keyboard", "media")
+# media/system in M4, gamepad and files in M5.
+BASE_CAPS: tuple[str, ...] = ("mouse", "keyboard")
 
 
 class PocketDeskServer:
@@ -39,7 +40,7 @@ class PocketDeskServer:
     ) -> None:
         self.settings = settings
         self.clock: Clock = clock or SystemClock()
-        self.injectors = injectors or Injectors()
+        self.injectors = injectors if injectors is not None else build_injectors()
         self.web_dir = web_dir or Path(__file__).parents[2] / "web"
         self.addresses = private_addresses()
         self.tls = load_or_create(
@@ -48,9 +49,8 @@ class PocketDeskServer:
         self.tokens = TokenStore(settings.config_dir / "tokens.json", self.clock)
         self.pairing = PairingManager(settings, self.clock)
 
+        # Media/system caps are added in M4 when those injectors are real.
         caps = list(BASE_CAPS)
-        if settings.allow_system_actions:
-            caps.append("system")
         self.ws_server = WebSocketServer(
             settings,
             self.tokens,

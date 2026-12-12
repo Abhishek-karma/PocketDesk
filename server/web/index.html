@@ -2,27 +2,113 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>PocketDesk pairing</title>
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#11151c" />
+    <title>PocketDesk</title>
     <link rel="stylesheet" href="/style.css" />
   </head>
   <body>
     <main>
-      <h1>PocketDesk</h1>
-      <section id="pair">
-        <p>Certificate fingerprint (compare with the browser's certificate details):</p>
-        <code id="fp">not supplied</code>
-        <label><input type="checkbox" id="verified" /> I verified this fingerprint</label>
-        <label>Device name <input id="device" value="This browser" maxlength="64" /></label>
-        <button id="pairBtn" disabled>Pair</button>
-        <p id="status" role="status"></p>
+      <header class="statusbar">
+        <span id="connection" aria-live="polite">not connected</span>
+        <span id="rtt">— ms</span>
+      </header>
+
+      <section id="pairSection">
+        <h1>PocketDesk</h1>
+        <p id="pairHint">Scan the QR code shown on the PC to pair.</p>
+        <p class="muted">
+          Certificate fingerprint (compare with the browser's certificate
+          details):
+        </p>
+        <code id="fingerprint">not supplied</code>
+        <label class="check">
+          <input type="checkbox" id="verified" />
+          I verified this fingerprint
+        </label>
+        <label class="field">
+          Device name
+          <input id="device" value="This browser" maxlength="64" />
+        </label>
+        <button id="pairButton" class="primary" disabled>Pair</button>
+        <p id="pairStatus" class="status" role="status"></p>
       </section>
-      <section id="connected" hidden>
-        <h2>Connected</h2>
-        <p>Status: <span id="connection">connecting…</span></p>
-        <p>Latency: <span id="rtt">—</span> ms</p>
+
+      <section id="connectedSection" hidden>
+        <div id="touchpad" class="touchpad" aria-label="Touchpad">
+          <span>drag to move · tap to click · two fingers to scroll</span>
+        </div>
+
+        <div class="mouse-row">
+          <button type="button" data-button="left">Left</button>
+          <button type="button" data-button="middle">Middle</button>
+          <button type="button" data-button="right">Right</button>
+        </div>
+
+        <label class="field text-field">
+          Keyboard
+          <input
+            id="textInput"
+            type="text"
+            inputmode="text"
+            placeholder="Tap here to type on the PC"
+            autocomplete="off"
+            autocapitalize="off"
+            autocorrect="off"
+            spellcheck="false"
+            disabled
+          />
+        </label>
+
+        <div id="shortcuts" class="shortcuts" aria-label="Shortcuts"></div>
+        <div id="keybar" class="keybar" aria-label="Special keys"></div>
+
+        <details class="settings">
+          <summary>Settings</summary>
+          <label class="range">
+            Pointer speed
+            <input
+              id="sensitivity"
+              type="range"
+              min="0.5"
+              max="3"
+              step="0.1"
+              value="1"
+            />
+            <span id="sensitivityValue">1.0×</span>
+          </label>
+          <label class="range">
+            Scroll speed
+            <input
+              id="scrollSpeed"
+              type="range"
+              min="0.5"
+              max="3"
+              step="0.1"
+              value="1"
+            />
+            <span id="scrollSpeedValue">1.0×</span>
+          </label>
+          <label class="check">
+            <input type="checkbox" id="naturalScroll" checked />
+            Natural scrolling
+          </label>
+          <label class="check">
+            <input type="checkbox" id="haptics" checked />
+            Haptics
+          </label>
+          <button id="forgetButton" type="button" class="secondary">
+            Forget this PC
+          </button>
+        </details>
       </section>
     </main>
+    <script src="/protocol.js"></script>
+    <script src="/touchpad.js"></script>
+    <script src="/keyboard.js"></script>
     <script src="/app.js"></script>
   </body>
 </html>

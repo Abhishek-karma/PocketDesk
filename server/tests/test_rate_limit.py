@@ -1,0 +1,65 @@
+"""Unit tests for per-connection token buckets."""
+
+from __future__ import annotations
+
+from pocketdesk.clock import FakeClock
+from pocketdesk.transport.rate_limit import (
+    GAMEPAD,
+    OTHER,
+    POINTER,
+    TEXT,
+    RateLimiter,
+)
+
+
+def test_pointer_bucket_reports_once_per_window() -> None:
+    clock = FakeClock()
+    limiter = RateLimiter(clock)
+
+    assert all(limiter.check("move").allowed for _ in range(200))
+    first = limiter.check("move")
+    assert not first.allowed
+    assert first.emit_error
+    assert not first.close
+    assert not limiter.check("move").emit_error
+
+    clock.advance(1.0)
+    assert limiter.check("move").allowed
+
+
+def test_three_violation_windows_close() -> None:
+    clock = FakeClock()
+    limiter = RateLimiter(clock)
+
+    decisions = []
+    for _ in range(3):
+        for _ in range(201):
+            decision = limiter.check("move")
+        decisions.append(decision)
+        clock.advance(1.5)
+
+    assert decisions[0].emit_error and not decisions[0].close
+    assert decisions[1].emit_error and not decisions[1].close
+    assert decisions[2].close and decisions[2].emit_error
+
+
+def test_text_and_hotkey_buckets() -> None:
+    clock = FakeClock()
+    limiter = RateLimiter(clock)
+
+    assert all(limiter.check("text").allowed for _ in range(20))
+    assert not limiter.check("text").allowed
+
+    clock.advance(1.0)
+    assert all(limiter.check("hotkey").allowed for _ in range(10))
+    assert not limiter.check("hotkey").allowed
+
+
+def test_bucket_mapping() -> None:
+    limiter = RateLimiter(FakeClock())
+    assert limiter.bucket_for("move") == POINTER
+    assert limiter.bucket_for("pad") == GAMEPAD
+    assert limiter.bucket_for("key") == TEXT
+    assert limiter.bucket_for("ping") == OTHER
+    assert limiter.bucket_for("media") == OTHER
+    assert limiter.bucket_for("nonsense") == OTHER
