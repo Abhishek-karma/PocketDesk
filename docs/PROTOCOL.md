@@ -70,6 +70,7 @@ HTTP errors use the same envelope as WS errors:
 | 401 | `auth_failed` | Wrong, expired, already-used code, or bad `code` length |
 | 429 | `rate_limited` | IP lockout or global rate limit exceeded |
 | 500 | `internal` | Unexpected server error |
+| 503 | `not_available` | Server is paused (panic or tray pause) |
 
 ## 3. Handshake, keepalive, close
 
@@ -84,6 +85,7 @@ Server → client:
 ```
 - `os` ∈ `windows | macos | linux`.
 - `caps` reflects **what is actually usable right now**: omit `screen` when capture is unavailable and `system` unless `allow_system_actions` is enabled on the PC. `mouse`, `keyboard`, `media`, `files` are always present when the server is healthy.
+- The server may push `{"t":"caps","caps":[...]}` when the usable feature set changes while connected (for example after enabling system actions in the tray). Clients must update their UI from it. This message is additive to v1.
 - `device`: 1–64 characters after trimming. It is used for display and logging; the authoritative stored name is the one from `/pair`. A mismatch is not an auth failure.
 - Before a valid `hello`, the server sends **nothing** to the socket and processes no other message.
 - Failure: `{"t":"error","code":"auth_failed","msg":"..."}` then close **4401**.

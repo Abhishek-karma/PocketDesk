@@ -24,6 +24,7 @@ class HttpContext:
     tokens: TokenStore
     ws_server: WebSocketServer
     web_dir: Path
+    is_paused: Callable[[], bool]
 
 
 def _error_response(status: int, code: str, msg: str) -> web.Response:
@@ -76,6 +77,8 @@ def create_app(ctx: HttpContext) -> web.Application:
 
     async def pair(request: web.Request) -> web.Response:
         peer = request.remote or ""
+        if ctx.is_paused():
+            return _error_response(503, "not_available", "server is paused")
         try:
             payload = await request.json()
         except (ValueError, TypeError, web.HTTPException):

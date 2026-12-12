@@ -242,6 +242,11 @@ class Pong(_Model):
     n: int
 
 
+class Caps(_Model):
+    t: Literal["caps"] = "caps"
+    caps: list[str]
+
+
 class Error(_Model):
     t: Literal["error"] = "error"
     code: str

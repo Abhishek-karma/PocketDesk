@@ -15,10 +15,15 @@ def build_injectors() -> Injectors:
     if platform.system() != "Windows":
         raise RuntimeError("PocketDesk v1 input injection is Windows-only")
     from pocketdesk.input.keyboard import SendInputKeyboard
+    from pocketdesk.input.media import MediaKeys
     from pocketdesk.input.mouse import PynputMouse
 
     try:
-        injectors = Injectors(mouse=PynputMouse(), keyboard=SendInputKeyboard())
+        injectors = Injectors(
+            mouse=PynputMouse(),
+            keyboard=SendInputKeyboard(),
+            media=MediaKeys(),
+        )
     except Exception as exc:  # pragma: no cover - depends on the desktop session
         raise RuntimeError("failed to initialize Windows input injectors") from exc
     LOGGER.info("using Windows input injectors")

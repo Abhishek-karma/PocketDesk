@@ -10,19 +10,44 @@ import sys
 from pocketdesk import __version__
 from pocketdesk.app import PocketDeskServer
 from pocketdesk.config import Settings, load_settings, setup_logging
+from pocketdesk.input.hotkeys import PynputHotkeyListener
+from pocketdesk.ui.tray import Tray, TrayActions
 
 LOGGER = logging.getLogger("pocketdesk")
 
 
 async def run(settings: Settings) -> None:
-    """Start the server and run until interrupted."""
+    """Start the server, tray and panic hotkey until the tray asks to quit."""
     server = PocketDeskServer(settings)
     await server.start()
+    actions = TrayActions(
+        show_qr=server.display_qr,
+        disconnect=server.request_disconnect,
+        revoke=server.request_revoke,
+        revoke_all=server.request_revoke_all,
+        set_allow_system=server.request_set_allow_system_actions,
+        pause=server.request_pause,
+        resume=server.request_resume,
+        panic=server.request_panic,
+        quit=server.request_stop,
+    )
+    tray = Tray(server.snapshot, actions, settings.panic_hotkey)
+    server.set_notifier(tray.notify)
+    tray.start()
+    hotkey: PynputHotkeyListener | None = None
     try:
-        await asyncio.Event().wait()
+        hotkey = PynputHotkeyListener(settings.panic_hotkey, server.request_panic)
+        hotkey.start()
+    except Exception:
+        LOGGER.exception("could not register the panic hotkey")
+    try:
+        await server.wait()
     except asyncio.CancelledError:
         pass
     finally:
+        if hotkey is not None:
+            hotkey.stop()
+        tray.stop()
         await server.stop()
 
 

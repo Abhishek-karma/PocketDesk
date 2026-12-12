@@ -345,14 +345,16 @@ async def test_bad_key_is_rejected(
     await ws.close()
 
 
-async def test_media_is_forbidden_without_cap(
-    client: ClientSession, server: PocketDeskServer
-) -> None:
+async def test_media_dispatch(client: ClientSession, server: PocketDeskServer) -> None:
     token = await pair_token(client, server)
     ws, reply = await auth_ws(client, server, token)
-    assert "media" not in reply["caps"]
+    assert "media" in reply["caps"]
     await ws.send_str(json.dumps({"t": "media", "a": "playpause"}))
-    assert (await ws.receive_json())["code"] == "forbidden"
+    await ws.send_str(json.dumps({"t": "present", "a": "next"}))
+    await ws.send_str(json.dumps({"t": "ping", "n": 15}))
+    assert await ws.receive_json() == {"t": "pong", "n": 15}
+    assert ("media", "playpause") in server.injectors.media.calls
+    assert ("present", "next") in server.injectors.media.calls
     await ws.close()
 
 

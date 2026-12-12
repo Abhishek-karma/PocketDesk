@@ -40,6 +40,7 @@ class ScreenStreamer:
         send_frame: Callable[[bytes], Awaitable[None]],
         send_error: Callable[[str, str], Awaitable[None]],
         on_geometry: Callable[[tuple[int, int, int, int]], None],
+        on_stopped: Callable[[], None] | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._source = source
@@ -48,6 +49,7 @@ class ScreenStreamer:
         self._send_frame = send_frame
         self._send_error = send_error
         self._on_geometry = on_geometry
+        self._on_stopped = on_stopped
         self._clock = clock
         self._executor = ThreadPoolExecutor(
             max_workers=1, thread_name_prefix="pocketdesk-screen"
@@ -198,6 +200,11 @@ class ScreenStreamer:
         finally:
             self._active = False
             self._rect = None
+            if self._on_stopped is not None:
+                try:
+                    self._on_stopped()
+                except Exception:
+                    LOGGER.debug("screen stop callback failed", exc_info=True)
 
     def _adapt(self, now: float) -> None:
         lag = (self._last_sent - self._last_acked) & 0xFFFFFFFF

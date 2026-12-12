@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import secrets
+import threading
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
@@ -33,6 +34,7 @@ class TokenStore:
         self._path = path
         self._clock = clock
         self._records: dict[str, TokenRecord] = {}
+        self._lock = threading.RLock()
         self.revoke_hook: Callable[[str], None] | None = None
         self._load()
 
@@ -59,34 +61,42 @@ class TokenStore:
                 continue
 
     def _save(self) -> None:
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {key: asdict(record) for key, record in self._records.items()}
-        temporary = self._path.with_name(f"{self._path.name}.tmp")
-        temporary.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-        if os.name == "posix":
-            temporary.chmod(0o600)
-        os.replace(temporary, self._path)
+        with self._lock:
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            payload = {key: asdict(record) for key, record in self._records.items()}
+            temporary = self._path.with_name(f"{self._path.name}.tmp")
+            temporary.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+            if os.name == "posix":
+                temporary.chmod(0o600)
+            os.replace(temporary, self._path)
 
     def issue(self, device: str) -> str:
         """Issue a new 256-bit token; return the plaintext once."""
         token = secrets.token_urlsafe(32)
-        now = self._clock.now()
-        self._records[token_hash(token)] = TokenRecord(
-            token_hash(token), device, now, now
-        )
-        self._save()
+        with self._lock:
+            now = self._clock.now()
+            self._records[token_hash(token)] = TokenRecord(
+                token_hash(token), device, now, now
+            )
+            self._save()
         return token
+
+    def lookup(self, token: str) -> TokenRecord | None:
+        """Return a record without updating its last-seen time."""
+        with self._lock:
+            return self._records.get(token_hash(token))
 
     def verify(self, token: str) -> TokenRecord | None:
         """Return the record for a valid token, updating its last-seen time."""
         digest = token_hash(token)
-        record = self._records.get(digest)
-        if record is None:
-            return None
-        updated = replace(record, last_seen=self._clock.now())
-        self._records[digest] = updated
-        self._save()
-        return updated
+        with self._lock:
+            record = self._records.get(digest)
+            if record is None:
+                return None
+            updated = replace(record, last_seen=self._clock.now())
+            self._records[digest] = updated
+            self._save()
+            return updated
 
     def revoke(self, token: str) -> bool:
         """Revoke one token by its plaintext value."""
@@ -94,22 +104,25 @@ class TokenStore:
 
     def revoke_hash(self, digest: str) -> bool:
         """Revoke one token by its stored SHA-256 hash."""
-        existed = self._records.pop(digest, None) is not None
-        if existed:
-            self._save()
-            if self.revoke_hook is not None:
-                self.revoke_hook(digest)
-        return existed
+        with self._lock:
+            existed = self._records.pop(digest, None) is not None
+            if existed:
+                self._save()
+                if self.revoke_hook is not None:
+                    self.revoke_hook(digest)
+            return existed
 
     def revoke_all(self) -> None:
         """Revoke every device."""
-        digests = tuple(self._records)
-        self._records.clear()
-        self._save()
-        if self.revoke_hook is not None:
-            for digest in digests:
-                self.revoke_hook(digest)
+        with self._lock:
+            digests = tuple(self._records)
+            self._records.clear()
+            self._save()
+            if self.revoke_hook is not None:
+                for digest in digests:
+                    self.revoke_hook(digest)
 
     def all(self) -> tuple[TokenRecord, ...]:
         """Return a snapshot of stored records (hashes only)."""
-        return tuple(self._records.values())
+        with self._lock:
+            return tuple(self._records.values())

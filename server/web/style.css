@@ -290,6 +290,35 @@ button.secondary {
   color: var(--accent);
 }
 
+.media-row,
+.present-row,
+.system-row {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0;
+}
+
+.media-row {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.present-row {
+  grid-template-columns: repeat(5, 1fr);
+}
+
+.system-row {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.media-row button,
+.present-row button,
+.system-row button {
+  min-height: 40px;
+  padding: 6px 4px;
+  font-size: 0.78rem;
+  font-weight: 500;
+}
+
 .settings {
   margin-top: 18px;
   padding: 12px 14px;

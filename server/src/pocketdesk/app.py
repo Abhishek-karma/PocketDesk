@@ -2,31 +2,44 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import os
+import sys
+from collections.abc import Callable, Coroutine
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Final, cast
+from typing import Any, Final, cast
 
 from aiohttp import web
 
 from pocketdesk.auth.pairing import PairingManager
 from pocketdesk.auth.tls import load_or_create, private_addresses, ssl_context
-from pocketdesk.auth.tokens import TokenStore
+from pocketdesk.auth.tokens import TokenRecord, TokenStore
 from pocketdesk.clock import Clock, SystemClock
-from pocketdesk.config import Settings
+from pocketdesk.config import Settings, save_settings
 from pocketdesk.input.base import Injectors
 from pocketdesk.input.factory import build_injectors
 from pocketdesk.network import pick_qr_address
 from pocketdesk.screen.capture import ScreenSource, build_screen_source
 from pocketdesk.transport.discovery import Discovery
 from pocketdesk.transport.http_server import HttpContext, create_app
-from pocketdesk.transport.ws_server import WebSocketServer
+from pocketdesk.transport.ws_server import ClientInfo, WebSocketServer
 from pocketdesk.ui.qr import qr_ascii, qr_png
 
 LOGGER = logging.getLogger("pocketdesk.app")
-# Only advertise features the current build can route. Media/system arrive in
-# M4, gamepad and files in M5.
-BASE_CAPS: tuple[str, ...] = ("mouse", "keyboard")
+# Only advertise features the current build can route. Gamepad and files arrive
+# in M5; system is conditional on the PC setting.
+BASE_CAPS: tuple[str, ...] = ("mouse", "keyboard", "media")
 _UNSET: Final = object()
+
+
+@dataclass(frozen=True)
+class ServerSnapshot:
+    paused: bool
+    allow_system_actions: bool
+    paired: tuple[TokenRecord, ...]
+    connected: tuple[ClientInfo, ...]
 
 
 class PocketDeskServer:
@@ -43,6 +56,8 @@ class PocketDeskServer:
         screen_source: ScreenSource | None | object = _UNSET,
     ) -> None:
         self.settings = settings
+        self.allow_system_actions = settings.allow_system_actions
+        self.paused = False
         self.clock: Clock = clock or SystemClock()
         self.injectors = injectors if injectors is not None else build_injectors()
         self.screen_source: ScreenSource | None
@@ -58,10 +73,11 @@ class PocketDeskServer:
         self.tokens = TokenStore(settings.config_dir / "tokens.json", self.clock)
         self.pairing = PairingManager(settings, self.clock)
 
-        # Media/system caps are added in M4 when those injectors are real.
         caps = list(BASE_CAPS)
         if self.screen_source is not None:
             caps.append("screen")
+        if self.allow_system_actions:
+            caps.append("system")
         self.ws_server = WebSocketServer(
             settings,
             self.tokens,
@@ -73,13 +89,21 @@ class PocketDeskServer:
             idle_timeout=idle_timeout,
         )
         self.app = create_app(
-            HttpContext(self.pairing, self.tokens, self.ws_server, self.web_dir)
+            HttpContext(
+                self.pairing,
+                self.tokens,
+                self.ws_server,
+                self.web_dir,
+                is_paused=lambda: self.paused,
+            )
         )
         # Access logs would contain the QR landing URL with the pairing code.
         self.runner = web.AppRunner(self.app, access_log=None)
         self.site: web.TCPSite | None = None
         self.discovery: Discovery | None = None
         self.port = settings.port
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._stop_event = asyncio.Event()
 
     def _qr_address(self) -> str:
         return pick_qr_address(self.addresses)
@@ -95,11 +119,104 @@ class PocketDeskServer:
         image = qr_png(url, self.settings.config_dir / "pairing-qr.png")
         LOGGER.info("pairing QR written to %s", image.name)
 
+    def display_qr(self) -> None:
+        """Show the QR in the console, then open the PNG for the tray action."""
+        self.show_qr()
+        image = self.settings.config_dir / "pairing-qr.png"
+        if sys.platform == "win32" and hasattr(os, "startfile"):
+            try:
+                os.startfile(image)
+            except OSError:
+                LOGGER.debug("could not open the QR image", exc_info=True)
+
+    def snapshot(self) -> ServerSnapshot:
+        return ServerSnapshot(
+            paused=self.paused,
+            allow_system_actions=self.allow_system_actions,
+            paired=self.tokens.all(),
+            connected=self.ws_server.client_snapshot(),
+        )
+
+    def set_notifier(self, callback: Callable[[str], None]) -> None:
+        self.ws_server.on_first_connection = callback
+
+    async def pause(self) -> None:
+        if self.paused:
+            return
+        self.paused = True
+        self.ws_server.paused = True
+        LOGGER.info("server paused")
+        await self.ws_server.disconnect_all(1001)
+
+    async def resume(self) -> None:
+        if not self.paused:
+            return
+        self.paused = False
+        self.ws_server.paused = False
+        LOGGER.info("server resumed")
+
+    async def panic(self) -> None:
+        LOGGER.warning("panic: disconnecting all clients and pausing")
+        await self.pause()
+
+    async def set_allow_system_actions(self, enabled: bool) -> None:
+        if enabled == self.allow_system_actions:
+            return
+        self.allow_system_actions = enabled
+        self.settings = replace(self.settings, allow_system_actions=enabled)
+        try:
+            save_settings(self.settings)
+        except OSError:
+            LOGGER.exception("could not save settings")
+        await self.ws_server.set_capability("system", enabled)
+        LOGGER.info("system actions %s", "enabled" if enabled else "disabled")
+
+    def _schedule(self, coroutine: Coroutine[Any, Any, Any]) -> None:
+        loop = self._loop
+        if loop is None or not loop.is_running():
+            coroutine.close()
+            return
+        asyncio.run_coroutine_threadsafe(coroutine, loop)
+
+    def request_pause(self) -> None:
+        self._schedule(self.pause())
+
+    def request_resume(self) -> None:
+        self._schedule(self.resume())
+
+    def request_panic(self) -> None:
+        self._schedule(self.panic())
+
+    def request_set_allow_system_actions(self, enabled: bool) -> None:
+        self._schedule(self.set_allow_system_actions(enabled))
+
+    def request_disconnect(self, digest: str) -> None:
+        self._schedule(self.ws_server.disconnect_digest(digest))
+
+    def request_revoke(self, digest: str) -> None:
+        self.tokens.revoke_hash(digest)
+
+    def request_revoke_all(self) -> None:
+        self.tokens.revoke_all()
+
+    def request_stop(self) -> None:
+        loop = self._loop
+        if loop is not None and loop.is_running():
+            loop.call_soon_threadsafe(self._stop_event.set)
+        else:
+            self._stop_event.set()
+
+    async def wait(self) -> None:
+        await self._stop_event.wait()
+
     async def start(self) -> None:
         if not self.addresses:
             raise RuntimeError(
                 "no private LAN interface available; refusing to start (SECURITY.md §6)"
             )
+        self._loop = asyncio.get_running_loop()
+        self.ws_server.attach_loop(self._loop)
+        self._stop_event.clear()
         await self.runner.setup()
         self.site = web.TCPSite(
             self.runner,

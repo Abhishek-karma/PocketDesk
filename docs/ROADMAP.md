@@ -35,18 +35,18 @@ Work top to bottom. Tick a box **in the same commit** as the work. Do not start 
 **Done when:** F4 acceptance passes in the web client.
 
 ## Milestone 4 — Media, presentation, system, tray UI
-- [ ] `input/media.py`, presentation action mapping, opt-in system actions
-- [ ] Tray icon (status colours), device list with disconnect/revoke, "Revoke all", settings, pause/resume, panic hotkey
-- [ ] Connection notifications and "Controlled by" indicator
-- [ ] Web client media/presentation/system buttons and status indicator
-- [ ] Security tests **12, 16, 17 (UI)** from `SECURITY.md` §12
-**Done when:** F5 and F7 pass in the web client; `SECURITY.md` §5 (device trust/indicators) and §9 (panic) implemented and tested.
+- [x] `input/media.py`, presentation action mapping, opt-in system actions
+- [x] Tray icon (status colours), device list with disconnect/revoke, "Revoke all", settings, pause/resume, panic hotkey
+- [x] Connection notifications and "Controlled by" indicator
+- [x] Web client media/presentation/system buttons and status indicator
+- [x] Security tests **12, 16, 17 (UI)** from `SECURITY.md` §12
+**Done when:** F6 and F8 pass in the web client; `SECURITY.md` §5 (device trust/indicators) and §9 (panic) implemented and tested.
 
 ## Milestone 5 — File transfer
 - [ ] `files/transfer.py` with sanitizer, SHA‑256, size limit, collision handling, executable rejection
 - [ ] Web client file-picker upload UI with `file_progress`
 - [ ] Security tests **5, 9, 10, 11** from `SECURITY.md` §12
-**Done when:** F6 passes in the web client; `SECURITY.md` §8 (file safety) implemented and tested, including hostile filename and checksum cases.
+**Done when:** F5 and F7 pass in the web client; `SECURITY.md` §8 (file safety) implemented and tested, including hostile filename and checksum cases.
 
 ## Milestone 6 — Flutter app
 - [ ] Flutter project, Riverpod, `flutter_secure_storage`

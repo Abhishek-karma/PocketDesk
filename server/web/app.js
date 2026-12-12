@@ -36,6 +36,10 @@ const elements = {
   screenViewport: document.getElementById("screenViewport"),
   screenCanvas: document.getElementById("screenCanvas"),
   screenStatus: document.getElementById("screenStatus"),
+  mediaRow: document.getElementById("mediaRow"),
+  presentRow: document.getElementById("presentRow"),
+  presentStatus: document.getElementById("presentStatus"),
+  systemRow: document.getElementById("systemRow"),
 };
 
 const defaults = {
@@ -50,6 +54,7 @@ let client = null;
 let keyboard = null;
 let screenView = null;
 let ready = false;
+let caps = [];
 let connectedLabel = "connected";
 
 function haptic(ms = 8) {
@@ -93,8 +98,18 @@ function setReady(value) {
   if (!value) {
     if (keyboard) keyboard.clearText();
     if (screenView) screenView.reset();
+    elements.presentStatus.textContent = "";
     setRtt(null);
   }
+}
+
+function setCaps(next) {
+  caps = Array.isArray(next) ? next : [];
+  const hasMedia = caps.includes("media");
+  elements.mediaRow.hidden = !hasMedia;
+  elements.presentRow.hidden = !hasMedia;
+  elements.systemRow.hidden = !caps.includes("system");
+  if (!hasMedia) elements.presentStatus.textContent = "";
 }
 
 function refreshPairButton() {
@@ -138,6 +153,7 @@ function startClient(token, device) {
     onHello: (message) => {
       setReady(true);
       showControls();
+      setCaps(message.caps || []);
       screenView.setAvailable((message.caps || []).includes("screen"));
       connectedLabel = `connected to ${message.server}`;
       setStatus(connectedLabel);
@@ -145,6 +161,7 @@ function startClient(token, device) {
     onRtt: setRtt,
     onMessage: (message) => {
       if (message.t === "screen_info") screenView.handleInfo(message);
+      else if (message.t === "caps") setCaps(message.caps);
     },
     onBinary: (buffer) => screenView.handleBinary(buffer),
     onDisconnect: () => {
@@ -215,6 +232,36 @@ function pair() {
     .finally(() => refreshPairButton());
 }
 
+function setupMediaButtons() {
+  for (const button of document.querySelectorAll("[data-media]")) {
+    button.addEventListener("click", () => {
+      if (!ready) return;
+      client.send({ t: "media", a: button.dataset.media });
+      haptic();
+    });
+  }
+  for (const button of document.querySelectorAll("[data-present]")) {
+    button.addEventListener("click", () => {
+      if (!ready) return;
+      const action = button.dataset.present;
+      client.send({ t: "present", a: action });
+      if (action === "start") {
+        elements.presentStatus.textContent = "Presentation mode";
+      } else if (action === "end") {
+        elements.presentStatus.textContent = "";
+      }
+      haptic();
+    });
+  }
+  for (const button of document.querySelectorAll("[data-system]")) {
+    button.addEventListener("click", () => {
+      if (!ready) return;
+      client.send({ t: "system", a: button.dataset.system });
+      haptic();
+    });
+  }
+}
+
 function setupMouseButtons() {
   for (const button of document.querySelectorAll("[data-button]")) {
     button.addEventListener("click", () => {
@@ -268,6 +315,7 @@ function setupTouchpad() {
 function init() {
   loadSettings();
   setupMouseButtons();
+  setupMediaButtons();
   setupSettings();
   setupTouchpad();
   keyboard = initKeyboard({

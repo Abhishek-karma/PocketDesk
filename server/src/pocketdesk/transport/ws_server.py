@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import platform
+import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
@@ -23,6 +25,7 @@ from pocketdesk.protocol.codec import (
 )
 from pocketdesk.protocol.messages import (
     PROTOCOL_VERSION,
+    Caps,
     Click,
     Down,
     Hello,
@@ -85,6 +88,24 @@ class _ScreenState:
     streamer: ScreenStreamer | None = None
 
 
+@dataclass(frozen=True)
+class ClientInfo:
+    device: str
+    digest: str
+    streaming: bool
+    last_activity: float
+    presenting: bool = False
+
+
+@dataclass
+class _Client:
+    device: str
+    digest: str
+    streaming: bool = False
+    last_activity: float = 0.0
+    presenting: bool = False
+
+
 class WebSocketServer:
     """Handles one WSS connection at a time through :meth:`handle`."""
 
@@ -103,12 +124,80 @@ class WebSocketServer:
         self.tokens = tokens
         self.clock = clock
         self.injectors = injectors
-        self.capabilities = capabilities
+        self._capabilities = list(capabilities)
         self.screen_source = screen_source
         self.hello_timeout = hello_timeout
         self.idle_timeout = idle_timeout
+        self.paused = False
+        self.on_first_connection: Callable[[str], None] | None = None
         self._connections: dict[str, set[web.WebSocketResponse]] = {}
+        self._clients: dict[web.WebSocketResponse, _Client] = {}
+        self._lock = threading.Lock()
+        self._loop: asyncio.AbstractEventLoop | None = None
         tokens.revoke_hook = self._on_revoke
+
+    @property
+    def capabilities(self) -> tuple[str, ...]:
+        return tuple(self._capabilities)
+
+    def attach_loop(self, loop: asyncio.AbstractEventLoop) -> None:
+        self._loop = loop
+
+    async def set_capability(self, name: str, enabled: bool) -> None:
+        """Add/remove a capability and push the new set to connected clients."""
+        changed = False
+        if enabled and name not in self._capabilities:
+            self._capabilities.append(name)
+            changed = True
+        elif not enabled and name in self._capabilities:
+            self._capabilities.remove(name)
+            changed = True
+        if changed:
+            await self.broadcast_caps()
+
+    async def broadcast_caps(self) -> None:
+        payload = encode_message(Caps(caps=list(self._capabilities)))
+        with self._lock:
+            clients = tuple(self._clients)
+        for ws in clients:
+            if ws.closed:
+                continue
+            try:
+                await ws.send_str(payload)
+            except Exception:
+                LOGGER.debug("caps broadcast failed", exc_info=True)
+
+    async def disconnect_all(self, code: int = 1001) -> None:
+        with self._lock:
+            clients = tuple(self._clients)
+        for ws in clients:
+            await self._close(ws, code)
+
+    async def disconnect_digest(self, digest: str, code: int = 1001) -> None:
+        with self._lock:
+            sockets = tuple(self._connections.get(digest, ()))
+        for ws in sockets:
+            await self._close(ws, code)
+
+    def client_snapshot(self) -> tuple[ClientInfo, ...]:
+        with self._lock:
+            clients = tuple(self._clients.values())
+        return tuple(
+            sorted(
+                (
+                    ClientInfo(
+                        device=client.device,
+                        digest=client.digest,
+                        streaming=client.streaming,
+                        last_activity=client.last_activity,
+                        presenting=client.presenting,
+                    )
+                    for client in clients
+                ),
+                key=lambda info: info.last_activity,
+                reverse=True,
+            )
+        )
 
     async def _close(self, ws: web.WebSocketResponse, code: int) -> None:
         if not ws.closed:
@@ -116,8 +205,17 @@ class WebSocketServer:
 
     def _on_revoke(self, digest: str) -> None:
         """Close live sockets whose token was revoked (SECURITY.md §5)."""
-        for ws in tuple(self._connections.get(digest, ())):
-            asyncio.create_task(self._close(ws, 4401))
+        loop = self._loop
+        if loop is None:
+            return
+
+        def close() -> None:
+            with self._lock:
+                sockets = tuple(self._connections.get(digest, ()))
+            for ws in sockets:
+                asyncio.create_task(self._close(ws, 4401))
+
+        loop.call_soon_threadsafe(close)
 
     async def handle(self, request: web.Request) -> web.StreamResponse:
         peer = request.remote or ""
@@ -126,10 +224,15 @@ class WebSocketServer:
             return web.json_response(
                 encode_message(error("forbidden", "connection refused")), status=403
             )
+        if self.paused:
+            return web.json_response(
+                encode_message(error("not_available", "server is paused")), status=503
+            )
 
         ws = web.WebSocketResponse(max_msg_size=WS_MAX_MESSAGE_BYTES, compress=False)
         await ws.prepare(request)
         loop = asyncio.get_running_loop()
+        self._loop = loop
         authenticated = False
         digest: str | None = None
         held_buttons: set[str] = set()
@@ -179,9 +282,17 @@ class WebSocketServer:
                             if digest is not None:
                                 authenticated = True
                                 hello_handle.cancel()
-                                self._connections.setdefault(digest, set()).add(ws)
+                                with self._lock:
+                                    self._connections.setdefault(digest, set()).add(ws)
+                                if self.paused:
+                                    await self._close(ws, 1001)
+                                    break
                         continue
 
+                    with self._lock:
+                        client = self._clients.get(ws)
+                        if client is not None:
+                            client.last_activity = self.clock.now()
                     message_type = str(getattr(parsed, "t", ""))
                     decision = limiter.check(message_type)
                     if decision.close:
@@ -246,8 +357,10 @@ class WebSocketServer:
         finally:
             hello_handle.cancel()
             idle_handle.cancel()
-            if digest is not None:
-                self._connections.get(digest, set()).discard(ws)
+            with self._lock:
+                if digest is not None:
+                    self._connections.get(digest, set()).discard(ws)
+                self._clients.pop(ws, None)
             if screen_state.streamer is not None:
                 try:
                     await screen_state.streamer.stop()
@@ -280,6 +393,7 @@ class WebSocketServer:
             )
             await self._close(ws, 4402)
             return None
+        existing = self.tokens.lookup(hello.token)
         record = self.tokens.verify(hello.token)
         if record is None:
             await ws.send_str(encode_message(error("auth_failed", "invalid token")))
@@ -291,11 +405,23 @@ class WebSocketServer:
                     v=PROTOCOL_VERSION,
                     server=self.settings.server_name,
                     os=current_os(),
-                    caps=list(self.capabilities),
+                    caps=list(self._capabilities),
                 )
             )
         )
+        with self._lock:
+            self._clients[ws] = _Client(
+                device=record.device,
+                digest=record.hash,
+                last_activity=self.clock.now(),
+            )
         LOGGER.info("client connected device=%s ip=%s", record.device, peer)
+        first_use = existing is not None and existing.last_seen == existing.created
+        if first_use and self.on_first_connection is not None:
+            try:
+                self.on_first_connection(record.device)
+            except Exception:
+                LOGGER.debug("first-connection notifier failed", exc_info=True)
         return record.hash
 
     async def _start_screen(
@@ -334,6 +460,7 @@ class WebSocketServer:
             send_frame,
             send_error,
             lambda rect: self.injectors.mouse.set_screen_rect(*rect),
+            on_stopped=lambda: self._set_streaming(ws, False),
         )
         try:
             await streamer.start()
@@ -350,6 +477,13 @@ class WebSocketServer:
                 )
             return
         state.streamer = streamer
+        self._set_streaming(ws, True)
+
+    def _set_streaming(self, ws: web.WebSocketResponse, value: bool) -> None:
+        with self._lock:
+            client = self._clients.get(ws)
+            if client is not None:
+                client.streaming = value
 
     async def _update_screen(
         self,
@@ -369,10 +503,13 @@ class WebSocketServer:
             monitor=message.monitor,
         )
 
-    async def _stop_screen(self, state: _ScreenState) -> None:
+    async def _stop_screen(
+        self, ws: web.WebSocketResponse, state: _ScreenState
+    ) -> None:
         if state.streamer is not None:
             await state.streamer.stop()
             state.streamer = None
+        self._set_streaming(ws, False)
 
     async def _dispatch(
         self,
@@ -419,7 +556,7 @@ class WebSocketServer:
         elif isinstance(message, ScreenUpdate):
             await self._update_screen(ws, message, screen_state)
         elif isinstance(message, ScreenStop):
-            await self._stop_screen(screen_state)
+            await self._stop_screen(ws, screen_state)
         elif isinstance(message, ScreenAck):
             if screen_state.streamer is not None:
                 screen_state.streamer.ack(message.seq)
@@ -441,12 +578,19 @@ class WebSocketServer:
             else:
                 media.media(message.a)
         elif isinstance(message, Present):
-            if "media" not in self.capabilities:
+            if "media" not in self._capabilities:
                 await ws.send_str(
                     encode_message(error("forbidden", "media controls are disabled"))
                 )
             else:
                 media.present(message.a)
+                with self._lock:
+                    client = self._clients.get(ws)
+                    if client is not None:
+                        if message.a == "start":
+                            client.presenting = True
+                        elif message.a == "end":
+                            client.presenting = False
         elif isinstance(message, System):
             if "system" not in self.capabilities:
                 await ws.send_str(

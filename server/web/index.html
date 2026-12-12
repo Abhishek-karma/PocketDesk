@@ -78,6 +78,29 @@
         <div id="shortcuts" class="shortcuts" aria-label="Shortcuts"></div>
         <div id="keybar" class="keybar" aria-label="Special keys"></div>
 
+        <div id="mediaRow" class="media-row" hidden>
+          <button type="button" data-media="playpause">Play/Pause</button>
+          <button type="button" data-media="prev">Prev</button>
+          <button type="button" data-media="next">Next</button>
+          <button type="button" data-media="volup">Vol +</button>
+          <button type="button" data-media="voldown">Vol −</button>
+          <button type="button" data-media="mute">Mute</button>
+        </div>
+
+        <div id="presentRow" class="present-row" hidden>
+          <button type="button" data-present="prev">Slide ←</button>
+          <button type="button" data-present="next">Slide →</button>
+          <button type="button" data-present="start">Start</button>
+          <button type="button" data-present="end">End</button>
+          <button type="button" data-present="blank">Blank</button>
+        </div>
+        <p id="presentStatus" class="muted"></p>
+
+        <div id="systemRow" class="system-row" hidden>
+          <button type="button" data-system="lock">Lock PC</button>
+          <button type="button" data-system="sleep">Sleep PC</button>
+        </div>
+
         <details class="settings">
           <summary>Settings</summary>
           <label class="range">
