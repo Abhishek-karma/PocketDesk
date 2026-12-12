@@ -1,0 +1,46 @@
+# PocketDesk
+
+Control your PC from your phone over Wi‑Fi: touchpad, keyboard, screen view, media keys, presentation remote, and file transfer.
+
+## Goals
+- Low latency (<50 ms input on LAN)
+- Simple pairing (scan a QR code)
+- Secure by default (LAN only, token auth, TLS with fingerprint verification)
+- Windows first; macOS/Linux later
+
+## Non-goals (v1)
+- Internet/NAT-traversal remote access (use a VPN like Tailscale if needed)
+- Audio streaming, monitor-spanning/auto-switching layouts, remote file browser editing
+- Copying any proprietary app's branding or assets
+
+## How it works
+```
+Phone (Flutter app / web client)  <== WSS over LAN (one TLS port) ==>  PC server (Python/aiohttp)
+  touch, keys, media actions                                           injects OS input
+  shows screen frames   <---------- 0x01 JPEG frames ----------------  captures screen
+  uploads files         ----------- 0x02 chunks --------------------->  saves to ~/PocketDesk/Received/
+```
+One TLS port (default **8765**) serves the web client, the pairing endpoint, and the WebSocket. The QR contains a one-time code and the certificate fingerprint. The Flutter app pins that fingerprint automatically; the browser client requires a one-time manual fingerprint check before storing the token.
+
+## Quick start (after Milestone 2)
+1. `python -m pocketdesk` on the PC — a QR code and 6-digit code appear in the tray/console.
+2. On the same Wi‑Fi, scan the QR:
+   - Flutter app: verifies the pinned fingerprint, pairs, and remembers the PC.
+   - Phone browser: opens the landing page, compare the shown fingerprint with the browser certificate details, tick "I verified this fingerprint", then pair.
+3. Use the touchpad. The tray shows "Controlled by <device>" while connected.
+4. Panic: press `Ctrl+Alt+Shift+P` on the PC to disconnect all clients and pause the server.
+
+## Repo layout
+See `docs/ARCHITECTURE.md`. Documentation lives in `docs/`.
+
+## Documentation index
+| File | Purpose |
+|---|---|
+| `AGENTS.md` | Rules for the coding agent |
+| `docs/ARCHITECTURE.md` | Components, stack, folders, configuration |
+| `docs/PROTOCOL.md` | Wire protocol — **source of truth** |
+| `docs/SECURITY.md` | Threat model and mandatory requirements |
+| `docs/FEATURES.md` | Feature specs + acceptance criteria |
+| `docs/ROADMAP.md` | Milestones and task checklist |
+| `docs/TESTING.md` | Test strategy and manual checklist |
+| `docs/PERF.md` | Measured latency/CPU (created in Milestone 7) |

@@ -1,0 +1,136 @@
+"""Settings, user paths and logging setup for the PocketDesk server."""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import platform
+import socket
+import tomllib
+from dataclasses import dataclass, field, fields, replace
+from pathlib import Path
+from typing import Any, get_type_hints
+
+LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
+ENV_PREFIX = "POCKETDESK_"
+VALID_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"})
+
+LOGGER = logging.getLogger("pocketdesk")
+
+
+def default_config_dir() -> Path:
+    """Return the per-user config directory for the current OS."""
+    system = platform.system()
+    if system == "Windows":
+        appdata = os.environ.get("APPDATA")
+        root = Path(appdata) if appdata else Path.home() / "AppData" / "Roaming"
+    elif system == "Darwin":
+        root = Path.home() / "Library" / "Application Support"
+    else:
+        xdg = os.environ.get("XDG_CONFIG_HOME")
+        root = Path(xdg) if xdg else Path.home() / ".config"
+    return root / "PocketDesk"
+
+
+@dataclass(frozen=True)
+class Settings:
+    """Server settings. See docs/ARCHITECTURE.md for the full table."""
+
+    config_dir: Path = field(default_factory=default_config_dir)
+    bind_address: str = "0.0.0.0"
+    port: int = 8765
+    server_name: str = field(default_factory=socket.gethostname)
+    pairing_code_ttl_s: int = 120
+    max_pair_attempts: int = 5
+    ip_lockout_minutes: int = 5
+    pairing_global_rate_per_min: int = 20
+    max_file_size_bytes: int = 2 * 1024**3
+    allow_executables: bool = False
+    allow_system_actions: bool = False
+    max_concurrent_transfers: int = 2
+    panic_hotkey: str = "ctrl+alt+shift+p"
+    log_level: str = "INFO"
+
+    def __post_init__(self) -> None:
+        if not 1 <= self.port <= 65535:
+            raise ValueError("port must be between 1 and 65535")
+        if self.max_file_size_bytes < 0:
+            raise ValueError("max_file_size_bytes must be non-negative")
+        if self.log_level.upper() not in VALID_LEVELS:
+            raise ValueError(f"invalid log_level: {self.log_level!r}")
+        if not self.server_name.strip():
+            raise ValueError("server_name must not be empty")
+
+    @property
+    def config_path(self) -> Path:
+        """Path of the TOML settings file inside ``config_dir``."""
+        return self.config_dir / "config.toml"
+
+
+def _coerce(value: object, target: type[Any]) -> Any:
+    """Coerce a TOML/env value to the declared setting type."""
+    if target is Path:
+        return Path(str(value))
+    if target is bool:
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str) and value.lower() in {"true", "1", "yes", "on"}:
+            return True
+        if isinstance(value, str) and value.lower() in {"false", "0", "no", "off"}:
+            return False
+        raise ValueError(f"invalid boolean: {value!r}")
+    if target is int:
+        return int(str(value))
+    if target is str:
+        return str(value)
+    raise ValueError(f"unsupported setting type: {target!r}")
+
+
+def load_settings(path: Path | None = None) -> Settings:
+    """Load defaults, then a TOML file, then ``POCKETDESK_*`` env overrides."""
+    base = Settings()
+    target = path or base.config_path
+    raw: dict[str, object] = {}
+    if target.is_file():
+        loaded = tomllib.loads(target.read_text(encoding="utf-8"))
+        if not isinstance(loaded, dict):
+            raise ValueError("config file must contain a TOML table")
+        raw.update(loaded)
+
+    hints = get_type_hints(Settings)
+    known = {item.name for item in fields(Settings)}
+    for name in known:
+        env_value = os.environ.get(f"{ENV_PREFIX}{name.upper()}")
+        if env_value is not None:
+            raw[name] = env_value
+
+    overrides = {
+        name: _coerce(value, hints[name]) for name, value in raw.items() if name in known
+    }
+    return replace(base, **overrides)
+
+
+def save_settings(settings: Settings, path: Path | None = None) -> Path:
+    """Write settings as TOML and return the path written."""
+    target = path or settings.config_path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    lines: list[str] = []
+    for item in fields(settings):
+        value = getattr(settings, item.name)
+        if isinstance(value, Path):
+            rendered = json.dumps(str(value))
+        elif isinstance(value, bool):
+            rendered = "true" if value else "false"
+        elif isinstance(value, (int, float)):
+            rendered = str(value)
+        else:
+            rendered = json.dumps(value)
+        lines.append(f"{item.name} = {rendered}")
+    target.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return target
+
+
+def setup_logging(level: str = "INFO") -> None:
+    """Configure the root logger. Never configure secret-bearing formats here."""
+    logging.basicConfig(level=level.upper(), format=LOG_FORMAT, force=True)

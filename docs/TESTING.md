@@ -1,0 +1,39 @@
+# Testing Strategy
+
+## Layers
+| Layer | Tool | What |
+|---|---|---|
+| Unit | pytest | pydantic message validation, key allowlist, filename sanitizer, token hashing, rate limiter/buckets, binary frame codec, config defaults |
+| Integration | pytest-asyncio + a real WSS client against the in-process `aiohttp` server | handshake, auth failures, ping/RTT, input routing with **fake injectors**, pairing HTTP flow with fake clock |
+| Security | pytest | the 18 tests in `SECURITY.md` §12, tagged and run in their respective milestones |
+| Manual | checklist below | real phones/PC |
+| Mobile | flutter_test | protocol client, reconnection/backoff, pinning, binary frames, widget tests |
+
+## Rules
+- Injectors (`mouse`, `keyboard`, `media`) sit behind interfaces in `input/base.py`; tests use fakes — **tests must never move the real mouse or type into a real app**.
+- Time-dependent logic (hello 5 s, ping 15 s, code TTL, lockout, backoff, adaptive-quality 3 s window) takes an injectable clock. Never `sleep()` in tests.
+- Network tests bind to an ephemeral loopback port and use a freshly generated throwaway cert; never a real user config dir.
+- Coverage target **≥ 80%** on `auth/`, `protocol/`, `transport/`, and `files/` (sanitizer and hashing paths).
+- Every protocol change requires updating `PROTOCOL.md` first and adding a matching test in the same commit.
+
+## Latency measurement
+Client sends `ping` with `n` = epoch ms; RTT = `now_ms - n` displayed in the UI. Record typical values (idle, streaming, gaming) in `docs/PERF.md`. Targets: RTT < 20 ms idle on 5 GHz Wi-Fi; input-to-cursor < 50 ms; screen view ≥ 10 fps at 1080p; PC CPU < 25% at defaults.
+
+## Manual test checklist (before each release)
+- [ ] Pair via QR on Android and iOS; web client fingerprint verification step works
+- [ ] Wi-Fi drop 10 s and recover → auto-reconnect without re-pairing
+- [ ] DHCP changes the LAN IP → new cert/QR generated and old pin rejected
+- [ ] 5 wrong codes burn the code and lock the IP; 6th attempt → 429; code expires after 120 s
+- [ ] Touchpad: move, tap, double-tap, drag, two-finger scroll, pinch; natural scrolling and sensitivity settings
+- [ ] Typing with Unicode/emoji in Notepad; sticky modifier Ctrl+C; Win+D preset
+- [ ] Screen view at 1080p and 4K; tap-to-click accuracy; long-press right click; monitor selection
+- [ ] Media keys with Spotify/YouTube; slides in PowerPoint
+- [ ] 500 MB file upload; hostile filename (`../../x.txt`, `payload.exe`, `CON.txt`)
+- [ ] Panic hotkey disconnects clients and pauses the server; Resume works
+- [ ] Revoked device can no longer connect; "Revoke all" works
+- [ ] Tray indicator colours, "Controlled by <device>", streaming indicator
+- [ ] Firewall prompt flow on a clean Windows install
+- [ ] Logs contain no token, code, or typed text
+
+## Failure-case coverage index
+The security cases are enumerated in `SECURITY.md` §12 items 1–18 (with milestone tags): no-hello timeout, bad token, version mismatch, lockout, path traversal, bad key, oversized text frame, unknown binary type, oversized chunk → 4409, checksum mismatch, executable rejection, system gating, foreign IP, fingerprint mismatch, rate limits, panic, revocation, log hygiene.

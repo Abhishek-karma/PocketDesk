@@ -1,0 +1,126 @@
+# Architecture
+
+## Components
+1. **Server (PC)** — Python. One TLS port serves the web client, pairing endpoint and WebSocket; authenticates clients, injects input, captures the screen, and shows the QR in the tray/console.
+2. **Client (phone)** — Phase A: web client (HTML/JS) served by the server. Phase B: Flutter app (Android + iOS) implementing the same protocol with strict fingerprint pinning and secure token storage.
+
+## Tech stack (fixed — do not change without asking)
+| Area | Choice |
+|---|---|
+| Server language | Python 3.11+ |
+| Networking | `aiohttp` for **both** HTTPS (web client + `/pair`) and WSS (`/ws`) on one port; `zeroconf` for mDNS |
+| Input injection | `pynput` for mouse/keyboard (fallback `pyautogui`) |
+| Screen capture | `mss` + `Pillow` (JPEG encode) |
+| Models/validation | `pydantic` v2 |
+| TLS | self-signed cert generated with `cryptography`, fingerprint pinned via QR |
+| Server UI | Tray icon (`pystray`) + console fallback; QR via `qrcode` |
+| Packaging | `PyInstaller` (single exe) |
+| Mobile | Flutter 3.x, Riverpod, `web_socket_channel`, `mobile_scanner` (QR), `flutter_secure_storage` |
+| Tests | `pytest`, `pytest-asyncio`; `flutter_test` |
+
+> Decision: a single `aiohttp` port replaces the earlier split between `websockets` and `aiohttp`. The `websockets` library is intentionally **not** a dependency. See `PROTOCOL.md` §1.
+
+## Folder layout
+```
+pocketdesk/
+├── AGENTS.md
+├── README.md
+├── docs/
+│   ├── ARCHITECTURE.md
+│   ├── PROTOCOL.md
+│   ├── SECURITY.md
+│   ├── FEATURES.md
+│   ├── ROADMAP.md
+│   ├── TESTING.md
+│   └── PERF.md          # created in Milestone 7
+├── .github/workflows/ci.yml
+├── server/
+│   ├── pyproject.toml
+│   ├── web/
+│   │   ├── index.html
+│   │   ├── app.js
+│   │   └── style.css
+│   ├── tests/
+│   └── src/pocketdesk/
+│       ├── __main__.py          # entry point (python -m pocketdesk)
+│       ├── config.py            # settings, paths, ports, logging
+│       ├── app.py               # wires everything together
+│       ├── transport/
+│       │   ├── ws_server.py     # aiohttp WSS handler, message routing
+│       │   ├── http_server.py   # web client + POST /pair
+│       │   └── discovery.py     # mDNS advertise
+│       ├── auth/
+│       │   ├── pairing.py       # code creation, QR payload, lockout
+│       │   ├── tokens.py        # hash store, verify, revoke
+│       │   └── tls.py           # self-signed cert + fingerprint
+│       ├── protocol/
+│       │   ├── messages.py      # pydantic models for every message
+│       │   └── codec.py         # parse/serialize, binary frame header
+│       ├── input/
+│       │   ├── base.py          # injector interfaces + fakes for tests
+│       │   ├── mouse.py
+│       │   ├── keyboard.py      # key allowlist + Unicode typing
+│       │   └── media.py
+│       ├── screen/
+│       │   ├── capture.py
+│       │   └── streamer.py      # frame loop, adaptive quality
+│       ├── files/
+│       │   └── transfer.py      # sanitizing, hashing, size limits
+│       └── ui/
+│           ├── tray.py
+│           └── qr.py
+└── mobile/                      # Flutter app (Milestone 6+)
+    └── lib/
+        ├── core/                # protocol client, models, storage
+        ├── features/            # touchpad, keyboard, screen, media, files
+        └── main.dart
+```
+
+## Endpoints (all on the one TLS port, default 8765)
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| `GET` | `/` | none | Web client; `?code=&fp=` prefills pairing/verification |
+| `POST` | `/pair` | one-time code | Issue device token |
+| `GET` | `/ws` | device token in `hello` | WebSocket upgrade |
+
+mDNS advertises `_pocketdesk._tcp` with TXT `name=<server name>`, `v=1`, `port=<port>`. **Never** put codes, tokens or fingerprints in mDNS TXT records.
+
+## Data flow
+1. Server starts → loads/creates cert + config → starts the single `aiohttp` TLS site → advertises mDNS → shows QR (`https://<ip>:8765/?code=<one-time-code>&fp=<cert-fingerprint>`).
+2. Client scans QR → landing page shows the fingerprint for manual verification (Flutter verifies programmatically) → POSTs one-time code + device name to `/pair` → receives a long-lived device token and stores it.
+3. Client opens `wss://<ip>:8765/ws`, sends `hello` with token within 5 s → server replies `hello_ok` with current `caps`.
+4. Client sends input events; server validates against pydantic models and injects via interfaces. If screen view is on, server pushes `0x01` binary JPEG frames; file uploads arrive as `0x02` chunks.
+5. Ping/pong carries `n` as a millisecond timestamp so the client can display RTT.
+
+## Concurrency model
+- One `asyncio` loop. Blocking work (screen capture, JPEG encode, file I/O) runs in `run_in_executor`.
+- Per-connection session holds auth state, rate-limit buckets, active feature state and transfer state.
+- Coalesce `move` events: apply the latest accumulated delta every ~8 ms tick.
+- Injectors sit behind `input/base.py` interfaces (`MouseInjector`, `KeyboardInjector`, `MediaInjector`) so tests use fakes and never move a real cursor.
+
+## Configuration (server, `config.py`; defaults)
+| Key | Default | Notes |
+|---|---|---|
+| `bind_address` | `0.0.0.0` | Source-IP filtering always applied (`SECURITY.md` §6) |
+| `port` | `8765` | Single HTTPS + WSS port |
+| `config_dir` | OS user config dir | Holds cert, token store, settings |
+| `server_name` | machine hostname | Shown in `hello_ok` and mDNS |
+| `pairing_code_ttl_s` | `120` | |
+| `max_pair_attempts` | `5` | Per code |
+| `ip_lockout_minutes` | `5` | |
+| `pairing_global_rate_per_min` | `20` | |
+| `max_file_size_bytes` | `2147483648` | 2 GiB |
+| `allow_executables` | `false` | |
+| `allow_system_actions` | `false` | Gates `system` cap |
+| `max_concurrent_transfers` | `2` | |
+| `panic_hotkey` | `ctrl+alt+shift+p` | |
+| `log_level` | `INFO` | Never logs tokens/codes/text |
+
+Client settings (Flutter): `sensitivity` 1.0 (0.5–3), `scroll_speed` 1.0, `natural_scrolling` true, `haptics` true, `screen_fps` 15, `screen_quality` 60, `screen_scale` 0.5, `theme` system. These are applied client-side before sending; the server does no scaling.
+
+## Platform notes
+Windows is the only v1 target; the macOS/Linux notes below are specified now for the post-v1 backlog, not v1 acceptance.
+
+- **Windows:** Unicode text via `SendInput(KEYEVENTF_UNICODE)`.
+- **macOS:** requires Accessibility + Screen Recording permissions; detect and guide the user. Unicode via clipboard paste fallback. `cmd` maps to ⌘, `win` is ignored.
+- **Linux:** X11 supported; Wayland is unsupported in v1 (documented, not detected as a capability). Unicode via clipboard paste fallback; `loginctl`/`systemctl` for system actions.

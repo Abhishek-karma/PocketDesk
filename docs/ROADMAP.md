@@ -1,0 +1,68 @@
+# Roadmap & Task Checklist
+
+Work top to bottom. Tick a box **in the same commit** as the work. Do not start a milestone until the previous one's **Done when** passes. Docs (`PROTOCOL.md`, `SECURITY.md`) are updated before code when behaviour changes.
+
+## Milestone 0 — Project setup
+- [x] Create repo structure from `ARCHITECTURE.md` (including `docs/`, `.github/workflows/`)
+- [x] `server/pyproject.toml` with pinned deps + dev tools (ruff, mypy, pytest, pytest-asyncio, pip-audit)
+- [x] CI workflow: `ruff check`, `mypy`, `pytest`, `pip-audit`
+- [x] `config.py` with user config dir, single port 8765, full settings table, logging setup
+**Done when:** `pytest`, `ruff check .` and `mypy src` run green on the skeleton; CI is green.
+
+## Milestone 1 — Secure connection core
+- [ ] Pydantic models for every message in `protocol/messages.py` + binary codec in `codec.py` (per `PROTOCOL.md`)
+- [ ] TLS cert generation + fingerprint + regeneration on IP change (`auth/tls.py`)
+- [ ] Pairing: one-time code, `/pair`, token hashing/storage, lockout, web landing page skeleton
+- [ ] Single-port `aiohttp` HTTPS + WSS server: hello/auth gate, ping/pong RTT, timeouts, 64 KiB frame cap, private-IP check, close codes
+- [ ] QR generation (console ASCII + image in tray window) with full fingerprint
+- [ ] Injector interfaces + fakes (`input/base.py`)
+- [ ] Security tests **1–4, 7, 8, 13, 17 (backend), 18 (token/code)** from `SECURITY.md` §12
+**Done when:** a Python test client can pair, connect, ping, and is rejected in every tagged M1 failure case; logs contain no token or code.
+
+## Milestone 2 — Mouse & keyboard
+- [ ] `input/mouse.py`, `input/keyboard.py` with allowlist + Unicode injection
+- [ ] Move coalescing (~8 ms), per-bucket rate limiting
+- [ ] Minimal web client (`server/web/`): touchpad area, buttons, text box, special-key bar, RTT indicator
+- [ ] Web client pairing/verification flow and token storage
+- [ ] Security tests **6, 15 (pointer/text/hotkey), 18 (typed text)** from `SECURITY.md` §12
+**Done when:** from a phone browser you can verify the fingerprint, pair, move the cursor, click, scroll, and type Unicode text. (F1–F3)
+
+## Milestone 3 — Screen view
+- [ ] `screen/capture.py` (mss) + `streamer.py` with fps/quality/scale and adaptive quality
+- [ ] `0x01` frame codec + `screen_info`, `screen_ack`, `tap_abs`, monitor selection
+- [ ] Web client canvas/img rendering + tap-to-click, long-press, pinch-to-zoom view
+- [ ] Security test **15 (screen bucket)** from `SECURITY.md` §12
+**Done when:** F4 acceptance passes in the web client.
+
+## Milestone 4 — Media, presentation, system, tray UI
+- [ ] `input/media.py`, presentation action mapping, opt-in system actions
+- [ ] Tray icon (status colours), device list with disconnect/revoke, "Revoke all", settings, pause/resume, panic hotkey
+- [ ] Connection notifications and "Controlled by" indicator
+- [ ] Web client media/presentation/system buttons and status indicator
+- [ ] Security tests **12, 16, 17 (UI)** from `SECURITY.md` §12
+**Done when:** F5 and F7 pass in the web client; `SECURITY.md` §5 (device trust/indicators) and §9 (panic) implemented and tested.
+
+## Milestone 5 — File transfer
+- [ ] `files/transfer.py` with sanitizer, SHA‑256, size limit, collision handling, executable rejection
+- [ ] Web client file-picker upload UI with `file_progress`
+- [ ] Security tests **5, 9, 10, 11** from `SECURITY.md` §12
+**Done when:** F6 passes in the web client; `SECURITY.md` §8 (file safety) implemented and tested, including hostile filename and checksum cases.
+
+## Milestone 6 — Flutter app
+- [ ] Flutter project, Riverpod, `flutter_secure_storage`
+- [ ] `core/` protocol client: certificate pinning, reconnect/backoff, ping/RTT, binary frames
+- [ ] QR scanner, mDNS discovery, pairing + manual-pin fallback documented
+- [ ] Features: touchpad, keyboard, screen, media/presentation, file upload
+- [ ] Settings screen (sensitivity, scroll, natural scrolling, haptics, theme), connection status + latency
+- [ ] Security test **14** from `SECURITY.md` §12
+**Done when:** every feature in `FEATURES.md` works from the native app on a real Android device (iOS builds).
+
+## Milestone 7 — Packaging & polish
+- [ ] PyInstaller build; Windows installer (Inno Setup or MSIX); optional start-with-Windows
+- [ ] Windows Firewall rule prompt/helper
+- [ ] README screenshots, user guide, troubleshooting (firewall, ViGEm, same Wi-Fi, fingerprint check, DHCP re-pair)
+- [ ] Performance pass: record idle/streaming/gaming latency and CPU in `docs/PERF.md`
+**Done when:** a clean Windows machine can install, pair, and use all features without a dev environment.
+
+## Backlog (post v1)
+macOS and Linux (X11) support · clipboard sync · PC→phone file transfer · audio streaming · WebRTC/H.264 video · monitor-spanning UI · relay server for remote use · biometric lock in app
