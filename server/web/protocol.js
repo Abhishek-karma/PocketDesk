@@ -43,6 +43,7 @@ class DeskSocket {
       return;
     }
     this.ws = socket;
+    socket.binaryType = "arraybuffer";
     this.handlers.onStatus?.("connecting…");
 
     socket.addEventListener("open", () => {
@@ -53,7 +54,12 @@ class DeskSocket {
     });
 
     socket.addEventListener("message", (event) => {
-      if (generation !== this.generation || typeof event.data !== "string") return;
+      if (generation !== this.generation) return;
+      if (event.data instanceof ArrayBuffer) {
+        this.handlers.onBinary?.(event.data);
+        return;
+      }
+      if (typeof event.data !== "string") return;
       let message;
       try {
         message = JSON.parse(event.data);
@@ -85,6 +91,8 @@ class DeskSocket {
         } else {
           this.handlers.onError?.(message);
         }
+      } else {
+        this.handlers.onMessage?.(message);
       }
     });
 

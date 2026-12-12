@@ -28,6 +28,7 @@ jobs:
           node --check web/protocol.js
           node --check web/touchpad.js
           node --check web/keyboard.js
+          node --check web/screen.js
           node --check web/app.js
       - name: Test
         run: pytest

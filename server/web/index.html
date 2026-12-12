@@ -38,6 +38,18 @@
       </section>
 
       <section id="connectedSection" hidden>
+        <div class="screen-head">
+          <button id="screenButton" type="button" class="chip" hidden>
+            Share screen
+          </button>
+          <select id="screenMonitor" aria-label="Monitor" hidden></select>
+          <button id="screenReset" type="button" class="chip" hidden>1×</button>
+        </div>
+        <div id="screenViewport" class="screen-viewport" hidden>
+          <canvas id="screenCanvas"></canvas>
+        </div>
+        <p id="screenStatus" class="muted"></p>
+
         <div id="touchpad" class="touchpad" aria-label="Touchpad">
           <span>drag to move · tap to click · two fingers to scroll</span>
         </div>
@@ -109,6 +121,7 @@
     <script src="/protocol.js"></script>
     <script src="/touchpad.js"></script>
     <script src="/keyboard.js"></script>
+    <script src="/screen.js"></script>
     <script src="/app.js"></script>
   </body>
 </html>

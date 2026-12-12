@@ -28,10 +28,10 @@ Work top to bottom. Tick a box **in the same commit** as the work. Do not start 
 **Done when:** from a phone browser you can verify the fingerprint, pair, move the cursor, click, scroll, and type Unicode text. (F1–F3)
 
 ## Milestone 3 — Screen view
-- [ ] `screen/capture.py` (mss) + `streamer.py` with fps/quality/scale and adaptive quality
-- [ ] `0x01` frame codec + `screen_info`, `screen_ack`, `tap_abs`, monitor selection
-- [ ] Web client canvas/img rendering + tap-to-click, long-press, pinch-to-zoom view
-- [ ] Security test **15 (screen bucket)** from `SECURITY.md` §12
+- [x] `screen/capture.py` (mss) + `streamer.py` with fps/quality/scale and adaptive quality
+- [x] `0x01` frame codec + `screen_info`, `screen_ack`, `tap_abs`, monitor selection
+- [x] Web client canvas/img rendering + tap-to-click, long-press, pinch-to-zoom view
+- [x] Security test **15 (screen bucket)** from `SECURITY.md` §12
 **Done when:** F4 acceptance passes in the web client.
 
 ## Milestone 4 — Media, presentation, system, tray UI

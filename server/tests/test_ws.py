@@ -32,6 +32,7 @@ def make_server(
         pairing_global_rate_per_min=1000,
     )
     kwargs.setdefault("injectors", Injectors())
+    kwargs.setdefault("screen_source", None)
     return PocketDeskServer(
         settings,
         web_dir=Path(__file__).parents[1] / "web",
@@ -324,6 +325,7 @@ async def test_no_private_interface_refuses_start(
     instance = PocketDeskServer(
         settings,
         injectors=Injectors(),
+        screen_source=None,
         web_dir=Path(__file__).parents[1] / "web",
     )
     with pytest.raises(RuntimeError, match="no private LAN interface"):
@@ -421,6 +423,7 @@ async def test_web_client_assets_are_served(
         "/protocol.js",
         "/touchpad.js",
         "/keyboard.js",
+        "/screen.js",
         "/style.css",
     ):
         response = await client.get(url(server, path), ssl=False)

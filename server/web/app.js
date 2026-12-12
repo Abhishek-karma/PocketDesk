@@ -30,6 +30,12 @@ const elements = {
   naturalScroll: document.getElementById("naturalScroll"),
   haptics: document.getElementById("haptics"),
   forgetButton: document.getElementById("forgetButton"),
+  screenButton: document.getElementById("screenButton"),
+  screenMonitor: document.getElementById("screenMonitor"),
+  screenReset: document.getElementById("screenReset"),
+  screenViewport: document.getElementById("screenViewport"),
+  screenCanvas: document.getElementById("screenCanvas"),
+  screenStatus: document.getElementById("screenStatus"),
 };
 
 const defaults = {
@@ -42,6 +48,7 @@ const settings = { ...defaults };
 
 let client = null;
 let keyboard = null;
+let screenView = null;
 let ready = false;
 let connectedLabel = "connected";
 
@@ -85,6 +92,7 @@ function setReady(value) {
   elements.textInput.disabled = !value;
   if (!value) {
     if (keyboard) keyboard.clearText();
+    if (screenView) screenView.reset();
     setRtt(null);
   }
 }
@@ -130,10 +138,15 @@ function startClient(token, device) {
     onHello: (message) => {
       setReady(true);
       showControls();
+      screenView.setAvailable((message.caps || []).includes("screen"));
       connectedLabel = `connected to ${message.server}`;
       setStatus(connectedLabel);
     },
     onRtt: setRtt,
+    onMessage: (message) => {
+      if (message.t === "screen_info") screenView.handleInfo(message);
+    },
+    onBinary: (buffer) => screenView.handleBinary(buffer),
     onDisconnect: () => {
       setReady(false);
       setStatus("disconnected");
@@ -142,17 +155,20 @@ function startClient(token, device) {
       localStorage.removeItem(TOKEN_KEY);
       localStorage.removeItem(DEVICE_KEY);
       if (client) client.stop();
+      if (screenView) screenView.reset();
       showPairing("Device revoked or not paired. Scan the QR code on the PC again.");
       setStatus("not connected");
     },
     onFatal: (message) => {
       if (client) client.stop();
+      if (screenView) screenView.reset();
       showPairing(
         `Server rejected this client (${message.code}). Update and try again.`
       );
       setStatus("not connected");
     },
     onError: (message) => {
+      if (screenView) screenView.handleError(message);
       if (message.code === "rate_limited") {
         setStatus("busy — messages throttled");
         setTimeout(() => {
@@ -230,6 +246,7 @@ function setupSettings() {
   });
   elements.forgetButton.addEventListener("click", () => {
     if (client) client.stop();
+    if (screenView) screenView.reset();
     client = null;
     setReady(false);
     localStorage.removeItem(TOKEN_KEY);
@@ -259,6 +276,20 @@ function init() {
     isReady: () => ready,
     haptic,
   });
+  screenView = new ScreenView({
+    elements: {
+      button: elements.screenButton,
+      monitor: elements.screenMonitor,
+      reset: elements.screenReset,
+      viewport: elements.screenViewport,
+      canvas: elements.screenCanvas,
+      status: elements.screenStatus,
+    },
+    send: (message) => Boolean(client && client.send(message)),
+    isReady: () => ready,
+    haptic,
+  });
+  screenView.setAvailable(false);
   elements.fingerprint.textContent = qrFingerprint || "not supplied";
   elements.verified.addEventListener("change", refreshPairButton);
   elements.pairButton.addEventListener("click", pair);

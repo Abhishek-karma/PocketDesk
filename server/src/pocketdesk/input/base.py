@@ -21,6 +21,8 @@ class MouseInjector(Protocol):
 
     def tap_abs(self, x: float, y: float, button: str) -> None: ...
 
+    def set_screen_rect(self, left: int, top: int, width: int, height: int) -> None: ...
+
 
 class KeyboardInjector(Protocol):
     def type_text(self, text: str) -> None: ...
@@ -62,6 +64,9 @@ class FakeMouseInjector:
 
     def tap_abs(self, x: float, y: float, button: str) -> None:
         self.calls.append(("tap_abs", x, y, button))
+
+    def set_screen_rect(self, left: int, top: int, width: int, height: int) -> None:
+        self.calls.append(("set_screen_rect", left, top, width, height))
 
 
 @dataclass

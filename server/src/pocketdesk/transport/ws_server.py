@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import platform
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
 from aiohttp import WSMsgType, web
@@ -34,6 +35,11 @@ from pocketdesk.protocol.messages import (
     Pong,
     Present,
     ProtocolError,
+    ScreenAck,
+    ScreenInfo,
+    ScreenStart,
+    ScreenStop,
+    ScreenUpdate,
     Scroll,
     System,
     TapAbs,
@@ -44,6 +50,8 @@ from pocketdesk.protocol.messages import (
     error,
     parse_client_message,
 )
+from pocketdesk.screen.capture import ScreenError, ScreenSource
+from pocketdesk.screen.streamer import ScreenSettings, ScreenStreamer
 from pocketdesk.transport.rate_limit import RateLimiter
 
 if TYPE_CHECKING:
@@ -72,6 +80,11 @@ def current_os() -> Literal["windows", "macos", "linux"]:
     return "linux"
 
 
+@dataclass
+class _ScreenState:
+    streamer: ScreenStreamer | None = None
+
+
 class WebSocketServer:
     """Handles one WSS connection at a time through :meth:`handle`."""
 
@@ -82,6 +95,7 @@ class WebSocketServer:
         clock: Clock,
         injectors: Injectors,
         capabilities: tuple[str, ...],
+        screen_source: ScreenSource | None = None,
         hello_timeout: float = 5.0,
         idle_timeout: float = 15.0,
     ) -> None:
@@ -90,6 +104,7 @@ class WebSocketServer:
         self.clock = clock
         self.injectors = injectors
         self.capabilities = capabilities
+        self.screen_source = screen_source
         self.hello_timeout = hello_timeout
         self.idle_timeout = idle_timeout
         self._connections: dict[str, set[web.WebSocketResponse]] = {}
@@ -121,6 +136,7 @@ class WebSocketServer:
         held_keys: set[str] = set()
         moves = MoveAccumulator(self.injectors.mouse.move)
         limiter = RateLimiter(self.clock)
+        screen_state = _ScreenState()
 
         hello_handle = loop.call_later(
             self.hello_timeout,
@@ -186,7 +202,14 @@ class WebSocketServer:
                             )
                         continue
                     try:
-                        await self._dispatch(ws, parsed, held_buttons, held_keys, moves)
+                        await self._dispatch(
+                            ws,
+                            parsed,
+                            held_buttons,
+                            held_keys,
+                            moves,
+                            screen_state,
+                        )
                     except Exception:
                         LOGGER.exception("input injection failed")
                         if not ws.closed:
@@ -225,6 +248,12 @@ class WebSocketServer:
             idle_handle.cancel()
             if digest is not None:
                 self._connections.get(digest, set()).discard(ws)
+            if screen_state.streamer is not None:
+                try:
+                    await screen_state.streamer.stop()
+                except Exception:
+                    LOGGER.exception("screen streamer stop failed")
+                screen_state.streamer = None
             try:
                 moves.flush()
             except Exception:
@@ -269,6 +298,82 @@ class WebSocketServer:
         LOGGER.info("client connected device=%s ip=%s", record.device, peer)
         return record.hash
 
+    async def _start_screen(
+        self,
+        ws: web.WebSocketResponse,
+        message: ScreenStart,
+        state: _ScreenState,
+    ) -> None:
+        if self.screen_source is None:
+            await ws.send_str(
+                encode_message(error("not_available", "screen capture is unavailable"))
+            )
+            return
+        if state.streamer is not None:
+            await state.streamer.stop()
+            state.streamer = None
+
+        async def send_info(info: ScreenInfo) -> None:
+            await ws.send_str(encode_message(info))
+
+        async def send_frame(data: bytes) -> None:
+            await ws.send_bytes(data)
+
+        async def send_error(code: str, text: str) -> None:
+            await ws.send_str(encode_message(error(code, text)))
+
+        streamer = ScreenStreamer(
+            self.screen_source,
+            ScreenSettings(
+                fps=message.fps,
+                quality=message.quality,
+                scale=message.scale,
+                monitor=message.monitor,
+            ),
+            send_info,
+            send_frame,
+            send_error,
+            lambda rect: self.injectors.mouse.set_screen_rect(*rect),
+        )
+        try:
+            await streamer.start()
+        except ScreenError as exc:
+            await streamer.stop()
+            await ws.send_str(encode_message(error("not_available", str(exc))))
+            return
+        except Exception:
+            LOGGER.exception("screen start failed")
+            await streamer.stop()
+            if not ws.closed:
+                await ws.send_str(
+                    encode_message(error("internal", "screen start failed"))
+                )
+            return
+        state.streamer = streamer
+
+    async def _update_screen(
+        self,
+        ws: web.WebSocketResponse,
+        message: ScreenUpdate,
+        state: _ScreenState,
+    ) -> None:
+        if state.streamer is None:
+            await ws.send_str(
+                encode_message(error("not_available", "screen view is not active"))
+            )
+            return
+        await state.streamer.update(
+            fps=message.fps,
+            quality=message.quality,
+            scale=message.scale,
+            monitor=message.monitor,
+        )
+
+    async def _stop_screen(self, state: _ScreenState) -> None:
+        if state.streamer is not None:
+            await state.streamer.stop()
+            state.streamer = None
+
     async def _dispatch(
         self,
         ws: web.WebSocketResponse,
@@ -276,6 +381,7 @@ class WebSocketServer:
         held_buttons: set[str],
         held_keys: set[str],
         moves: MoveAccumulator,
+        screen_state: _ScreenState,
     ) -> None:
         mouse = self.injectors.mouse
         keyboard = self.injectors.keyboard
@@ -301,9 +407,22 @@ class WebSocketServer:
         elif isinstance(message, Zoom):
             mouse.zoom(message.d)
         elif isinstance(message, TapAbs):
-            await ws.send_str(
-                encode_message(error("forbidden", "screen view is not active"))
-            )
+            streamer = screen_state.streamer
+            if streamer is not None and streamer.active and streamer.rect is not None:
+                mouse.tap_abs(message.x, message.y, message.b)
+            else:
+                await ws.send_str(
+                    encode_message(error("forbidden", "screen view is not active"))
+                )
+        elif isinstance(message, ScreenStart):
+            await self._start_screen(ws, message, screen_state)
+        elif isinstance(message, ScreenUpdate):
+            await self._update_screen(ws, message, screen_state)
+        elif isinstance(message, ScreenStop):
+            await self._stop_screen(screen_state)
+        elif isinstance(message, ScreenAck):
+            if screen_state.streamer is not None:
+                screen_state.streamer.ack(message.seq)
         elif isinstance(message, Text):
             keyboard.type_text(message.s)
         elif isinstance(message, Key):

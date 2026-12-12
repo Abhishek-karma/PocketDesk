@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from typing import Final, cast
 
 from aiohttp import web
 
@@ -15,15 +16,17 @@ from pocketdesk.config import Settings
 from pocketdesk.input.base import Injectors
 from pocketdesk.input.factory import build_injectors
 from pocketdesk.network import pick_qr_address
+from pocketdesk.screen.capture import ScreenSource, build_screen_source
 from pocketdesk.transport.discovery import Discovery
 from pocketdesk.transport.http_server import HttpContext, create_app
 from pocketdesk.transport.ws_server import WebSocketServer
 from pocketdesk.ui.qr import qr_ascii, qr_png
 
 LOGGER = logging.getLogger("pocketdesk.app")
-# Only advertise features the current build can route. Screen arrives in M3,
-# media/system in M4, gamepad and files in M5.
+# Only advertise features the current build can route. Media/system arrive in
+# M4, gamepad and files in M5.
 BASE_CAPS: tuple[str, ...] = ("mouse", "keyboard")
+_UNSET: Final = object()
 
 
 class PocketDeskServer:
@@ -37,10 +40,16 @@ class PocketDeskServer:
         web_dir: Path | None = None,
         hello_timeout: float = 5.0,
         idle_timeout: float = 15.0,
+        screen_source: ScreenSource | None | object = _UNSET,
     ) -> None:
         self.settings = settings
         self.clock: Clock = clock or SystemClock()
         self.injectors = injectors if injectors is not None else build_injectors()
+        self.screen_source: ScreenSource | None
+        if screen_source is _UNSET:
+            self.screen_source = build_screen_source()
+        else:
+            self.screen_source = cast(ScreenSource | None, screen_source)
         self.web_dir = web_dir or Path(__file__).parents[2] / "web"
         self.addresses = private_addresses()
         self.tls = load_or_create(
@@ -51,12 +60,15 @@ class PocketDeskServer:
 
         # Media/system caps are added in M4 when those injectors are real.
         caps = list(BASE_CAPS)
+        if self.screen_source is not None:
+            caps.append("screen")
         self.ws_server = WebSocketServer(
             settings,
             self.tokens,
             self.clock,
             self.injectors,
             tuple(caps),
+            screen_source=self.screen_source,
             hello_timeout=hello_timeout,
             idle_timeout=idle_timeout,
         )

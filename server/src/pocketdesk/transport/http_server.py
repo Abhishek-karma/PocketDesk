@@ -68,6 +68,7 @@ def create_app(ctx: HttpContext) -> web.Application:
             "protocol.js",
             "touchpad.js",
             "keyboard.js",
+            "screen.js",
             "style.css",
         }:
             return _error_response(404, "bad_message", "not found")
