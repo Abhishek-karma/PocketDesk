@@ -53,14 +53,22 @@ class Settings:
     log_level: str = "INFO"
 
     def __post_init__(self) -> None:
-        if not 1 <= self.port <= 65535:
-            raise ValueError("port must be between 1 and 65535")
+        if not 0 <= self.port <= 65535:  # 0 = ephemeral port for tests
+            raise ValueError("port must be between 0 and 65535")
         if self.max_file_size_bytes < 0:
             raise ValueError("max_file_size_bytes must be non-negative")
         if self.log_level.upper() not in VALID_LEVELS:
             raise ValueError(f"invalid log_level: {self.log_level!r}")
         if not self.server_name.strip():
             raise ValueError("server_name must not be empty")
+        if self.pairing_code_ttl_s < 1:
+            raise ValueError("pairing_code_ttl_s must be at least 1")
+        if self.max_pair_attempts < 1:
+            raise ValueError("max_pair_attempts must be at least 1")
+        if self.ip_lockout_minutes < 0:
+            raise ValueError("ip_lockout_minutes must be non-negative")
+        if self.pairing_global_rate_per_min < 1:
+            raise ValueError("pairing_global_rate_per_min must be at least 1")
 
     @property
     def config_path(self) -> Path:
@@ -106,7 +114,9 @@ def load_settings(path: Path | None = None) -> Settings:
             raw[name] = env_value
 
     overrides = {
-        name: _coerce(value, hints[name]) for name, value in raw.items() if name in known
+        name: _coerce(value, hints[name])
+        for name, value in raw.items()
+        if name in known
     }
     return replace(base, **overrides)
 

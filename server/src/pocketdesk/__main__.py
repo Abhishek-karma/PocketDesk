@@ -2,24 +2,36 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from pocketdesk import __version__
-from pocketdesk.config import load_settings, setup_logging
+from pocketdesk.app import PocketDeskServer
+from pocketdesk.config import Settings, load_settings, setup_logging
+
+LOGGER = logging.getLogger("pocketdesk")
+
+
+async def run(settings: Settings) -> None:
+    """Start the server and run until interrupted."""
+    server = PocketDeskServer(settings)
+    await server.start()
+    try:
+        await asyncio.Event().wait()
+    except asyncio.CancelledError:
+        pass
+    finally:
+        await server.stop()
 
 
 def main() -> None:
-    """Load settings and start the (currently minimal) server shell."""
     settings = load_settings()
     setup_logging(settings.log_level)
-    LOGGER = logging.getLogger("pocketdesk")
-    LOGGER.info(
-        "PocketDesk %s skeleton ready on %s:%d (config: %s)",
-        __version__,
-        settings.bind_address,
-        settings.port,
-        settings.config_dir,
-    )
+    LOGGER.info("PocketDesk %s starting on port %d", __version__, settings.port)
+    try:
+        asyncio.run(run(settings))
+    except KeyboardInterrupt:
+        LOGGER.info("PocketDesk stopped")
 
 
 if __name__ == "__main__":

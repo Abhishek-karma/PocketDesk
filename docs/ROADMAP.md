@@ -10,13 +10,13 @@ Work top to bottom. Tick a box **in the same commit** as the work. Do not start 
 **Done when:** `pytest`, `ruff check .` and `mypy src` run green on the skeleton; CI is green.
 
 ## Milestone 1 — Secure connection core
-- [ ] Pydantic models for every message in `protocol/messages.py` + binary codec in `codec.py` (per `PROTOCOL.md`)
-- [ ] TLS cert generation + fingerprint + regeneration on IP change (`auth/tls.py`)
-- [ ] Pairing: one-time code, `/pair`, token hashing/storage, lockout, web landing page skeleton
-- [ ] Single-port `aiohttp` HTTPS + WSS server: hello/auth gate, ping/pong RTT, timeouts, 64 KiB frame cap, private-IP check, close codes
-- [ ] QR generation (console ASCII + image in tray window) with full fingerprint
-- [ ] Injector interfaces + fakes (`input/base.py`)
-- [ ] Security tests **1–4, 7, 8, 13, 17 (backend), 18 (token/code)** from `SECURITY.md` §12
+- [x] Pydantic models for every message in `protocol/messages.py` + binary codec in `codec.py` (per `PROTOCOL.md`)
+- [x] TLS cert generation + fingerprint + regeneration on IP change (`auth/tls.py`)
+- [x] Pairing: one-time code, `/pair`, token hashing/storage, lockout, web landing page skeleton
+- [x] Single-port `aiohttp` HTTPS + WSS server: hello/auth gate, ping/pong RTT, timeouts, 64 KiB frame cap, private-IP check, close codes
+- [x] QR generation (console ASCII + PNG image; the tray window lands in M4) with full fingerprint
+- [x] Injector interfaces + fakes (`input/base.py`)
+- [x] Security tests **1–4, 7, 8, 13, 17 (backend), 18 (token/code)** from `SECURITY.md` §12
 **Done when:** a Python test client can pair, connect, ping, and is rejected in every tagged M1 failure case; logs contain no token or code.
 
 ## Milestone 2 — Mouse & keyboard

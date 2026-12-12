@@ -1,0 +1,67 @@
+"""Binary frame codec for the two v1 frame types."""
+
+from __future__ import annotations
+
+import struct
+from dataclasses import dataclass
+
+SCREEN_FRAME = 0x01
+FILE_CHUNK = 0x02
+SCREEN_HEADER_SIZE = 9
+FILE_HEADER_SIZE = 17
+MAX_CHUNK_BYTES = 65_536
+MAX_BINARY_FRAME = FILE_HEADER_SIZE + MAX_CHUNK_BYTES
+
+
+class CodecError(ValueError):
+    """Raised when a binary frame header is malformed."""
+
+
+@dataclass(frozen=True)
+class FileChunkFrame:
+    id: str
+    data: bytes
+
+
+def binary_type(frame: bytes) -> int | None:
+    """Return the type byte of a non-empty frame, else ``None``."""
+    return frame[0] if frame else None
+
+
+def encode_screen_frame(seq: int, width: int, height: int, jpeg: bytes) -> bytes:
+    """Build a ``0x01`` screen frame."""
+    if not 0 <= seq <= 2**32 - 1:
+        raise CodecError("sequence out of range")
+    if not 0 <= width <= 65535 or not 0 <= height <= 65535:
+        raise CodecError("dimensions out of range")
+    return struct.pack(">BIHH", SCREEN_FRAME, seq, width, height) + jpeg
+
+
+def decode_screen_frame(frame: bytes) -> tuple[int, int, int, bytes] | None:
+    """Decode a ``0x01`` frame; return ``(seq, width, height, jpeg)``."""
+    if len(frame) < SCREEN_HEADER_SIZE or frame[0] != SCREEN_FRAME:
+        return None
+    _marker, seq, width, height = struct.unpack(">BIHH", frame[:SCREEN_HEADER_SIZE])
+    return seq, width, height, frame[SCREEN_HEADER_SIZE:]
+
+
+def encode_file_chunk(transfer_id: str, chunk: bytes) -> bytes:
+    """Build a ``0x02`` file chunk frame."""
+    if not 1 <= len(transfer_id) <= 16 or not transfer_id.isascii():
+        raise CodecError("transfer id must be 1-16 ASCII characters")
+    if len(chunk) > MAX_CHUNK_BYTES:
+        raise CodecError("chunk exceeds 65,536 bytes")
+    return bytes([FILE_CHUNK]) + transfer_id.encode("ascii").ljust(16, b"\x00") + chunk
+
+
+def decode_file_chunk(frame: bytes) -> FileChunkFrame:
+    """Decode and validate a ``0x02`` frame."""
+    if len(frame) < FILE_HEADER_SIZE or frame[0] != FILE_CHUNK:
+        raise CodecError("invalid file chunk frame")
+    try:
+        transfer_id = frame[1:FILE_HEADER_SIZE].rstrip(b"\x00").decode("ascii")
+    except UnicodeDecodeError as exc:
+        raise CodecError("transfer id is not ASCII") from exc
+    if not 1 <= len(transfer_id) <= 16:
+        raise CodecError("invalid transfer id")
+    return FileChunkFrame(transfer_id, frame[FILE_HEADER_SIZE:])

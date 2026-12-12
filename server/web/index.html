@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PocketDesk pairing</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <main>
+      <h1>PocketDesk</h1>
+      <section id="pair">
+        <p>Certificate fingerprint (compare with the browser's certificate details):</p>
+        <code id="fp">not supplied</code>
+        <label><input type="checkbox" id="verified" /> I verified this fingerprint</label>
+        <label>Device name <input id="device" value="This browser" maxlength="64" /></label>
+        <button id="pairBtn" disabled>Pair</button>
+        <p id="status" role="status"></p>
+      </section>
+      <section id="connected" hidden>
+        <h2>Connected</h2>
+        <p>Status: <span id="connection">connecting…</span></p>
+        <p>Latency: <span id="rtt">—</span> ms</p>
+      </section>
+    </main>
+    <script src="/app.js"></script>
+  </body>
+</html>

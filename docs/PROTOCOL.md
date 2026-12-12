@@ -190,7 +190,7 @@ Backpressure and adaptation:
 ```
 Codes: `auth_failed`, `unknown_type`, `bad_message`, `bad_key`, `rate_limited`, `forbidden`, `unsupported`, `not_available`, `internal`, `too_large`, `duplicate_id`, `checksum_mismatch`, `cancelled`.
 
-`not_available` covers a feature the PC cannot provide right now (e.g., ViGEm missing). Rate-limit errors are sent once per abuse window, then messages are silently dropped to avoid log spam.
+`not_available` covers a feature the PC cannot provide right now (e.g., screen capture unavailable). Rate-limit errors are sent once per abuse window, then messages are silently dropped to avoid log spam.
 
 ## 6. Binary frame formats
 

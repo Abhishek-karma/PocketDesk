@@ -12,6 +12,7 @@ dependencies = [
     "pydantic==2.14.4",
     "cryptography==51.0.1",
     "zeroconf==0.154.1",
+    "ifaddr==0.2.0",
     "mss==10.2.0",
     "Pillow==13.0.0",
     "pynput==1.8.2",
@@ -51,3 +52,7 @@ src = ["src", "tests"]
 python_version = "3.11"
 strict = true
 files = ["src"]
+
+[[tool.mypy.overrides]]
+module = ["qrcode.*"]
+ignore_missing_imports = true

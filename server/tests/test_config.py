@@ -51,7 +51,7 @@ def test_load_toml_overrides(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) ->
         monkeypatch.delenv(f"POCKETDESK_{name}", raising=False)
     path = tmp_path / "config.toml"
     path.write_text(
-        'port = 9001\nallow_system_actions = true\nmax_file_size_bytes = 1024\n',
+        "port = 9001\nallow_system_actions = true\nmax_file_size_bytes = 1024\n",
         encoding="utf-8",
     )
     settings = load_settings(path)
@@ -85,7 +85,7 @@ def test_save_and_load_roundtrip(tmp_path: Path) -> None:
 
 def test_invalid_values_are_rejected() -> None:
     with pytest.raises(ValueError, match="port"):
-        Settings(port=0)
+        Settings(port=65536)
     with pytest.raises(ValueError, match="log_level"):
         Settings(log_level="VERBOSE")
     with pytest.raises(ValueError, match="max_file_size_bytes"):

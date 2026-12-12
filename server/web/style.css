@@ -1,0 +1,45 @@
+body {
+  font-family: system-ui, sans-serif;
+  margin: 0;
+  background: #101418;
+  color: #e6edf3;
+}
+main {
+  max-width: 34rem;
+  margin: 3rem auto;
+  padding: 1rem;
+}
+section {
+  border: 1px solid #30363d;
+  border-radius: 0.5rem;
+  padding: 1rem;
+  margin-bottom: 1rem;
+}
+label {
+  display: block;
+  margin: 0.75rem 0;
+}
+input[type="text"],
+input:not([type]) {
+  width: 100%;
+  padding: 0.5rem;
+  box-sizing: border-box;
+}
+code {
+  display: block;
+  word-break: break-all;
+  color: #7ee787;
+  margin: 0.5rem 0;
+}
+button {
+  padding: 0.6rem 1rem;
+  background: #238636;
+  color: white;
+  border: 0;
+  border-radius: 0.4rem;
+  cursor: pointer;
+}
+button:disabled {
+  background: #30363d;
+  cursor: not-allowed;
+}

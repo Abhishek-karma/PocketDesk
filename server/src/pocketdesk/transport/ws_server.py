@@ -1,0 +1,283 @@
+"""Single-port WSS handler: auth gate, keepalive, frame limits and routing."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import platform
+from typing import TYPE_CHECKING, Literal
+
+from aiohttp import WSMsgType, web
+
+from pocketdesk.auth.tokens import TokenStore
+from pocketdesk.clock import Clock
+from pocketdesk.network import is_lan_address
+from pocketdesk.protocol.codec import (
+    FILE_CHUNK,
+    MAX_BINARY_FRAME,
+    SCREEN_FRAME,
+    binary_type,
+)
+from pocketdesk.protocol.messages import (
+    PROTOCOL_VERSION,
+    Click,
+    Down,
+    Hello,
+    HelloOk,
+    Hotkey,
+    Key,
+    Media,
+    Move,
+    Ping,
+    Pong,
+    Present,
+    ProtocolError,
+    Scroll,
+    System,
+    TapAbs,
+    Text,
+    Up,
+    Zoom,
+    encode_message,
+    error,
+    parse_client_message,
+)
+
+if TYPE_CHECKING:
+    from pocketdesk.config import Settings
+    from pocketdesk.input.base import Injectors
+
+LOGGER = logging.getLogger("pocketdesk.transport.ws")
+
+# Transport guard: bounded memory per frame. The protocol limits (64 KiB text,
+# header + 65,536 B binary) are enforced below and close with 4409. Frames above
+# this guard are rejected by aiohttp with 1009 rather than buffered forever.
+WS_MAX_MESSAGE_BYTES = 1 << 20
+
+
+def is_private_ip(value: str | None) -> bool:
+    """Allow only LAN/loopback source addresses (SECURITY.md §6)."""
+    return is_lan_address(value)
+
+
+def current_os() -> Literal["windows", "macos", "linux"]:
+    name = platform.system()
+    if name == "Windows":
+        return "windows"
+    if name == "Darwin":
+        return "macos"
+    return "linux"
+
+
+class WebSocketServer:
+    """Handles one WSS connection at a time through :meth:`handle`."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        tokens: TokenStore,
+        clock: Clock,
+        injectors: Injectors,
+        capabilities: tuple[str, ...],
+        hello_timeout: float = 5.0,
+        idle_timeout: float = 15.0,
+    ) -> None:
+        self.settings = settings
+        self.tokens = tokens
+        self.clock = clock
+        self.injectors = injectors
+        self.capabilities = capabilities
+        self.hello_timeout = hello_timeout
+        self.idle_timeout = idle_timeout
+        self._connections: dict[str, set[web.WebSocketResponse]] = {}
+        tokens.revoke_hook = self._on_revoke
+
+    async def _close(self, ws: web.WebSocketResponse, code: int) -> None:
+        if not ws.closed:
+            await ws.close(code=code)
+
+    def _on_revoke(self, digest: str) -> None:
+        """Close live sockets whose token was revoked (SECURITY.md §5)."""
+        for ws in tuple(self._connections.get(digest, ())):
+            asyncio.create_task(self._close(ws, 4401))
+
+    async def handle(self, request: web.Request) -> web.StreamResponse:
+        peer = request.remote or ""
+        if not is_private_ip(peer):
+            LOGGER.warning("refused_foreign_ip ip=%s", peer)
+            return web.json_response(
+                encode_message(error("forbidden", "connection refused")), status=403
+            )
+
+        ws = web.WebSocketResponse(max_msg_size=WS_MAX_MESSAGE_BYTES, compress=False)
+        await ws.prepare(request)
+        loop = asyncio.get_running_loop()
+        authenticated = False
+        digest: str | None = None
+        held_buttons: set[str] = set()
+        held_keys: set[str] = set()
+
+        hello_handle = loop.call_later(
+            self.hello_timeout,
+            lambda: asyncio.create_task(self._close(ws, 4401)),
+        )
+        idle_handle = loop.call_later(
+            self.idle_timeout,
+            lambda: asyncio.create_task(self._close(ws, 4000)),
+        )
+
+        try:
+            async for msg in ws:
+                idle_handle.cancel()
+                idle_handle = loop.call_later(
+                    self.idle_timeout,
+                    lambda: asyncio.create_task(self._close(ws, 4000)),
+                )
+
+                if msg.type is WSMsgType.TEXT:
+                    try:
+                        text_bytes = len(msg.data.encode("utf-8"))
+                    except UnicodeEncodeError:
+                        await ws.send_str(
+                            encode_message(error("bad_message", "invalid UTF-8"))
+                        )
+                        continue
+                    if text_bytes > 65_536:
+                        await self._close(ws, 4409)
+                        break
+                    try:
+                        parsed = parse_client_message(msg.data)
+                    except ProtocolError as exc:
+                        if authenticated:
+                            await ws.send_str(encode_message(error(exc.code, exc.msg)))
+                        continue
+
+                    if not authenticated:
+                        if isinstance(parsed, Hello):
+                            digest = await self._hello(ws, parsed, peer)
+                            if digest is not None:
+                                authenticated = True
+                                hello_handle.cancel()
+                                self._connections.setdefault(digest, set()).add(ws)
+                        continue
+                    await self._dispatch(ws, parsed, held_buttons, held_keys)
+
+                elif msg.type is WSMsgType.BINARY:
+                    if not authenticated:
+                        continue
+                    if len(msg.data) > MAX_BINARY_FRAME:
+                        await self._close(ws, 4409)
+                        break
+                    frame_type = binary_type(msg.data)
+                    if frame_type == SCREEN_FRAME:
+                        await ws.send_str(
+                            encode_message(
+                                error(
+                                    "bad_message",
+                                    "screen frames are server-to-client",
+                                )
+                            )
+                        )
+                    elif frame_type != FILE_CHUNK:
+                        await ws.send_str(
+                            encode_message(error("bad_message", "unknown binary type"))
+                        )
+                    # File chunks are routed in M5; screen frames are sent in M3.
+
+                elif msg.type in (WSMsgType.ERROR, WSMsgType.CLOSE, WSMsgType.CLOSED):
+                    break
+        finally:
+            hello_handle.cancel()
+            idle_handle.cancel()
+            if digest is not None:
+                self._connections.get(digest, set()).discard(ws)
+            for button in held_buttons:
+                self.injectors.mouse.up(button)
+            for key in held_keys:
+                self.injectors.keyboard.key(key, "up")
+
+        return ws
+
+    async def _hello(
+        self, ws: web.WebSocketResponse, hello: Hello, peer: str
+    ) -> str | None:
+        if hello.v != PROTOCOL_VERSION:
+            await ws.send_str(
+                encode_message(error("unsupported", "unsupported version"))
+            )
+            await self._close(ws, 4402)
+            return None
+        record = self.tokens.verify(hello.token)
+        if record is None:
+            await ws.send_str(encode_message(error("auth_failed", "invalid token")))
+            await self._close(ws, 4401)
+            return None
+        await ws.send_str(
+            encode_message(
+                HelloOk(
+                    v=PROTOCOL_VERSION,
+                    server=self.settings.server_name,
+                    os=current_os(),
+                    caps=list(self.capabilities),
+                )
+            )
+        )
+        LOGGER.info("client connected device=%s ip=%s", record.device, peer)
+        return record.hash
+
+    async def _dispatch(
+        self,
+        ws: web.WebSocketResponse,
+        message: object,
+        held_buttons: set[str],
+        held_keys: set[str],
+    ) -> None:
+        mouse = self.injectors.mouse
+        keyboard = self.injectors.keyboard
+        media = self.injectors.media
+
+        if isinstance(message, Ping):
+            await ws.send_str(encode_message(Pong(n=message.n)))
+        elif isinstance(message, Move):
+            mouse.move(message.dx, message.dy)
+        elif isinstance(message, Click):
+            mouse.click(message.b, message.n)
+        elif isinstance(message, Down):
+            mouse.down(message.b)
+            held_buttons.add(message.b)
+        elif isinstance(message, Up):
+            mouse.up(message.b)
+            held_buttons.discard(message.b)
+        elif isinstance(message, Scroll):
+            mouse.scroll(message.dx, message.dy)
+        elif isinstance(message, Zoom):
+            mouse.zoom(message.d)
+        elif isinstance(message, TapAbs):
+            await ws.send_str(
+                encode_message(error("forbidden", "screen view is not active"))
+            )
+        elif isinstance(message, Text):
+            keyboard.type_text(message.s)
+        elif isinstance(message, Key):
+            keyboard.key(message.k, message.a)
+            if message.a == "down":
+                held_keys.add(message.k)
+            elif message.a == "up":
+                held_keys.discard(message.k)
+        elif isinstance(message, Hotkey):
+            keyboard.hotkey(message.keys)
+        elif isinstance(message, Media):
+            media.media(message.a)
+        elif isinstance(message, Present):
+            media.present(message.a)
+        elif isinstance(message, System):
+            if "system" not in self.capabilities:
+                await ws.send_str(
+                    encode_message(error("forbidden", "system actions are disabled"))
+                )
+            else:
+                media.system(message.a)
+        else:
+            await ws.send_str(
+                encode_message(error("not_available", "feature not ready"))
+            )

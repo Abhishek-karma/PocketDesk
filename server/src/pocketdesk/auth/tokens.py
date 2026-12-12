@@ -1,0 +1,115 @@
+"""Device token issuance, SHA-256-only storage, verification and revocation."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import secrets
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, replace
+from pathlib import Path
+
+from pocketdesk.clock import Clock
+
+
+@dataclass(frozen=True)
+class TokenRecord:
+    hash: str
+    device: str
+    created: float
+    last_seen: float
+
+
+def token_hash(token: str) -> str:
+    """Hash a token for storage. Plaintext tokens are never persisted or logged."""
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+class TokenStore:
+    """Persistent store of hashed device tokens."""
+
+    def __init__(self, path: Path, clock: Clock) -> None:
+        self._path = path
+        self._clock = clock
+        self._records: dict[str, TokenRecord] = {}
+        self.revoke_hook: Callable[[str], None] | None = None
+        self._load()
+
+    def _load(self) -> None:
+        if not self._path.is_file():
+            return
+        try:
+            raw = json.loads(self._path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            return
+        if not isinstance(raw, dict):
+            return
+        for key, value in raw.items():
+            if not isinstance(key, str) or not isinstance(value, dict):
+                continue
+            try:
+                self._records[key] = TokenRecord(
+                    hash=key,
+                    device=str(value["device"]),
+                    created=float(value["created"]),
+                    last_seen=float(value["last_seen"]),
+                )
+            except (KeyError, TypeError, ValueError):
+                continue
+
+    def _save(self) -> None:
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {key: asdict(record) for key, record in self._records.items()}
+        temporary = self._path.with_name(f"{self._path.name}.tmp")
+        temporary.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        if os.name == "posix":
+            temporary.chmod(0o600)
+        os.replace(temporary, self._path)
+
+    def issue(self, device: str) -> str:
+        """Issue a new 256-bit token; return the plaintext once."""
+        token = secrets.token_urlsafe(32)
+        now = self._clock.now()
+        self._records[token_hash(token)] = TokenRecord(
+            token_hash(token), device, now, now
+        )
+        self._save()
+        return token
+
+    def verify(self, token: str) -> TokenRecord | None:
+        """Return the record for a valid token, updating its last-seen time."""
+        digest = token_hash(token)
+        record = self._records.get(digest)
+        if record is None:
+            return None
+        updated = replace(record, last_seen=self._clock.now())
+        self._records[digest] = updated
+        self._save()
+        return updated
+
+    def revoke(self, token: str) -> bool:
+        """Revoke one token by its plaintext value."""
+        return self.revoke_hash(token_hash(token))
+
+    def revoke_hash(self, digest: str) -> bool:
+        """Revoke one token by its stored SHA-256 hash."""
+        existed = self._records.pop(digest, None) is not None
+        if existed:
+            self._save()
+            if self.revoke_hook is not None:
+                self.revoke_hook(digest)
+        return existed
+
+    def revoke_all(self) -> None:
+        """Revoke every device."""
+        digests = tuple(self._records)
+        self._records.clear()
+        self._save()
+        if self.revoke_hook is not None:
+            for digest in digests:
+                self.revoke_hook(digest)
+
+    def all(self) -> tuple[TokenRecord, ...]:
+        """Return a snapshot of stored records (hashes only)."""
+        return tuple(self._records.values())
