@@ -214,7 +214,7 @@ class ScreenAck(_Model):
 class FileBegin(_Model):
     t: Literal["file_begin"]
     id: str = Field(min_length=1, max_length=16, pattern=r"^[A-Za-z0-9_-]+$")
-    name: str = Field(min_length=1, max_length=255)
+    name: str = Field(min_length=1, max_length=1024)
     size: int = Field(ge=0)
 
 
@@ -251,6 +251,7 @@ class Error(_Model):
     t: Literal["error"] = "error"
     code: str
     msg: str
+    id: str | None = None
 
 
 class ScreenInfo(_Model):
@@ -403,5 +404,5 @@ def encode_message(message: BaseModel) -> str:
     return message.model_dump_json(exclude_none=True)
 
 
-def error(code: str, msg: str) -> Error:
-    return Error(code=code, msg=msg)
+def error(code: str, msg: str, transfer_id: str | None = None) -> Error:
+    return Error(code=code, msg=msg, id=transfer_id)

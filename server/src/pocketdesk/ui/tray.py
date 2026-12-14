@@ -39,6 +39,15 @@ class TrayActions:
     quit: Callable[[], None]
 
 
+def _format_size(size: int) -> str:
+    value = float(max(0, size))
+    for unit in ("B", "KB", "MB", "GB"):
+        if value < 1024 or unit == "GB":
+            return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{value:.1f} GB"
+
+
 def tray_state(snapshot: ServerSnapshot) -> TrayState:
     """Map the server snapshot to the SECURITY.md §5 indicator states."""
     if snapshot.paused:
@@ -126,6 +135,15 @@ class Tray:
             )
         except Exception:
             LOGGER.debug("tray notification failed", exc_info=True)
+
+    def notify_file(self, name: str, size: int) -> None:
+        """Notify the PC that an upload finished."""
+        if self._icon is None:
+            return
+        try:
+            self._icon.notify(f"Saved {name} ({_format_size(size)})", "PocketDesk")
+        except Exception:
+            LOGGER.debug("file notification failed", exc_info=True)
 
     def _run(self) -> None:
         try:

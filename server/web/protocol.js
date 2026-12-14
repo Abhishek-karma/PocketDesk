@@ -142,6 +142,18 @@ class DeskSocket {
     return true;
   }
 
+  sendBinary(data) {
+    if (!this.ready || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+    this.ws.send(data);
+    return true;
+  }
+
+  get bufferedAmount() {
+    return this.ws ? this.ws.bufferedAmount : 0;
+  }
+
   stop() {
     this.intentional = true;
     this.ready = false;

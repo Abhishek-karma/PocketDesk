@@ -101,6 +101,15 @@
           <button type="button" data-system="sleep">Sleep PC</button>
         </div>
 
+        <div id="fileRow" class="files-row" hidden>
+          <label class="file-pick">
+            Choose files
+            <input id="fileInput" type="file" multiple />
+          </label>
+          <button id="fileButton" type="button" disabled>Upload</button>
+        </div>
+        <div id="fileList" class="file-list"></div>
+
         <details class="settings">
           <summary>Settings</summary>
           <label class="range">
@@ -142,9 +151,11 @@
       </section>
     </main>
     <script src="/protocol.js"></script>
+    <script src="/sha256.js"></script>
     <script src="/touchpad.js"></script>
     <script src="/keyboard.js"></script>
     <script src="/screen.js"></script>
+    <script src="/files.js"></script>
     <script src="/app.js"></script>
   </body>
 </html>

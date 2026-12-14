@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from pocketdesk.clock import FakeClock
 from pocketdesk.transport.rate_limit import (
-    GAMEPAD,
     OTHER,
     POINTER,
     TEXT,
@@ -58,7 +57,6 @@ def test_text_and_hotkey_buckets() -> None:
 def test_bucket_mapping() -> None:
     limiter = RateLimiter(FakeClock())
     assert limiter.bucket_for("move") == POINTER
-    assert limiter.bucket_for("pad") == GAMEPAD
     assert limiter.bucket_for("key") == TEXT
     assert limiter.bucket_for("ping") == OTHER
     assert limiter.bucket_for("media") == OTHER

@@ -40,6 +40,10 @@ const elements = {
   presentRow: document.getElementById("presentRow"),
   presentStatus: document.getElementById("presentStatus"),
   systemRow: document.getElementById("systemRow"),
+  fileRow: document.getElementById("fileRow"),
+  fileInput: document.getElementById("fileInput"),
+  fileButton: document.getElementById("fileButton"),
+  fileList: document.getElementById("fileList"),
 };
 
 const defaults = {
@@ -53,6 +57,7 @@ const settings = { ...defaults };
 let client = null;
 let keyboard = null;
 let screenView = null;
+let fileUploader = null;
 let ready = false;
 let caps = [];
 let connectedLabel = "connected";
@@ -98,9 +103,11 @@ function setReady(value) {
   if (!value) {
     if (keyboard) keyboard.clearText();
     if (screenView) screenView.reset();
+    if (fileUploader) fileUploader.abortAll();
     elements.presentStatus.textContent = "";
     setRtt(null);
   }
+  if (fileUploader) fileUploader.refresh();
 }
 
 function setCaps(next) {
@@ -109,7 +116,9 @@ function setCaps(next) {
   elements.mediaRow.hidden = !hasMedia;
   elements.presentRow.hidden = !hasMedia;
   elements.systemRow.hidden = !caps.includes("system");
+  elements.fileRow.hidden = !caps.includes("files");
   if (!hasMedia) elements.presentStatus.textContent = "";
+  if (fileUploader) fileUploader.setAvailable(caps.includes("files"));
 }
 
 function refreshPairButton() {
@@ -162,6 +171,9 @@ function startClient(token, device) {
     onMessage: (message) => {
       if (message.t === "screen_info") screenView.handleInfo(message);
       else if (message.t === "caps") setCaps(message.caps);
+      else if (message.t === "file_progress" || message.t === "file_ok") {
+        fileUploader.handleMessage(message);
+      }
     },
     onBinary: (buffer) => screenView.handleBinary(buffer),
     onDisconnect: () => {
@@ -185,6 +197,10 @@ function startClient(token, device) {
       setStatus("not connected");
     },
     onError: (message) => {
+      if (message.id && fileUploader) {
+        fileUploader.handleMessage(message);
+        return;
+      }
       if (screenView) screenView.handleError(message);
       if (message.code === "rate_limited") {
         setStatus("busy — messages throttled");
@@ -338,6 +354,19 @@ function init() {
     haptic,
   });
   screenView.setAvailable(false);
+  fileUploader = new FileUploader({
+    elements: {
+      row: elements.fileRow,
+      input: elements.fileInput,
+      button: elements.fileButton,
+      list: elements.fileList,
+    },
+    send: (message) => Boolean(client && client.send(message)),
+    sendBinary: (data) => Boolean(client && client.sendBinary(data)),
+    bufferedAmount: () => (client ? client.bufferedAmount : 0),
+    isReady: () => ready,
+  });
+  fileUploader.setAvailable(false);
   elements.fingerprint.textContent = qrFingerprint || "not supplied";
   elements.verified.addEventListener("change", refreshPairButton);
   elements.pairButton.addEventListener("click", pair);

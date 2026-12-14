@@ -18,6 +18,7 @@ from pocketdesk.auth.tls import load_or_create, private_addresses, ssl_context
 from pocketdesk.auth.tokens import TokenRecord, TokenStore
 from pocketdesk.clock import Clock, SystemClock
 from pocketdesk.config import Settings, save_settings
+from pocketdesk.files.transfer import default_received_dir
 from pocketdesk.input.base import Injectors
 from pocketdesk.input.factory import build_injectors
 from pocketdesk.network import pick_qr_address
@@ -28,9 +29,9 @@ from pocketdesk.transport.ws_server import ClientInfo, WebSocketServer
 from pocketdesk.ui.qr import qr_ascii, qr_png
 
 LOGGER = logging.getLogger("pocketdesk.app")
-# Only advertise features the current build can route. Gamepad and files arrive
+# Only advertise features the current build can route. Files arrive
 # in M5; system is conditional on the PC setting.
-BASE_CAPS: tuple[str, ...] = ("mouse", "keyboard", "media")
+BASE_CAPS: tuple[str, ...] = ("mouse", "keyboard", "media", "files")
 _UNSET: Final = object()
 
 
@@ -54,6 +55,7 @@ class PocketDeskServer:
         hello_timeout: float = 5.0,
         idle_timeout: float = 15.0,
         screen_source: ScreenSource | None | object = _UNSET,
+        received_dir: Path | None = None,
     ) -> None:
         self.settings = settings
         self.allow_system_actions = settings.allow_system_actions
@@ -66,6 +68,7 @@ class PocketDeskServer:
         else:
             self.screen_source = cast(ScreenSource | None, screen_source)
         self.web_dir = web_dir or Path(__file__).parents[2] / "web"
+        self.received_dir = received_dir or default_received_dir()
         self.addresses = private_addresses()
         self.tls = load_or_create(
             settings.config_dir, self.addresses, settings.server_name
@@ -85,6 +88,7 @@ class PocketDeskServer:
             self.injectors,
             tuple(caps),
             screen_source=self.screen_source,
+            received_dir=self.received_dir,
             hello_timeout=hello_timeout,
             idle_timeout=idle_timeout,
         )
@@ -139,6 +143,9 @@ class PocketDeskServer:
 
     def set_notifier(self, callback: Callable[[str], None]) -> None:
         self.ws_server.on_first_connection = callback
+
+    def set_file_notifier(self, callback: Callable[[str, int], None]) -> None:
+        self.ws_server.on_file_received = callback
 
     async def pause(self) -> None:
         if self.paused:

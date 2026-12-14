@@ -72,10 +72,10 @@ PocketDesk can type, click, and read the screen of a PC. Treat it as remote-acce
 ## 8. File safety
 - Save only inside `~/PocketDesk/Received/`. Resolve the final path and verify it is still inside that directory before every write.
 - Sanitize algorithm, in order:
-  1. Reject `name` with control characters.
+  1. Reject `name` with control, bidi, or format characters.
   2. Take the basename after the last `/` **and** the last `\`.
   3. Remove any `..` segments; replace remaining path separators with `_`.
-  4. Trim leading/trailing dots and spaces; collapse runs of `_`.
+  4. Replace Windows-invalid characters (`< > : " | ? *`) with `_`, trim leading/trailing dots and spaces, and collapse runs of `_`.
   5. Reject Windows reserved names (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`, case-insensitive, with or without extension).
   6. Truncate to 255 bytes of UTF‑8 without splitting a code point; append a short hash if truncation occurred.
   7. If the target exists, append ` (1)`, ` (2)`, … before the extension. Never overwrite.

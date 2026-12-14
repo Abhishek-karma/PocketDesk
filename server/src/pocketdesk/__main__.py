@@ -33,6 +33,7 @@ async def run(settings: Settings) -> None:
     )
     tray = Tray(server.snapshot, actions, settings.panic_hotkey)
     server.set_notifier(tray.notify)
+    server.set_file_notifier(tray.notify_file)
     tray.start()
     hotkey: PynputHotkeyListener | None = None
     try:

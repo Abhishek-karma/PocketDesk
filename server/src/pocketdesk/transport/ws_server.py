@@ -7,7 +7,7 @@ import logging
 import platform
 import threading
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 
 from aiohttp import WSMsgType, web
@@ -15,19 +15,27 @@ from pydantic import BaseModel
 
 from pocketdesk.auth.tokens import TokenStore
 from pocketdesk.clock import Clock
+from pocketdesk.files.transfer import FileTransferService, TransferError
 from pocketdesk.input.coalesce import MoveAccumulator
 from pocketdesk.network import is_lan_address
 from pocketdesk.protocol.codec import (
     FILE_CHUNK,
     MAX_BINARY_FRAME,
     SCREEN_FRAME,
+    CodecError,
     binary_type,
+    decode_file_chunk,
 )
 from pocketdesk.protocol.messages import (
     PROTOCOL_VERSION,
     Caps,
     Click,
     Down,
+    FileBegin,
+    FileCancel,
+    FileEnd,
+    FileOk,
+    FileProgress,
     Hello,
     HelloOk,
     Hotkey,
@@ -58,6 +66,8 @@ from pocketdesk.screen.streamer import ScreenSettings, ScreenStreamer
 from pocketdesk.transport.rate_limit import RateLimiter
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from pocketdesk.config import Settings
     from pocketdesk.input.base import Injectors
 
@@ -98,6 +108,12 @@ class ClientInfo:
 
 
 @dataclass
+class _FileState:
+    service: FileTransferService
+    last_progress: dict[str, float] = field(default_factory=dict)
+
+
+@dataclass
 class _Client:
     device: str
     digest: str
@@ -117,6 +133,7 @@ class WebSocketServer:
         injectors: Injectors,
         capabilities: tuple[str, ...],
         screen_source: ScreenSource | None = None,
+        received_dir: Path | None = None,
         hello_timeout: float = 5.0,
         idle_timeout: float = 15.0,
     ) -> None:
@@ -126,6 +143,8 @@ class WebSocketServer:
         self.injectors = injectors
         self._capabilities = list(capabilities)
         self.screen_source = screen_source
+        self.received_dir = received_dir
+        self.on_file_received: Callable[[str, int], None] | None = None
         self.hello_timeout = hello_timeout
         self.idle_timeout = idle_timeout
         self.paused = False
@@ -240,6 +259,7 @@ class WebSocketServer:
         moves = MoveAccumulator(self.injectors.mouse.move)
         limiter = RateLimiter(self.clock)
         screen_state = _ScreenState()
+        file_state = _FileState(FileTransferService(self.settings, self.received_dir))
 
         hello_handle = loop.call_later(
             self.hello_timeout,
@@ -320,6 +340,7 @@ class WebSocketServer:
                             held_keys,
                             moves,
                             screen_state,
+                            file_state,
                         )
                     except Exception:
                         LOGGER.exception("input injection failed")
@@ -346,11 +367,36 @@ class WebSocketServer:
                                 )
                             )
                         )
-                    elif frame_type != FILE_CHUNK:
+                    elif frame_type == FILE_CHUNK:
+                        try:
+                            chunk = decode_file_chunk(msg.data)
+                        except CodecError:
+                            await ws.send_str(
+                                encode_message(
+                                    error("bad_message", "invalid file chunk")
+                                )
+                            )
+                            continue
+                        try:
+                            received = file_state.service.chunk(chunk.id, chunk.data)
+                        except TransferError as exc:
+                            await ws.send_str(
+                                encode_message(error(exc.code, exc.msg, chunk.id))
+                            )
+                            continue
+                        now = self.clock.now()
+                        last = file_state.last_progress.get(chunk.id)
+                        if last is None or now - last >= 0.5:
+                            file_state.last_progress[chunk.id] = now
+                            await ws.send_str(
+                                encode_message(
+                                    FileProgress(id=chunk.id, bytes=received)
+                                )
+                            )
+                    else:
                         await ws.send_str(
                             encode_message(error("bad_message", "unknown binary type"))
                         )
-                    # File chunks are routed in M5; screen frames are sent in M3.
 
                 elif msg.type in (WSMsgType.ERROR, WSMsgType.CLOSE, WSMsgType.CLOSED):
                     break
@@ -367,6 +413,7 @@ class WebSocketServer:
                 except Exception:
                     LOGGER.exception("screen streamer stop failed")
                 screen_state.streamer = None
+            file_state.service.cleanup_all()
             try:
                 moves.flush()
             except Exception:
@@ -511,6 +558,49 @@ class WebSocketServer:
             state.streamer = None
         self._set_streaming(ws, False)
 
+    async def _begin_file(
+        self,
+        ws: web.WebSocketResponse,
+        message: FileBegin,
+        state: _FileState,
+    ) -> None:
+        try:
+            state.service.begin(message.id, message.name, message.size)
+        except TransferError as exc:
+            await ws.send_str(encode_message(error(exc.code, exc.msg, message.id)))
+
+    async def _end_file(
+        self,
+        ws: web.WebSocketResponse,
+        message: FileEnd,
+        state: _FileState,
+    ) -> None:
+        try:
+            name, size = state.service.end(message.id, message.sha256)
+        except TransferError as exc:
+            state.last_progress.pop(message.id, None)
+            await ws.send_str(encode_message(error(exc.code, exc.msg, message.id)))
+            return
+        state.last_progress.pop(message.id, None)
+        await ws.send_str(encode_message(FileOk(id=message.id, size=size)))
+        if self.on_file_received is not None:
+            try:
+                self.on_file_received(name, size)
+            except Exception:
+                LOGGER.debug("file notification failed", exc_info=True)
+
+    async def _cancel_file(
+        self,
+        ws: web.WebSocketResponse,
+        message: FileCancel,
+        state: _FileState,
+    ) -> None:
+        state.last_progress.pop(message.id, None)
+        try:
+            state.service.cancel(message.id)
+        except TransferError as exc:
+            await ws.send_str(encode_message(error(exc.code, exc.msg, message.id)))
+
     async def _dispatch(
         self,
         ws: web.WebSocketResponse,
@@ -519,6 +609,7 @@ class WebSocketServer:
         held_keys: set[str],
         moves: MoveAccumulator,
         screen_state: _ScreenState,
+        file_state: _FileState,
     ) -> None:
         mouse = self.injectors.mouse
         keyboard = self.injectors.keyboard
@@ -560,6 +651,12 @@ class WebSocketServer:
         elif isinstance(message, ScreenAck):
             if screen_state.streamer is not None:
                 screen_state.streamer.ack(message.seq)
+        elif isinstance(message, FileBegin):
+            await self._begin_file(ws, message, file_state)
+        elif isinstance(message, FileEnd):
+            await self._end_file(ws, message, file_state)
+        elif isinstance(message, FileCancel):
+            await self._cancel_file(ws, message, file_state)
         elif isinstance(message, Text):
             keyboard.type_text(message.s)
         elif isinstance(message, Key):

@@ -319,6 +319,72 @@ button.secondary {
   font-weight: 500;
 }
 
+.files-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 0;
+}
+
+.file-pick {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.file-pick input {
+  color: var(--text);
+  font-size: 0.82rem;
+}
+
+.files-row button {
+  min-width: 96px;
+}
+
+.file-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.file-item {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+}
+
+.file-item progress {
+  width: 100%;
+  grid-column: 1 / -1;
+  accent-color: var(--accent);
+}
+
+.file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.85rem;
+}
+
+.file-state {
+  color: var(--muted);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+.file-item.failed {
+  border-color: var(--danger);
+}
+
 .settings {
   margin-top: 18px;
   padding: 12px 14px;

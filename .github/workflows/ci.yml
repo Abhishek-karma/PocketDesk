@@ -29,6 +29,8 @@ jobs:
           node --check web/touchpad.js
           node --check web/keyboard.js
           node --check web/screen.js
+          node --check web/sha256.js
+          node --check web/files.js
           node --check web/app.js
       - name: Test
         run: pytest

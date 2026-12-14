@@ -177,7 +177,7 @@ Backpressure and adaptation:
 {"t":"file_progress","id":"u1","bytes":524288}
 ```
 - `id`: 1–16 chars from `[A-Za-z0-9_-]`. It occupies the 16-byte binary header (§6.2), NUL-padded.
-- `name`: 1–255 characters; the sanitized final filename must be ≤ 255 bytes of UTF‑8 (`SECURITY.md` §8). `size`: 0…`max_file_size_bytes` (default 2 GiB); exceeding it is rejected at `file_begin` with `too_large`.
+- `name`: 1–1024 characters; the sanitized final filename must be ≤ 255 bytes of UTF‑8 (`SECURITY.md` §8). `size`: 0…`max_file_size_bytes` (default 2 GiB); exceeding it is rejected at `file_begin` with `too_large`.
 - One active transfer per `id`; a duplicate active `id` → `duplicate_id`.
 - After `file_begin`, send zero or more `0x02` binary frames (zero for `size = 0`), then `file_end`. Chunk payload ≤ 65,536 B; a larger frame → close **4409** (§1).
 - `file_progress.bytes` is **cumulative bytes received so far** for that `id` (not a delta). Sent by the server at most every 500 ms per transfer.
@@ -188,8 +188,10 @@ Backpressure and adaptation:
 
 ## 5. Error messages
 ```json
-{"t":"error","code":"<code>","msg":"<human readable, never a token/code/typed text>"}
+{"t":"error","code":"<code>","msg":"<human readable, never a token/code/typed text>","id":"u1"}
 ```
+`id` is optional and is included only for `file_*` failures so the client can match the failed transfer.
+
 Codes: `auth_failed`, `unknown_type`, `bad_message`, `bad_key`, `rate_limited`, `forbidden`, `unsupported`, `not_available`, `internal`, `too_large`, `duplicate_id`, `checksum_mismatch`, `cancelled`.
 
 `not_available` covers a feature the PC cannot provide right now (e.g., screen capture unavailable). Rate-limit errors are sent once per abuse window, then messages are silently dropped to avoid log spam.

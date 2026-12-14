@@ -7,7 +7,6 @@ from dataclasses import dataclass
 from pocketdesk.clock import Clock
 
 POINTER = "pointer"
-GAMEPAD = "gamepad"
 TEXT = "text"
 HOTKEY = "hotkey"
 SCREEN = "screen"
@@ -15,7 +14,6 @@ OTHER = "other"
 
 RATE_LIMITS: dict[str, int] = {
     POINTER: 200,
-    GAMEPAD: 200,
     TEXT: 20,
     HOTKEY: 10,
     SCREEN: 60,
@@ -30,8 +28,6 @@ BUCKET_BY_TYPE: dict[str, str] = {
     "scroll": POINTER,
     "zoom": POINTER,
     "tap_abs": POINTER,
-    "pad": GAMEPAD,
-    "pad_release": GAMEPAD,
     "text": TEXT,
     "key": TEXT,
     "hotkey": HOTKEY,

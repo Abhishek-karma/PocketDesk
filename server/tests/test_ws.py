@@ -426,6 +426,8 @@ async def test_web_client_assets_are_served(
         "/touchpad.js",
         "/keyboard.js",
         "/screen.js",
+        "/sha256.js",
+        "/files.js",
         "/style.css",
     ):
         response = await client.get(url(server, path), ssl=False)
