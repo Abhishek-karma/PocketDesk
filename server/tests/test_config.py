@@ -97,3 +97,13 @@ def test_setup_logging_sets_level() -> None:
     assert logging.getLogger().level == logging.DEBUG
     assert VALID_LEVELS
     setup_logging("INFO")
+
+
+def test_setup_logging_writes_rotating_file(tmp_path: Path) -> None:
+    log_file = tmp_path / "logs" / "pocketdesk.log"
+    setup_logging("INFO", log_file)
+    logging.getLogger("pocketdesk.test").info("packaging log check")
+    for handler in logging.getLogger().handlers:
+        handler.flush()
+    assert "packaging log check" in log_file.read_text(encoding="utf-8")
+    setup_logging("INFO")

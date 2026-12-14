@@ -59,11 +59,12 @@ Work top to bottom. Tick a box **in the same commit** as the work. Do not start 
 **Status:** `flutter analyze`, `flutter test`, Android debug APK build, and live core pairing/pinning/screen/file-upload smoke pass; physical-device acceptance and an iOS build remain manual checks.
 
 ## Milestone 7 — Packaging & polish
-- [ ] PyInstaller build; Windows installer (Inno Setup or MSIX); optional start-with-Windows
+- [x] PyInstaller build; Windows installer (Inno Setup or MSIX); optional start-with-Windows
 - [ ] Windows Firewall rule prompt/helper
 - [ ] README screenshots, user guide, troubleshooting (firewall, same Wi-Fi, fingerprint check, DHCP re-pair)
 - [ ] Performance pass: record idle/streaming/file-transfer latency and CPU in `docs/PERF.md`
 **Done when:** a clean Windows machine can install, pair, and use all features without a dev environment.
+**Status:** portable EXE and Inno Setup installer build; packaged web/QR pairing/WSS/screen/file smoke passes. The installer's firewall rule and Start-with-Windows task are scripted but need the clean-machine install test, which together with camera QR, packaged input actions, screenshots/user guide and `PERF.md` remains manual.
 
 ## Backlog (post v1)
 macOS and Linux (X11) support · clipboard sync · PC→phone file transfer · audio streaming · WebRTC/H.264 video · monitor-spanning UI · relay server for remote use · biometric lock in app

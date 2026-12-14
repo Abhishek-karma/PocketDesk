@@ -40,6 +40,10 @@ mypy src                            # types
 # mobile (Milestone 6+)
 cd mobile && flutter pub get && flutter run
 flutter test
+
+# windows packaging (from the repo root; installs PyInstaller into server/.venv)
+cd server && pip install -e ".[dev,packaging]"
+cd .. && powershell -ExecutionPolicy Bypass -File packaging/build_windows.ps1
 ```
 
 ## Definition of done (every task)

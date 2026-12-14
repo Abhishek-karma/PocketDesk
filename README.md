@@ -40,6 +40,28 @@ Scan the PC QR to pin the certificate and pair. The manual fallback, mDNS
 discovery, permissions and test commands are documented in
 [`mobile/README.md`](mobile/README.md).
 
+## Windows server executable (Milestone 7)
+Build the portable EXE and installer:
+
+```powershell
+cd server
+.venv\Scripts\python.exe -m pip install -e ".[dev,packaging]"
+cd ..
+powershell -ExecutionPolicy Bypass -File packaging\build_windows.ps1
+```
+
+Artifacts are written to `dist/`:
+
+- `PocketDesk.exe` — portable, no Python required.
+- `PocketDesk-<version>-Setup.exe` — per-machine installer with a private-network
+  firewall rule and optional Start-with-Windows task (built when Inno Setup 6 is
+  installed).
+
+The binaries are unsigned until a code-signing certificate is added, so Windows
+SmartScreen shows an "unknown publisher" warning. Packaging details, data paths
+and the clean-machine checklist are in
+[`docs/PACKAGING.md`](docs/PACKAGING.md).
+
 ## Repo layout
 See `docs/ARCHITECTURE.md`. Documentation lives in `docs/`.
 
@@ -53,5 +75,6 @@ See `docs/ARCHITECTURE.md`. Documentation lives in `docs/`.
 | `docs/FEATURES.md` | Feature specs + acceptance criteria |
 | `docs/ROADMAP.md` | Milestones and task checklist |
 | `docs/TESTING.md` | Test strategy and manual checklist |
+| `docs/PACKAGING.md` | Windows EXE/installer build, data paths and release checks |
 | `mobile/README.md` | Flutter app setup, pairing and permissions |
 | `docs/PERF.md` | Measured latency/CPU (created in Milestone 7) |

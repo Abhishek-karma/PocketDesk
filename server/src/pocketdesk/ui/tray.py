@@ -108,6 +108,7 @@ class Tray:
         self._thread.start()
         self._poll_thread = threading.Thread(target=self._poll, daemon=True)
         self._poll_thread.start()
+        LOGGER.info("tray icon started")
         return True
 
     def stop(self) -> None:

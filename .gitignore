@@ -7,3 +7,6 @@ __pycache__/
 .ruff_cache/
 config.toml
 *.log
+/build/
+/dist/
+.idea/

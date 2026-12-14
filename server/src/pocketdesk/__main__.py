@@ -6,6 +6,7 @@ import asyncio
 import ctypes
 import logging
 import sys
+from pathlib import Path
 
 from pocketdesk import __version__
 from pocketdesk.app import PocketDeskServer
@@ -65,15 +66,50 @@ def _enable_dpi_awareness() -> None:
             LOGGER.debug("DPI awareness unavailable", exc_info=True)
 
 
+def _frozen_log_file(settings: Settings) -> Path | None:
+    """Use a rotating log file when the windowed EXE has no console."""
+    if getattr(sys, "frozen", False):
+        return settings.config_dir / "logs" / "pocketdesk.log"
+    return None
+
+
+def _show_startup_error(message: str) -> None:
+    """Show a native dialog from a windowed build; log/print otherwise."""
+    LOGGER.error("%s", message)
+    if sys.platform == "win32":
+        try:
+            ctypes.windll.user32.MessageBoxW(None, message, "PocketDesk", 0x10)
+            return
+        except Exception:
+            LOGGER.debug("could not show the startup dialog", exc_info=True)
+    if sys.stderr is not None:
+        print(message, file=sys.stderr)
+
+
 def main() -> None:
     _enable_dpi_awareness()
-    settings = load_settings()
-    setup_logging(settings.log_level)
+    try:
+        settings = load_settings()
+    except Exception as exc:
+        _show_startup_error(f"PocketDesk could not load its settings:\n{exc}")
+        raise SystemExit(1) from exc
+    log_file = _frozen_log_file(settings)
+    setup_logging(settings.log_level, log_file)
     LOGGER.info("PocketDesk %s starting on port %d", __version__, settings.port)
     try:
         asyncio.run(run(settings))
     except KeyboardInterrupt:
         LOGGER.info("PocketDesk stopped")
+    except Exception as exc:
+        LOGGER.exception("PocketDesk failed to start")
+        detail = f"{type(exc).__name__}: {exc}"
+        if log_file is not None:
+            detail += f"\n\nDetails: {log_file}"
+        _show_startup_error(
+            f"PocketDesk could not start.\n\n{detail}\n\n"
+            "If another copy is already running, use its tray icon."
+        )
+        raise SystemExit(1) from exc
 
 
 if __name__ == "__main__":

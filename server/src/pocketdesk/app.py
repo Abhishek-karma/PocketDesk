@@ -43,6 +43,14 @@ class ServerSnapshot:
     connected: tuple[ClientInfo, ...]
 
 
+def _default_web_dir() -> Path:
+    """Resolve the bundled web client in both a source tree and PyInstaller."""
+    bundled = getattr(sys, "_MEIPASS", None)
+    if bundled:
+        return Path(bundled) / "web"
+    return Path(__file__).parents[2] / "web"
+
+
 class PocketDeskServer:
     """Owns all server-side state for one process."""
 
@@ -67,7 +75,7 @@ class PocketDeskServer:
             self.screen_source = build_screen_source()
         else:
             self.screen_source = cast(ScreenSource | None, screen_source)
-        self.web_dir = web_dir or Path(__file__).parents[2] / "web"
+        self.web_dir = web_dir or _default_web_dir()
         self.received_dir = received_dir or default_received_dir()
         self.addresses = private_addresses()
         self.tls = load_or_create(
@@ -237,11 +245,13 @@ class PocketDeskServer:
         if sockets:
             self.port = int(sockets[0].getsockname()[1])
         self.discovery = Discovery(self.settings.server_name, self.port, self.addresses)
-        self.discovery.start()
+        # zeroconf's synchronous API blocks the calling thread waiting for the
+        # loop, so keep it off the asyncio loop.
+        await asyncio.to_thread(self.discovery.start)
         LOGGER.info("server listening port=%d", self.port)
         self.show_qr()
 
     async def stop(self) -> None:
         if self.discovery is not None:
-            self.discovery.stop()
+            await asyncio.to_thread(self.discovery.stop)
         await self.runner.cleanup()

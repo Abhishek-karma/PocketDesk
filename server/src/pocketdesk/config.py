@@ -7,8 +7,10 @@ import logging
 import os
 import platform
 import socket
+import sys
 import tomllib
 from dataclasses import dataclass, field, fields, replace
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any, get_type_hints
 
@@ -141,6 +143,27 @@ def save_settings(settings: Settings, path: Path | None = None) -> Path:
     return target
 
 
-def setup_logging(level: str = "INFO") -> None:
-    """Configure the root logger. Never configure secret-bearing formats here."""
-    logging.basicConfig(level=level.upper(), format=LOG_FORMAT, force=True)
+def setup_logging(level: str = "INFO", log_file: Path | None = None) -> None:
+    """Configure the root logger. Never log tokens or typed text.
+
+    Frozen builds pass a rotating file path because they have no console.
+    """
+    handlers: list[logging.Handler] = []
+    if log_file is not None:
+        log_file.parent.mkdir(parents=True, exist_ok=True)
+        handlers.append(
+            RotatingFileHandler(
+                log_file,
+                maxBytes=1_000_000,
+                backupCount=3,
+                encoding="utf-8",
+            )
+        )
+    if sys.stderr is not None:
+        handlers.append(logging.StreamHandler(sys.stderr))
+    logging.basicConfig(
+        level=level.upper(),
+        format=LOG_FORMAT,
+        handlers=handlers,
+        force=True,
+    )

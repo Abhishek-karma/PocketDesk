@@ -33,6 +33,9 @@ Client sends `ping` with `n` = epoch ms; RTT = `now_ms - n` displayed in the UI.
 - [ ] Revoked device can no longer connect; "Revoke all" works
 - [ ] Tray indicator colours, "Controlled by <device>", streaming indicator
 - [ ] Firewall prompt flow on a clean Windows install
+- [ ] `packaging\build_windows.ps1` builds `dist\PocketDesk.exe` and the Inno Setup installer; packaged smoke covers bundled web, QR, WSS hello/caps, screen frame/ack and file upload
+- [ ] Installer on a clean PC: UAC, private firewall rule, optional Start with Windows, uninstall removes app/shortcuts/rule but keeps `%APPDATA%\PocketDesk` and Received files
+- [ ] Unsigned EXE/installer shows the expected SmartScreen warning
 - [ ] Logs contain no token, code, or typed text
 
 ## Failure-case coverage index

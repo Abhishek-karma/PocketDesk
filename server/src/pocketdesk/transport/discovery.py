@@ -6,6 +6,7 @@ import ipaddress
 import logging
 import socket
 
+from zeroconf import Error as ZeroconfError
 from zeroconf import ServiceInfo, Zeroconf
 
 LOGGER = logging.getLogger("pocketdesk.transport.discovery")
@@ -40,7 +41,8 @@ class Discovery:
         try:
             self._zeroconf = Zeroconf()
             self._zeroconf.register_service(info)
-        except OSError as exc:
+        except (OSError, ZeroconfError) as exc:
+            # mDNS is optional; never prevent the TLS server from starting.
             LOGGER.warning("mdns unavailable: %s", type(exc).__name__)
             self._zeroconf = None
 

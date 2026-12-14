@@ -1,0 +1,181 @@
+# Packaging (Windows)
+
+This document is the design and build contract for shipping the PocketDesk
+**server** as a Windows executable. It is written before implementation; the
+`ROADMAP.md` Milestone 7 boxes stay unticked until each artifact is built and
+verified.
+
+## Goals
+
+- A normal Windows 10/11 x64 user can install and run the server **without
+  Python, a virtualenv, or the source tree**.
+- The packaged server keeps the v1 security model: TLS on one port, pairing,
+  token auth, LAN-only peer check, fingerprint in the QR.
+- The web client is bundled so `https://<pc>:8765/` works from a phone browser.
+- The tray, QR image, panic hotkey, screen capture, media/system controls and
+  file transfer behave the same as in development.
+- Uninstalling removes program files and the firewall rule. **User data and
+  received files are never deleted by the uninstaller.**
+
+## Non-goals (v1)
+
+- macOS/Linux packaging, MSIX, auto-update, telemetry, relay/cloud access.
+- Code signing. The executable and installer will trigger a SmartScreen
+  "unknown publisher" warning until a certificate is purchased; the README
+  documents this.
+- A second-instance guard. A duplicate launch fails to bind port 8765 and shows
+  the startup error dialog; the running instance is unaffected.
+- Bundling a Python interpreter for development use.
+
+## Artifacts
+
+| Artifact | Produced by | Purpose |
+|---|---|---|
+| `dist/PocketDesk.exe` | PyInstaller 6.x, one-file, windowed | Portable server; also the payload installed by the installer |
+| `dist/PocketDesk-<version>-Setup.exe` | Inno Setup 6 (optional build stage) | Per-machine installer with firewall rule and optional startup |
+| `dist/SHA256SUMS.txt` | `packaging/build_windows.ps1` | Checksums of the two artifacts |
+
+The single-EXE choice follows `ARCHITECTURE.md` ("PyInstaller (single exe)").
+PyInstaller extracts to a per-run temporary directory, so first start is a few
+seconds slower than later starts. UPX is disabled: it saves space but increases
+antivirus false positives.
+
+## Runtime layout
+
+| Path | Contents | Survives uninstall |
+|---|---|---|
+| `%APPDATA%\PocketDesk\config.toml` | User settings (created manually if needed) | yes |
+| `%APPDATA%\PocketDesk\cert.pem`, `key.pem` | Self-signed TLS identity | yes |
+| `%APPDATA%\PocketDesk\tokens.json` | Hashed device tokens | yes |
+| `%APPDATA%\PocketDesk\pairing-qr.png` | Latest QR image opened from the tray | yes |
+| `%APPDATA%\PocketDesk\logs\pocketdesk.log` | Rotating diagnostic log (1 MB x 3) | yes |
+| `%USERPROFILE%\PocketDesk\Received\` | Phone-to-PC uploads | yes |
+| `C:\Program Files\PocketDesk\` | Installed `PocketDesk.exe`, uninstaller | no |
+
+The log file must never contain tokens, pairing codes, typed text, or file
+contents. Existing log statements already follow `SECURITY.md` §10; the file
+handler only changes the destination.
+
+## Implementation notes
+
+1. **Bundled web root.** `PocketDeskServer` resolves `sys._MEIPASS / "web"` when
+   frozen and falls back to the repository path otherwise. `server/web` is
+   bundled as `web`.
+2. **File logging in frozen builds.** `setup_logging` accepts an optional
+   rotating file handler. `__main__` passes
+   `%APPDATA%\PocketDesk\logs\pocketdesk.log` only when `sys.frozen` is set.
+   Development keeps console logging only.
+3. **Visible startup failure.** In a windowed EXE there is no console. The
+   entry point catches startup errors, logs them, and shows a native
+   `MessageBoxW` with a short message and the log path. Tokens and typed text
+   are never included.
+4. **mDNS off the event loop.** `zeroconf`'s synchronous `register_service`
+   blocks waiting for the asyncio loop, so discovery starts/stops in a worker
+   thread. mDNS failures are logged and do not stop the TLS server.
+5. **Version metadata.** The EXE carries `ProductName=PocketDesk`,
+   `FileDescription=PocketDesk Server`, `FileVersion=<pyproject version>`, and
+   the project-owned icon.
+6. **Build tooling.**
+   - `packaging/pocketdesk.spec` — one-file/windowed, web data, icon, version
+     resource, hidden imports for the Windows `pynput`/`pystray` backends,
+     `qrcode.image.pil` and `mss.windows`.
+   - `packaging/make_icon.py`, `packaging/pocketdesk.ico` — original
+     PocketDesk icon, no third-party product assets.
+   - `packaging/version_info.txt` — Windows version resource, checked against
+     `pocketdesk.__version__` by a test.
+   - `packaging/pocketdesk.iss` — Inno Setup 6 script.
+   - `packaging/build_windows.ps1` — tests, PyInstaller, optional ISCC,
+     checksums.
+
+## PyInstaller build
+
+```powershell
+cd server
+.venv\Scripts\python.exe -m pip install -e ".[dev,packaging]"
+
+cd ..
+powershell -ExecutionPolicy Bypass -File packaging\build_windows.ps1
+```
+
+The script runs, in order: `ruff format --check`, `ruff check`, `mypy`, `pytest`,
+`pyinstaller --clean --noconfirm packaging\pocketdesk.spec`, then optionally
+`ISCC.exe packaging\pocketdesk.iss` when Inno Setup 6 is installed. It writes
+`dist\SHA256SUMS.txt`.
+
+## Installer
+
+Inno Setup 6, per-machine install (`Program Files`, admin). Details:
+
+- `AppName=PocketDesk`, `AppId` fixed for upgrades, uninstaller included.
+- Start-menu shortcut always; desktop shortcut and **Start with Windows** are
+  optional tasks. The startup shortcut goes in the common Startup folder, so it
+  works for every user without a registry Run key.
+- The installer adds one inbound rule, private profile only:
+
+  ```text
+  netsh advfirewall firewall add rule name="PocketDesk Server" dir=in
+      action=allow program="<install>\PocketDesk.exe" protocol=TCP
+      localport=8765 profile=private enable=yes
+  ```
+
+  It is removed on uninstall by rule name. If the user changes the port in
+  `config.toml`, they must adjust the rule (documented in troubleshooting).
+- Uninstall removes the program, shortcuts, startup entry and firewall rule.
+  It leaves `%APPDATA%\PocketDesk` and `%USERPROFILE%\PocketDesk\Received`
+  untouched.
+- Because the installer needs admin for `Program Files` and the firewall rule,
+  `PrivilegesRequired=admin`. An unsigned installer shows the SmartScreen
+  warning; that is expected until code signing is added.
+
+Portable EXE users get the standard Windows Firewall prompt on first bind; the
+README explains allowing it on **Private** networks only and what to do if the
+prompt was dismissed.
+
+## Verification (clean-machine acceptance)
+
+Build machine:
+
+- `ruff format --check`, `ruff check`, `mypy`, `pytest` pass.
+- `PocketDesk.exe` starts with a tray icon and writes `logs\pocketdesk.log`.
+- `https://127.0.0.1:8765/` from the same PC serves the bundled web client.
+- A temporary config tests pairing, hello/caps, RTT, screen frame/ack, media,
+  file upload and panic without using the source tree.
+- `SHA256SUMS.txt` matches both artifacts.
+
+Recorded build-machine result (2026-12-14, Windows 10/11 x64):
+
+- `ruff`, `mypy` and 125 `pytest` tests pass.
+- `PocketDesk.exe` (33 MB) and `PocketDesk-0.1.0-Setup.exe` (34 MB) were built
+  with PyInstaller 6.22.3 and Inno Setup 6.7.3.
+- A clean-config smoke ran against the packaged EXE: bundled HTTPS web client,
+  QR image decoded to the LAN URL/code/fingerprint, `/pair` issued a token,
+  hello/caps, ping/pong, a real 480x270 screen frame with ack,
+  checksum-verified file upload into the temporary Received folder, tray icon
+  start, and the rotating log file. No input injection was sent.
+- Not yet verified: the installer's UAC/firewall/startup/uninstall flow on a
+  clean machine, camera QR scanning, and packaged touchpad/media/panic actions.
+  These stay manual release checks.
+
+Clean Windows 10/11 VM or spare PC (no Python installed):
+
+1. Run the installer; accept UAC; choose desktop/startup options.
+2. Allow the firewall rule on the private network (installed rule or prompt).
+3. Tray → **Show pairing QR**, scan from a phone, complete pairing.
+4. Verify web and Flutter clients: touchpad, keyboard, screen view, media,
+   files, pause/resume, panic hotkey, revoke.
+5. Reboot with **Start with Windows** enabled; confirm the tray returns.
+6. Uninstall; confirm the EXE, shortcuts, startup entry and firewall rule are
+   gone and `%APPDATA%\PocketDesk` remains.
+
+Record idle/streaming/file-transfer latency and CPU in `docs/PERF.md` before
+ticking the Milestone 7 checkbox.
+
+## Known limitations
+
+- Unsigned binaries trigger SmartScreen; one-file extraction can trigger
+  heuristic antivirus flags. Signing and an onedir variant are future work.
+- Screen capture cannot see elevated/UAC secure desktops; mouse/keyboard input
+  into elevated windows is likewise blocked by Windows integrity levels.
+- The firewall rule covers the default port 8765 only.
+- Upgrades preserve user data; a certificate or token reset still requires
+  re-pairing, as documented in `SECURITY.md`.
