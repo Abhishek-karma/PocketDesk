@@ -7,7 +7,7 @@
 | Integration | pytest-asyncio + a real WSS client against the in-process `aiohttp` server | handshake, auth failures, ping/RTT, input routing with **fake injectors**, pairing HTTP flow with fake clock |
 | Security | pytest | the 18 tests in `SECURITY.md` §12, tagged and run in their respective milestones |
 | Manual | checklist below | real phones/PC |
-| Mobile | flutter_test | protocol client, reconnection/backoff, pinning, binary frames, widget tests |
+| Mobile | `flutter_test` + `flutter analyze` | protocol framing, pinning rejection, QR parsing, settings; Android debug APK builds |
 
 ## Rules
 - Injectors (`mouse`, `keyboard`, `media`) sit behind interfaces in `input/base.py`; tests use fakes — **tests must never move the real mouse or type into a real app**.

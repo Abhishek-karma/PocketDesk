@@ -1,0 +1,230 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../core/client.dart';
+import '../core/models.dart';
+import '../core/pairing.dart';
+import 'providers.dart';
+
+const _unset = Object();
+
+class ConnectionState {
+  const ConnectionState({
+    this.status = LinkStatus.booting,
+    this.credentials,
+    this.client,
+    this.caps = const [],
+    this.rttMs,
+    this.error,
+    this.serverName = '',
+  });
+
+  final LinkStatus status;
+  final DeviceCredentials? credentials;
+  final DeskClient? client;
+  final List<String> caps;
+  final int? rttMs;
+  final String? error;
+  final String serverName;
+
+  bool get hasCredentials => credentials != null;
+
+  ConnectionState copyWith({
+    LinkStatus? status,
+    Object? credentials = _unset,
+    Object? client = _unset,
+    List<String>? caps,
+    Object? rttMs = _unset,
+    Object? error = _unset,
+    String? serverName,
+  }) =>
+      ConnectionState(
+        status: status ?? this.status,
+        credentials: identical(credentials, _unset)
+            ? this.credentials
+            : credentials as DeviceCredentials?,
+        client: identical(client, _unset) ? this.client : client as DeskClient?,
+        caps: caps ?? this.caps,
+        rttMs: identical(rttMs, _unset) ? this.rttMs : rttMs as int?,
+        error: identical(error, _unset) ? this.error : error as String?,
+        serverName: serverName ?? this.serverName,
+      );
+}
+
+class ConnectionController extends Notifier<ConnectionState> {
+  DeskClient? _client;
+  bool _disposed = false;
+  bool _booted = false;
+
+  @override
+  ConnectionState build() {
+    ref.onDispose(() {
+      _disposed = true;
+      final client = _client;
+      _client = null;
+      if (client != null) unawaited(client.dispose());
+    });
+    Future<void>.microtask(_boot);
+    return const ConnectionState();
+  }
+
+  Future<void> _boot() async {
+    if (_booted || _disposed) return;
+    _booted = true;
+    try {
+      final credentials = await ref.read(secureStoreProvider).loadCredentials();
+      if (_disposed) return;
+      if (credentials == null) {
+        state = const ConnectionState(status: LinkStatus.unpaired);
+      } else {
+        await _connect(credentials);
+      }
+    } on Exception catch (error) {
+      if (!_disposed) {
+        state = ConnectionState(
+          status: LinkStatus.unpaired,
+          error: error.toString(),
+        );
+      }
+    }
+  }
+
+  Future<void> pair({
+    required ServerEndpoint endpoint,
+    required String code,
+    required String deviceName,
+  }) async {
+    if (_disposed) return;
+    state = state.copyWith(
+      status: LinkStatus.pairing,
+      error: null,
+    );
+    try {
+      final token = await PairingService.pair(
+        endpoint: endpoint,
+        code: code,
+        device: deviceName,
+      );
+      final credentials = DeviceCredentials(
+        host: endpoint.host,
+        port: endpoint.port,
+        fingerprint: endpoint.fingerprint,
+        token: token,
+        deviceName: deviceName,
+      );
+      await ref.read(secureStoreProvider).saveCredentials(credentials);
+      if (_disposed) return;
+      await _connect(credentials);
+    } on PairingException catch (error) {
+      if (_disposed) return;
+      state = ConnectionState(
+        status: LinkStatus.unpaired,
+        error: error.message,
+      );
+    } on Exception catch (error) {
+      if (_disposed) return;
+      state = ConnectionState(
+        status: LinkStatus.unpaired,
+        error: error.toString(),
+      );
+    }
+  }
+
+  Future<void> _connect(DeviceCredentials credentials) async {
+    final previous = _client;
+    _client = null;
+    if (previous != null) await previous.dispose();
+    if (_disposed) return;
+
+    late final DeskClient client;
+    client = DeskClient(
+      credentials: credentials,
+      onStatus: (status) {
+        if (_disposed || !identical(_client, client)) return;
+        state = state.copyWith(status: status);
+      },
+      onHello: (server, caps) {
+        if (_disposed || !identical(_client, client)) return;
+        final updated = credentials.copyWith(serverName: server);
+        state = state.copyWith(
+          status: LinkStatus.connected,
+          caps: caps,
+          serverName: server,
+          error: null,
+        );
+        unawaited(ref.read(secureStoreProvider).saveCredentials(updated));
+      },
+      onCaps: (caps) {
+        if (_disposed || !identical(_client, client)) return;
+        state = state.copyWith(caps: caps);
+      },
+      onRtt: (rtt) {
+        if (_disposed || !identical(_client, client)) return;
+        state = state.copyWith(rttMs: rtt);
+      },
+      onError: (message) {
+        if (_disposed || !identical(_client, client)) return;
+        state = state.copyWith(error: message);
+      },
+      onAuthFailed: (message) {
+        if (_disposed || !identical(_client, client)) return;
+        unawaited(_dropCredentials(message));
+      },
+      onFatal: (message) {
+        if (_disposed || !identical(_client, client)) return;
+        state = state.copyWith(
+          status: LinkStatus.error,
+          error: message,
+        );
+      },
+    );
+    _client = client;
+    state = state.copyWith(
+      status: LinkStatus.connecting,
+      credentials: credentials,
+      client: client,
+      caps: const [],
+      rttMs: null,
+      error: null,
+      serverName: credentials.serverName,
+    );
+    await client.connect();
+  }
+
+  Future<void> _dropCredentials(String message) async {
+    final client = _client;
+    _client = null;
+    if (client != null) await client.dispose();
+    await ref.read(secureStoreProvider).clearCredentials();
+    if (_disposed) return;
+    state = ConnectionState(
+      status: LinkStatus.unpaired,
+      error: message,
+    );
+  }
+
+  Future<void> forget() async {
+    final client = _client;
+    _client = null;
+    if (client != null) await client.dispose();
+    await ref.read(secureStoreProvider).clearCredentials();
+    if (_disposed) return;
+    state = const ConnectionState(status: LinkStatus.unpaired);
+  }
+
+  Future<void> retry() async {
+    final credentials = state.credentials;
+    if (credentials == null) {
+      _booted = false;
+      await _boot();
+      return;
+    }
+    await _connect(credentials);
+  }
+}
+
+final connectionProvider =
+    NotifierProvider<ConnectionController, ConnectionState>(
+  ConnectionController.new,
+);

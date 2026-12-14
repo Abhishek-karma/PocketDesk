@@ -1,0 +1,289 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:web_socket_channel/io.dart';
+
+import 'models.dart';
+import 'pinning.dart';
+import 'protocol.dart';
+
+class DeskClient {
+  DeskClient({
+    required this.credentials,
+    required this.onStatus,
+    required this.onHello,
+    required this.onCaps,
+    required this.onRtt,
+    required this.onError,
+    required this.onAuthFailed,
+    required this.onFatal,
+  });
+
+  final DeviceCredentials credentials;
+  final void Function(LinkStatus status) onStatus;
+  final void Function(String server, List<String> caps) onHello;
+  final void Function(List<String> caps) onCaps;
+  final void Function(int rttMs) onRtt;
+  final void Function(String message) onError;
+  final void Function(String message) onAuthFailed;
+  final void Function(String message) onFatal;
+
+  final StreamController<ScreenInfo> _screenInfos =
+      StreamController<ScreenInfo>.broadcast();
+  final StreamController<Uint8List> _screenFrames =
+      StreamController<Uint8List>.broadcast();
+  final StreamController<Map<String, dynamic>> _fileEvents =
+      StreamController<Map<String, dynamic>>.broadcast();
+
+  Stream<ScreenInfo> get screenInfos => _screenInfos.stream;
+  Stream<Uint8List> get screenFrames => _screenFrames.stream;
+  Stream<Map<String, dynamic>> get fileEvents => _fileEvents.stream;
+
+  WebSocket? _socket;
+  IOWebSocketChannel? _channel;
+  StreamSubscription<dynamic>? _subscription;
+  HttpClient? _http;
+  Timer? _pingTimer;
+  Timer? _reconnectTimer;
+  Timer? _handshakeTimer;
+  bool _ready = false;
+  bool _manualClose = false;
+  bool _disposed = false;
+  int _attempt = 0;
+  final Random _random = Random();
+
+  Future<void> connect() async {
+    _manualClose = false;
+    _attempt = 0;
+    await _open();
+  }
+
+  Future<void> _open() async {
+    if (_disposed || _manualClose) return;
+    _reconnectTimer?.cancel();
+    _handshakeTimer?.cancel();
+    _stopPing();
+    await _closeTransport();
+    _ready = false;
+    onStatus(_attempt == 0 ? LinkStatus.connecting : LinkStatus.reconnecting);
+    _http = pinnedHttpClient(credentials.fingerprint);
+    try {
+      // Force the TLS handshake before the WebSocket upgrade so a changed
+      // certificate is a hard identity failure, not a reconnect loop.
+      final probe = await _http!
+          .getUrl(credentials.endpoint.baseUri)
+          .timeout(const Duration(seconds: 5));
+      final probeResponse = await probe.close();
+      await probeResponse.drain<void>();
+      final socket = await WebSocket.connect(
+        credentials.endpoint.wsUri.toString(),
+        customClient: _http,
+      ).timeout(const Duration(seconds: 10));
+      if (_disposed || _manualClose) {
+        await socket.close();
+        return;
+      }
+      _socket = socket;
+      _channel = IOWebSocketChannel(socket);
+      _subscription = _channel!.stream.listen(
+        _onData,
+        onError: _onStreamError,
+        onDone: _onDone,
+        cancelOnError: false,
+      );
+      _sendRaw({
+        't': 'hello',
+        'v': 1,
+        'token': credentials.token,
+        'device': credentials.deviceName,
+      });
+      _handshakeTimer = Timer(const Duration(seconds: 8), () {
+        if (!_ready) _socket?.close();
+      });
+    } on HandshakeException {
+      _failPin();
+    } on WebSocketException catch (error) {
+      if (error.message.contains('CERTIFICATE')) {
+        _failPin();
+      } else {
+        _scheduleReconnect();
+      }
+    } on SocketException {
+      _scheduleReconnect();
+    } on TimeoutException {
+      _scheduleReconnect();
+    }
+  }
+
+  void _failPin() {
+    _manualClose = true;
+    onError('Certificate fingerprint mismatch. Re-scan the PC QR code.');
+    onStatus(LinkStatus.error);
+    _closeTransport();
+  }
+
+  void _onData(dynamic data) {
+    if (data is String) {
+      final message = parseJsonObject(data);
+      if (message == null) return;
+      _handleJson(message);
+      return;
+    }
+    if (data is List<int>) {
+      final bytes = data is Uint8List ? data : Uint8List.fromList(data);
+      if (bytes.isNotEmpty && bytes[0] == 0x01) _screenFrames.add(bytes);
+    }
+  }
+
+  void _handleJson(Map<String, dynamic> message) {
+    final type = message['t'];
+    if (type == 'hello_ok') {
+      _ready = true;
+      _handshakeTimer?.cancel();
+      _attempt = 0;
+      final caps = _caps(message['caps']);
+      onHello(message['server'] is String ? message['server'] as String : '', caps);
+      onStatus(LinkStatus.connected);
+      _startPing();
+    } else if (type == 'pong') {
+      final n = message['n'];
+      if (n is int) onRtt(DateTime.now().millisecondsSinceEpoch - n);
+    } else if (type == 'caps') {
+      onCaps(_caps(message['caps']));
+    } else if (type == 'screen_info') {
+      final info = ScreenInfo.fromJson(message);
+      if (info != null) _screenInfos.add(info);
+    } else if (type == 'file_progress' || type == 'file_ok') {
+      _fileEvents.add(message);
+    } else if (type == 'error') {
+      final code = message['code'] is String ? message['code'] as String : '';
+      if (message['id'] is String) {
+        _fileEvents.add(message);
+        return;
+      }
+      if (code == 'auth_failed' || code == 'unsupported') {
+        _manualClose = true;
+        final text = message['msg'] is String
+            ? message['msg'] as String
+            : 'Connection rejected';
+        if (code == 'auth_failed') {
+          onAuthFailed(text);
+        } else {
+          onFatal(text);
+        }
+        _socket?.close();
+        return;
+      }
+      onError(message['msg'] is String ? message['msg'] as String : code);
+    }
+  }
+
+  List<String> _caps(dynamic value) =>
+      value is List ? value.whereType<String>().toList() : <String>[];
+
+  void _onStreamError(Object error) {
+    if (!_manualClose) onError('Connection error');
+  }
+
+  void _onDone() {
+    final closeCode = _socket?.closeCode;
+    _ready = false;
+    _handshakeTimer?.cancel();
+    _stopPing();
+    _subscription = null;
+    _socket = null;
+    _channel = null;
+    _http?.close(force: true);
+    _http = null;
+    if (_manualClose || _disposed) return;
+    if (closeCode == 4401) {
+      _manualClose = true;
+      onAuthFailed('Device revoked or token expired');
+      return;
+    }
+    if (closeCode == 4402) {
+      _manualClose = true;
+      onFatal('Unsupported protocol version');
+      return;
+    }
+    onStatus(LinkStatus.reconnecting);
+    _scheduleReconnect();
+  }
+
+  void _scheduleReconnect() {
+    if (_manualClose || _disposed) return;
+    _reconnectTimer?.cancel();
+    const seconds = [1, 2, 4, 8, 10];
+    final base = seconds[min(_attempt, seconds.length - 1)];
+    final jitter = 0.8 + _random.nextDouble() * 0.4;
+    _attempt += 1;
+    _reconnectTimer = Timer(
+      Duration(milliseconds: (base * 1000 * jitter).round()),
+      _open,
+    );
+  }
+
+  void _startPing() {
+    _stopPing();
+    _sendPing();
+    _pingTimer = Timer.periodic(const Duration(seconds: 5), (_) => _sendPing());
+  }
+
+  void _sendPing() {
+    send({'t': 'ping', 'n': DateTime.now().millisecondsSinceEpoch});
+  }
+
+  void _stopPing() {
+    _pingTimer?.cancel();
+    _pingTimer = null;
+  }
+
+  void _sendRaw(Map<String, dynamic> message) {
+    _channel?.sink.add(jsonEncode(message));
+  }
+
+  bool send(Map<String, dynamic> message) {
+    if (!_ready || _channel == null) return false;
+    _channel!.sink.add(jsonEncode(message));
+    return true;
+  }
+
+  bool sendBinary(Uint8List data) {
+    if (!_ready || _channel == null) return false;
+    _channel!.sink.add(data);
+    return true;
+  }
+
+  void ackScreen(int sequence) {
+    send({'t': 'screen_ack', 'seq': sequence});
+  }
+
+  Future<void> _closeTransport() async {
+    await _subscription?.cancel();
+    _subscription = null;
+    _socket?.close();
+    _socket = null;
+    _channel = null;
+    _http?.close(force: true);
+    _http = null;
+  }
+
+  Future<void> close() async {
+    _manualClose = true;
+    _reconnectTimer?.cancel();
+    _handshakeTimer?.cancel();
+    _stopPing();
+    await _closeTransport();
+  }
+
+  Future<void> dispose() async {
+    _disposed = true;
+    await close();
+    await _screenInfos.close();
+    await _screenFrames.close();
+    await _fileEvents.close();
+  }
+}

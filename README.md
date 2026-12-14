@@ -30,6 +30,16 @@ One TLS port (default **8765**) serves the web client, the pairing endpoint, and
 3. Use the touchpad. The tray shows "Controlled by <device>" while connected.
 4. Panic: press `Ctrl+Alt+Shift+P` on the PC to disconnect all clients and pause the server.
 
+## Mobile app (Milestone 6)
+```bash
+cd mobile
+flutter pub get
+flutter run
+```
+Scan the PC QR to pin the certificate and pair. The manual fallback, mDNS
+discovery, permissions and test commands are documented in
+[`mobile/README.md`](mobile/README.md).
+
 ## Repo layout
 See `docs/ARCHITECTURE.md`. Documentation lives in `docs/`.
 
@@ -43,4 +53,5 @@ See `docs/ARCHITECTURE.md`. Documentation lives in `docs/`.
 | `docs/FEATURES.md` | Feature specs + acceptance criteria |
 | `docs/ROADMAP.md` | Milestones and task checklist |
 | `docs/TESTING.md` | Test strategy and manual checklist |
+| `mobile/README.md` | Flutter app setup, pairing and permissions |
 | `docs/PERF.md` | Measured latency/CPU (created in Milestone 7) |

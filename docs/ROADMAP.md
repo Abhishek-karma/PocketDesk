@@ -49,13 +49,14 @@ Work top to bottom. Tick a box **in the same commit** as the work. Do not start 
 **Done when:** F6 passes in the web client; `SECURITY.md` §8 (file safety) implemented and tested, including hostile filename and checksum cases.
 
 ## Milestone 6 — Flutter app
-- [ ] Flutter project, Riverpod, `flutter_secure_storage`
-- [ ] `core/` protocol client: certificate pinning, reconnect/backoff, ping/RTT, binary frames
-- [ ] QR scanner, mDNS discovery, pairing + manual-pin fallback documented
-- [ ] Features: touchpad, keyboard, screen, media/presentation, file upload
-- [ ] Settings screen (sensitivity, scroll, natural scrolling, haptics, theme), connection status + latency
-- [ ] Security test **14** from `SECURITY.md` §12
+- [x] Flutter project, Riverpod, `flutter_secure_storage`
+- [x] `core/` protocol client: certificate pinning, reconnect/backoff, ping/RTT, binary frames
+- [x] QR scanner, mDNS discovery, pairing + manual-pin fallback documented
+- [x] Features: touchpad, keyboard, screen, media/presentation, file upload
+- [x] Settings screen (sensitivity, scroll, natural scrolling, haptics, theme), connection status + latency
+- [x] Security test **14** from `SECURITY.md` §12
 **Done when:** every feature in `FEATURES.md` works from the native app on a real Android device (iOS builds).
+**Status:** `flutter analyze`, `flutter test`, Android debug APK build, and live core pairing/pinning/screen/file-upload smoke pass; physical-device acceptance and an iOS build remain manual checks.
 
 ## Milestone 7 — Packaging & polish
 - [ ] PyInstaller build; Windows installer (Inno Setup or MSIX); optional start-with-Windows

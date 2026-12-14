@@ -1,0 +1,59 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'models.dart';
+import 'pinning.dart';
+
+class PairingException implements Exception {
+  const PairingException(this.code, this.message);
+
+  final String code;
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+class PairingService {
+  static Future<String> pair({
+    required ServerEndpoint endpoint,
+    required String code,
+    required String device,
+  }) async {
+    final client = pinnedHttpClient(endpoint.fingerprint);
+    try {
+      final request = await client.postUrl(endpoint.baseUri.replace(path: '/pair'));
+      request.headers.contentType = ContentType.json;
+      request.write(jsonEncode({'code': code, 'device': device}));
+      final response = await request.close();
+      final body = await response.transform(utf8.decoder).join();
+      final payload = body.isEmpty ? null : jsonDecode(body);
+      if (response.statusCode != 200) {
+        final map = payload is Map<String, dynamic> ? payload : null;
+        throw PairingException(
+          map?['code'] as String? ?? 'pairing_failed',
+          map?['msg'] as String? ?? 'Pairing failed',
+        );
+      }
+      if (payload is! Map<String, dynamic>) {
+        throw const PairingException('bad_response', 'Invalid pairing response');
+      }
+      final token = payload['token'];
+      if (token is! String || token.isEmpty) {
+        throw const PairingException('bad_response', 'Missing device token');
+      }
+      return token;
+    } on HandshakeException {
+      throw const PairingException(
+        'tls',
+        'Certificate fingerprint mismatch. Re-scan the QR code.',
+      );
+    } on SocketException {
+      throw const PairingException('unreachable', 'PC not reachable');
+    } on FormatException {
+      throw const PairingException('bad_response', 'Invalid pairing response');
+    } finally {
+      client.close(force: true);
+    }
+  }
+}

@@ -15,7 +15,7 @@
 | TLS | self-signed cert generated with `cryptography`, fingerprint pinned via QR |
 | Server UI | Tray icon (`pystray`) + console fallback; QR via `qrcode` |
 | Packaging | `PyInstaller` (single exe) |
-| Mobile | Flutter 3.x, Riverpod, `web_socket_channel`, `mobile_scanner` (QR), `flutter_secure_storage` |
+| Mobile | Flutter 3.x, Riverpod, `web_socket_channel`, `mobile_scanner` (QR), `flutter_secure_storage`, `nsd` (mDNS), `file_picker`, `shared_preferences`, `crypto` |
 | Tests | `pytest`, `pytest-asyncio`; `flutter_test` |
 
 > Decision: a single `aiohttp` port replaces the earlier split between `websockets` and `aiohttp`. The `websockets` library is intentionally **not** a dependency. See `PROTOCOL.md` §1.
@@ -70,10 +70,13 @@ pocketdesk/
 │           ├── tray.py
 │           └── qr.py
 └── mobile/                      # Flutter app (Milestone 6+)
-    └── lib/
-        ├── core/                # protocol client, models, storage
-        ├── features/            # touchpad, keyboard, screen, media, files
-        └── main.dart
+    ├── lib/
+    │   ├── core/                # protocol client, pinning, models, storage
+    │   ├── features/            # connect, home, touchpad, keyboard, screen, media, files, settings
+    │   ├── state/               # Riverpod connection/settings controllers
+    │   └── main.dart
+    ├── test/                    # protocol, pinning, QR, settings tests
+    └── tool/smoke_client.dart   # live core pairing/client smoke
 ```
 
 ## Endpoints (all on the one TLS port, default 8765)
