@@ -10,3 +10,4 @@ config.toml
 /build/
 /dist/
 .idea/
+.vscode/

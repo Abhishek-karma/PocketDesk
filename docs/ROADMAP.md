@@ -61,10 +61,10 @@ Work top to bottom. Tick a box **in the same commit** as the work. Do not start 
 ## Milestone 7 — Packaging & polish
 - [x] PyInstaller build; Windows installer (Inno Setup or MSIX); optional start-with-Windows
 - [ ] Windows Firewall rule prompt/helper
-- [ ] README screenshots, user guide, troubleshooting (firewall, same Wi-Fi, fingerprint check, DHCP re-pair)
-- [ ] Performance pass: record idle/streaming/file-transfer latency and CPU in `docs/PERF.md`
+- [x] README screenshots, user guide, troubleshooting (firewall, same Wi-Fi, fingerprint check, DHCP re-pair)
+- [x] Performance pass: record idle/streaming/file-transfer latency and CPU in `docs/PERF.md`
 **Done when:** a clean Windows machine can install, pair, and use all features without a dev environment.
-**Status:** portable EXE and Inno Setup installer build; packaged web/QR pairing/WSS/screen/file smoke passes. The installer's firewall rule and Start-with-Windows task are scripted but need the clean-machine install test, which together with camera QR, packaged input actions, screenshots/user guide and `PERF.md` remains manual.
+**Status:** portable EXE and Inno Setup installer build; packaged web/QR pairing/WSS/screen/file smoke passes; the app paired on an Android emulator and touchpad, keyboard, screen view, media and file upload were exercised. Screenshots, `USER_GUIDE.md` and `PERF.md` are in place. The installer's firewall rule, Start-with-Windows task, clean-machine install/uninstall and physical-device camera/QR checks still need manual verification.
 
 ## Backlog (post v1)
 macOS and Linux (X11) support · clipboard sync · PC→phone file transfer · audio streaming · WebRTC/H.264 video · monitor-spanning UI · relay server for remote use · biometric lock in app

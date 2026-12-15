@@ -3,7 +3,8 @@
 This document is the design and build contract for shipping the PocketDesk
 **server** as a Windows executable. It is written before implementation; the
 `ROADMAP.md` Milestone 7 boxes stay unticked until each artifact is built and
-verified.
+verified. End-user steps are in `USER_GUIDE.md`; measured performance is in
+`PERF.md`.
 
 ## Goals
 

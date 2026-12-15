@@ -33,7 +33,8 @@ pocketdesk/
 │   ├── ROADMAP.md
 │   ├── TESTING.md
 │   ├── PACKAGING.md     # Windows EXE/installer build + release checks
-│   └── PERF.md          # created in Milestone 7
+│   ├── USER_GUIDE.md    # install, pairing, controls, troubleshooting
+│   └── PERF.md          # measured latency/CPU
 ├── .github/workflows/ci.yml
 ├── packaging/          # PyInstaller spec, icon, Inno Setup script, build.ps1
 ├── server/

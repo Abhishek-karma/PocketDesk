@@ -60,10 +60,23 @@ class _MediaScreenState extends State<MediaScreen> {
               crossAxisSpacing: 8,
               children: [
                 for (final (action, label, icon) in actions)
-                  FilledButton.tonalIcon(
+                  FilledButton.tonal(
                     onPressed: () => _media(action),
-                    icon: Icon(icon),
-                    label: Text(label, textAlign: TextAlign.center),
+                    style: FilledButton.styleFrom(
+                      padding: const EdgeInsets.all(8),
+                    ),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(icon),
+                        const SizedBox(height: 4),
+                        Text(
+                          label,
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.labelMedium,
+                        ),
+                      ],
+                    ),
                   ),
               ],
             ),
