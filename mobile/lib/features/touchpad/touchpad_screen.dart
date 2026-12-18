@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/client.dart';
 import '../../core/models.dart';
+import 'touchpad_rail.dart';
 
 class TouchpadScreen extends StatelessWidget {
   const TouchpadScreen({
@@ -58,6 +59,11 @@ class TouchpadScreen extends StatelessWidget {
             Text(
               'Drag to move · tap to click · two fingers to scroll/pinch',
               style: Theme.of(context).textTheme.labelSmall,
+            ),
+            const SizedBox(height: 8),
+            ScrollRail(
+              client: client,
+              settings: settings,
             ),
           ],
         ),

@@ -57,7 +57,19 @@ def test_text_and_hotkey_buckets() -> None:
 def test_bucket_mapping() -> None:
     limiter = RateLimiter(FakeClock())
     assert limiter.bucket_for("move") == POINTER
+    assert limiter.bucket_for("tap_abs") == POINTER
+    assert limiter.bucket_for("pointer_abs") == POINTER
     assert limiter.bucket_for("key") == TEXT
     assert limiter.bucket_for("ping") == OTHER
     assert limiter.bucket_for("media") == OTHER
     assert limiter.bucket_for("nonsense") == OTHER
+
+
+def test_pointer_abs_shares_pointer_bucket() -> None:
+    clock = FakeClock()
+    limiter = RateLimiter(clock)
+    assert all(limiter.check("pointer_abs").allowed for _ in range(200))
+    denied = limiter.check("move")
+    assert not denied.allowed
+    assert denied.emit_error
+    assert limiter.check("pointer_abs").allowed is False

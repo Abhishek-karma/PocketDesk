@@ -20,6 +20,7 @@
 Client sends `ping` with `n` = epoch ms; RTT = `now_ms - n` displayed in the UI. Record typical values (idle, streaming, gaming) in `docs/PERF.md`. Targets: RTT < 20 ms idle on 5 GHz Wi-Fi; input-to-cursor < 50 ms; screen view ≥ 10 fps at 1080p; PC CPU < 25% at defaults.
 
 ## Manual test checklist (before each release)
+Log every failure in [`QA-BUG-TRACKER.md`](QA-BUG-TRACKER.md) with a `QA-NNN` id, build/commit, device and repro steps; update the status as fixes land.
 - [ ] Pair via QR on Android and iOS; web client fingerprint verification step works
 - [ ] Wi-Fi drop 10 s and recover → auto-reconnect without re-pairing
 - [ ] DHCP changes the LAN IP → new cert/QR generated and old pin rejected

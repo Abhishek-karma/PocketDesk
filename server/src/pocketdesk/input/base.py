@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Protocol
 
+Rect = tuple[int, int, int, int]
+
 
 class MouseInjector(Protocol):
     def move(self, dx: int, dy: int) -> None: ...
@@ -19,9 +21,13 @@ class MouseInjector(Protocol):
 
     def zoom(self, steps: int) -> None: ...
 
-    def tap_abs(self, x: float, y: float, button: str) -> None: ...
+    def tap_abs(
+        self, x: float, y: float, button: str, rect: Rect | None = None
+    ) -> None: ...
 
-    def set_screen_rect(self, left: int, top: int, width: int, height: int) -> None: ...
+    def pointer_abs(
+        self, action: str, x: float, y: float, button: str, rect: Rect
+    ) -> None: ...
 
 
 class KeyboardInjector(Protocol):
@@ -62,11 +68,15 @@ class FakeMouseInjector:
     def zoom(self, steps: int) -> None:
         self.calls.append(("zoom", steps))
 
-    def tap_abs(self, x: float, y: float, button: str) -> None:
-        self.calls.append(("tap_abs", x, y, button))
+    def tap_abs(
+        self, x: float, y: float, button: str, rect: Rect | None = None
+    ) -> None:
+        self.calls.append(("tap_abs", x, y, button, rect))
 
-    def set_screen_rect(self, left: int, top: int, width: int, height: int) -> None:
-        self.calls.append(("set_screen_rect", left, top, width, height))
+    def pointer_abs(
+        self, action: str, x: float, y: float, button: str, rect: Rect
+    ) -> None:
+        self.calls.append(("pointer_abs", action, x, y, button, rect))
 
 
 @dataclass

@@ -50,8 +50,13 @@ def utf16_units(text: str) -> list[int]:
     return [data[index] | (data[index + 1] << 8) for index in range(0, len(data), 2)]
 
 
-def _send_units_windows(units: list[int]) -> None:
-    """Send UTF-16 units through SendInput. Windows-only; tests inject a fake."""
+def _send_units_windows(units: list[int], *, user32: Any | None = None) -> None:
+    """Send UTF-16 units through SendInput. Windows-only; tests inject a fake.
+
+    Use a fresh ``WinDLL`` handle: pynput keeps its own prototype on the shared
+    ``ctypes.windll.user32.SendInput`` function, and changing that prototype to
+    our private ``_Input`` type made every later pynput key/click fail QA-001.
+    """
     from ctypes import wintypes
 
     class _KeyboardInput(ctypes.Structure):
@@ -102,14 +107,12 @@ def _send_units_windows(units: list[int]) -> None:
             event = inputs[2 * index + offset]
             event.type = _INPUT_KEYBOARD
             event.ki = _KeyboardInput(0, unit, flags, 0, 0)
-    user32 = ctypes.windll.user32
-    user32.SendInput.argtypes = [
-        wintypes.UINT,
-        ctypes.POINTER(_Input),
-        ctypes.c_int,
-    ]
-    user32.SendInput.restype = wintypes.UINT
-    sent = user32.SendInput(len(inputs), inputs, ctypes.sizeof(_Input))
+    if user32 is None:
+        user32 = ctypes.WinDLL("user32")
+    send_input = user32.SendInput
+    send_input.argtypes = [wintypes.UINT, ctypes.c_void_p, ctypes.c_int]
+    send_input.restype = wintypes.UINT
+    sent = send_input(len(inputs), ctypes.byref(inputs), ctypes.sizeof(_Input))
     if sent != len(inputs):
         raise OSError(f"SendInput accepted {sent} of {len(inputs)} events")
 

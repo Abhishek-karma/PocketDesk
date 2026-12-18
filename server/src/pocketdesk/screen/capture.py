@@ -1,4 +1,4 @@
-"""Screen capture via mss, with a testable source protocol."""
+"""Screen capture via mss with cursor compositing and JPEG encoding."""
 
 from __future__ import annotations
 
@@ -9,11 +9,40 @@ import threading
 from dataclasses import dataclass
 from typing import Protocol
 
+from pocketdesk.screen.cursor import (
+    CursorProvider,
+    WindowsCursorProvider,
+    composite_cursor,
+    enable_dpi_awareness,
+    is_secure_desktop,
+)
+
 LOGGER = logging.getLogger("pocketdesk.screen.capture")
 
 
 class ScreenError(Exception):
     """The requested monitor/frame cannot be produced right now."""
+
+
+class SecureDesktopError(ScreenError):
+    """The lock screen / UAC secure desktop cannot be captured."""
+
+
+@dataclass(frozen=True)
+class RawCapture:
+    """One uncompressed BGRA monitor capture before scaling/JPEG."""
+
+    bgra: bytes
+    width: int
+    height: int
+    left: int
+    top: int
+    monitor_width: int
+    monitor_height: int
+    desktop_width: int
+    desktop_height: int
+    monitors: int
+    cursor: tuple[int, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -31,14 +60,19 @@ class CapturedFrame:
 
 
 class ScreenSource(Protocol):
-    def capture(self, monitor: int, scale: float, quality: int) -> CapturedFrame: ...
+    def grab(self, monitor: int, with_cursor: bool = True) -> RawCapture: ...
+
+    def encode(self, raw: RawCapture, scale: float, quality: int) -> CapturedFrame: ...
 
 
 class MssScreen:
     """Windows capture source. One mss handle per worker thread."""
 
-    def __init__(self) -> None:
+    def __init__(self, cursor_provider: CursorProvider | None = None) -> None:
         self._local = threading.local()
+        self._cursor_provider = cursor_provider or WindowsCursorProvider()
+        self._encode_buffer = io.BytesIO()
+        enable_dpi_awareness()
 
     def _handle(self) -> object:
         handle = getattr(self._local, "handle", None)
@@ -57,36 +91,95 @@ class MssScreen:
             if len(handle.monitors) < 2:
                 raise ScreenError("no monitor available")
 
-    def capture(self, monitor: int, scale: float, quality: int) -> CapturedFrame:
-        from PIL import Image
-
+    def grab(self, monitor: int, with_cursor: bool = True) -> RawCapture:
         handle = self._handle()
         monitors = handle.monitors  # type: ignore[attr-defined]
         if monitor < 1 or monitor >= len(monitors):
             raise ScreenError("monitor out of range")
+        if platform.system() == "Windows" and is_secure_desktop():
+            raise SecureDesktopError("screen is locked or on a secure desktop")
         info = monitors[monitor]
+        left = int(info["left"])
+        top = int(info["top"])
         shot = handle.grab(info)  # type: ignore[attr-defined]
-        image = Image.frombuffer(
-            "RGB", (shot.width, shot.height), shot.bgra, "raw", "BGRX", 0, 1
-        )
-        width = max(1, round(shot.width * scale))
-        height = max(1, round(shot.height * scale))
-        if (width, height) != (shot.width, shot.height):
-            image = image.resize((width, height), Image.Resampling.BILINEAR)
-        buffer = io.BytesIO()
-        image.save(buffer, format="JPEG", quality=quality, optimize=False)
+        bgra: bytes = shot.bgra
+        cursor: tuple[int, int] | None = None
+        if with_cursor:
+            composited = self._composite_cursor(shot, left, top)
+            if composited is not None:
+                cursor, bgra = composited
         desktop = monitors[0]
-        return CapturedFrame(
-            jpeg=buffer.getvalue(),
-            width=width,
-            height=height,
-            left=int(info["left"]),
-            top=int(info["top"]),
+        return RawCapture(
+            bgra=bgra,
+            width=int(shot.width),
+            height=int(shot.height),
+            left=left,
+            top=top,
             monitor_width=int(info["width"]),
             monitor_height=int(info["height"]),
             desktop_width=int(desktop["width"]),
             desktop_height=int(desktop["height"]),
             monitors=len(monitors) - 1,
+            cursor=cursor,
+        )
+
+    def _composite_cursor(
+        self, shot: object, left: int, top: int
+    ) -> tuple[tuple[int, int], bytes] | None:
+        try:
+            snapshot = self._cursor_provider.snapshot()
+        except Exception:
+            LOGGER.debug("cursor provider failed", exc_info=True)
+            return None
+        if snapshot is None:
+            return None
+        buffer = bytearray(shot.bgra)  # type: ignore[attr-defined]
+        drew = composite_cursor(
+            buffer,
+            int(shot.width),  # type: ignore[attr-defined]
+            int(shot.height),  # type: ignore[attr-defined]
+            snapshot,
+            origin_x=left,
+            origin_y=top,
+        )
+        if not drew:
+            return None
+        return (snapshot.x, snapshot.y), bytes(buffer)
+
+    def encode(self, raw: RawCapture, scale: float, quality: int) -> CapturedFrame:
+        from PIL import Image
+
+        width = max(1, round(raw.width * scale))
+        height = max(1, round(raw.height * scale))
+        image = Image.frombuffer(
+            "RGB", (raw.width, raw.height), raw.bgra, "raw", "BGRX", 0, 1
+        )
+        if (width, height) != (raw.width, raw.height):
+            resampling = (
+                Image.Resampling.BOX if scale <= 0.5 else Image.Resampling.BILINEAR
+            )
+            image = image.resize((width, height), resampling)
+        buffer = self._encode_buffer
+        buffer.seek(0)
+        buffer.truncate(0)
+        image.save(
+            buffer,
+            format="JPEG",
+            quality=int(quality),
+            optimize=False,
+            subsampling=2,
+        )
+        return CapturedFrame(
+            jpeg=buffer.getvalue(),
+            width=width,
+            height=height,
+            left=raw.left,
+            top=raw.top,
+            monitor_width=raw.monitor_width,
+            monitor_height=raw.monitor_height,
+            desktop_width=raw.desktop_width,
+            desktop_height=raw.desktop_height,
+            monitors=raw.monitors,
         )
 
     def close(self) -> None:

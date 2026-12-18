@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+import ctypes
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from pocketdesk.input.coalesce import MoveAccumulator
-from pocketdesk.input.keyboard import SendInputKeyboard, utf16_units
+from pocketdesk.input.keyboard import (
+    SendInputKeyboard,
+    _send_units_windows,
+    utf16_units,
+)
 from pocketdesk.input.mouse import PynputMouse
 
 
@@ -99,6 +105,119 @@ def test_mouse_maps_buttons_and_zoom() -> None:
     ]
     assert controller.calls.count(("scroll", 0, 1)) == 2
     assert ("position", (500, 250)) in controller.calls
+
+
+def test_pointer_abs_maps_rect_and_event_order() -> None:
+    controller = FakeMouseController()
+    mouse = PynputMouse(
+        controller=controller,
+        buttons={"left": "L", "right": "R", "middle": "M"},
+        screen_size=lambda: (1000, 500),
+    )
+    rect = (320, 0, 320, 180)
+
+    mouse.pointer_abs("down", 0.25, 0.5, "right", rect)
+    mouse.pointer_abs("move", 0.75, 1.0, "right", rect)
+    mouse.pointer_abs("up", 0.75, 0.0, "right", rect)
+    mouse.tap_abs(0.5, 0.5, "middle", (100, 50, 401, 201))
+
+    assert controller.calls == [
+        ("position", (400, 90)),
+        ("press", "R"),
+        ("position", (559, 179)),
+        ("position", (559, 0)),
+        ("release", "R"),
+        ("position", (300, 150)),
+        ("click", "M", 1),
+    ]
+
+
+def test_tap_abs_without_rect_uses_screen_size() -> None:
+    controller = FakeMouseController()
+    mouse = PynputMouse(controller=controller, screen_size=lambda: (1000, 500))
+    mouse.tap_abs(0.5, 0.5, "left")
+    assert controller.calls == [
+        ("position", (500, 250)),
+        ("click", "left", 1),
+    ]
+
+
+class _Ki(ctypes.Structure):
+    _fields_ = [
+        ("wVk", ctypes.c_ushort),
+        ("wScan", ctypes.c_ushort),
+        ("dwFlags", ctypes.c_uint),
+        ("time", ctypes.c_uint),
+        ("dwExtraInfo", ctypes.c_size_t),
+    ]
+
+
+class _Mi(ctypes.Structure):
+    _fields_ = [
+        ("dx", ctypes.c_long),
+        ("dy", ctypes.c_long),
+        ("mouseData", ctypes.c_uint),
+        ("dwFlags", ctypes.c_uint),
+        ("time", ctypes.c_uint),
+        ("dwExtraInfo", ctypes.c_size_t),
+    ]
+
+
+class _Union(ctypes.Union):
+    _fields_ = [("mi", _Mi), ("ki", _Ki)]
+
+
+class _Input(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_uint), ("u", _Union)]
+
+
+def test_send_units_windows_builds_unicode_events(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: dict[str, Any] = {}
+
+    def fake_send_input(count: int, pointer: Any, size: int) -> int:
+        events = ctypes.cast(pointer, ctypes.POINTER(_Input))
+        seen["count"] = count
+        seen["size"] = size
+        seen["events"] = [
+            (events[i].type, events[i].u.ki.wScan, events[i].u.ki.dwFlags)
+            for i in range(count)
+        ]
+        return count
+
+    class _Bomb:
+        def __getattr__(self, name: str) -> Any:
+            raise AssertionError("shared ctypes.windll must not be touched")
+
+    monkeypatch.setattr(ctypes, "windll", _Bomb(), raising=False)
+    units = [ord("A"), 0xD83D, 0xDE00]
+    _send_units_windows(units, user32=SimpleNamespace(SendInput=fake_send_input))
+
+    assert seen["count"] == 6
+    assert seen["size"] == ctypes.sizeof(_Input)
+    assert seen["events"] == [
+        (1, 65, 0x0004),
+        (1, 65, 0x0006),
+        (1, 0xD83D, 0x0004),
+        (1, 0xD83D, 0x0006),
+        (1, 0xDE00, 0x0004),
+        (1, 0xDE00, 0x0006),
+    ]
+
+
+def test_send_units_windows_rejects_short_send_and_skips_empty() -> None:
+    calls: list[int] = []
+
+    def short_send(count: int, pointer: Any, size: int) -> int:
+        calls.append(count)
+        return 1
+
+    user32 = SimpleNamespace(SendInput=short_send)
+    _send_units_windows([], user32=user32)
+    assert calls == []
+    with pytest.raises(OSError, match="accepted 1 of 2"):
+        _send_units_windows([65], user32=user32)
 
 
 @pytest.mark.asyncio

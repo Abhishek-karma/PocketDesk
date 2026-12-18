@@ -78,7 +78,7 @@ Plan and design notes: [`M8-PLAN.md`](M8-PLAN.md). Protocol changes are additive
 - [ ] Flutter: fullscreen landscape, wake lock, background pause, reconnect auto-resume and stats overlay
 - [ ] Web: fullscreen/wake lock/stats parity
 - [ ] Settings: rail speed/inertia/visibility, screen presets/custom values, precision loupe and stats; persist per device
-- [ ] Docs: `FEATURES.md` F8–F10, `USER_GUIDE.md`, screenshots; physical-device and multi-monitor QA
+- [ ] Docs: `FEATURES.md` F8–F10, `USER_GUIDE.md`, screenshots; physical-device and multi-monitor QA with findings logged in `QA-BUG-TRACKER.md`
 **Done when:** F8–F10 pass on a real phone over 5 GHz Wi-Fi, a 30-minute stream soak is clean, and `pytest`, `ruff check .`, `mypy src`, `flutter analyze` and `flutter test` are green.
 
 **Stretch (not required for Done when):** three-finger tap = middle click and three-finger swipe = Task View/Show desktop · picture-in-picture screen preview on the touchpad · WebP frame type `0x03` with JPEG fallback · text clipboard sync (candidate M9).

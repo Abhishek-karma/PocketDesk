@@ -6,6 +6,8 @@ import ctypes
 from collections.abc import Callable
 from typing import Any, Protocol
 
+from pocketdesk.input.base import Rect
+
 
 class _MouseController(Protocol):
     def move(self, dx: int, dy: int) -> None: ...
@@ -72,14 +74,20 @@ class PynputMouse:
         }
         self._ctrl_key = ctrl_key if ctrl_key is not None else "ctrl"
         self._screen_size = screen_size or _primary_screen_size
-        self._screen_rect: tuple[int, int, int, int] | None = None
-
-    def set_screen_rect(self, left: int, top: int, width: int, height: int) -> None:
-        """Set the streamed monitor rect used by :meth:`tap_abs` (M3)."""
-        self._screen_rect = (left, top, width, height)
 
     def _button(self, name: str) -> Any:
         return self._buttons[name]
+
+    def _to_pixels(self, x: float, y: float, rect: Rect | None) -> tuple[int, int]:
+        if rect is not None:
+            left, top, width, height = rect
+        else:
+            width, height = self._screen_size()
+            left, top = 0, 0
+        return (
+            left + round(x * max(0, width - 1)),
+            top + round(y * max(0, height - 1)),
+        )
 
     def move(self, dx: int, dy: int) -> None:
         self._controller.move(int(dx), int(dy))
@@ -107,13 +115,18 @@ class PynputMouse:
         finally:
             self._keyboard.release(self._ctrl_key)
 
-    def tap_abs(self, x: float, y: float, button: str) -> None:
-        if self._screen_rect is not None:
-            left, top, width, height = self._screen_rect
-        else:
-            width, height = self._screen_size()
-            left, top = 0, 0
-        px = left + round(x * max(0, width - 1))
-        py = top + round(y * max(0, height - 1))
-        self._controller.position = (px, py)
+    def tap_abs(
+        self, x: float, y: float, button: str, rect: Rect | None = None
+    ) -> None:
+        self._controller.position = self._to_pixels(x, y, rect)
         self._controller.click(self._button(button))
+
+    def pointer_abs(
+        self, action: str, x: float, y: float, button: str, rect: Rect
+    ) -> None:
+        """Move to the normalized point on ``rect`` and press/release/move."""
+        self._controller.position = self._to_pixels(x, y, rect)
+        if action == "down":
+            self._controller.press(self._button(button))
+        elif action == "up":
+            self._controller.release(self._button(button))

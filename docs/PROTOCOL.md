@@ -120,7 +120,8 @@ All fields are required unless marked *optional*. Numbers are integers unless st
 | `down` / `up` | `b` ∈ `left|right|middle` | Drag; must be paired on the same connection. |
 | `scroll` | `dx`, `dy` (−32768…32767) | `dy > 0` = wheel **up**, `dy < 0` = wheel down. Natural/inverted scrolling is applied client-side. |
 | `zoom` | `d` (−10…10, ≠ 0) | Pinch → `Ctrl` held + wheel `|d|` steps; `d > 0` = zoom in (wheel up). |
-| `tap_abs` | `x`, `y` (float 0.0–1.0), `b` ∈ `left|right` *optional* (default `left`) | Only while streaming; coordinates are normalized inside the streamed monitor rect from `screen_info`. Server maps to absolute desktop coordinates. Long-press → right click is a client-side decision. |
+| `tap_abs` | `x`, `y` (float 0.0–1.0), `b` ∈ `left|right|middle` *optional* (default `left`) | Only while streaming; coordinates are normalized inside the streamed monitor rect from `screen_info`. Server maps to absolute desktop coordinates. Long-press → right click is a client-side decision. |
+| `pointer_abs` | `a` ∈ `down|move|up`, `x`, `y` (float 0.0–1.0), `b` ∈ `left|right|middle` *optional* on `move`/`up` | Only while streaming (`forbidden` otherwise); same normalized coordinates as `tap_abs`. `b` is required on `down`. The server tracks the pressed button per connection: `move`/`up` without a preceding `down`, or a second `down` while a button is held → `bad_message`. The server releases the held button on `up`, `screen_stop`, monitor change (`screen_update.monitor` or `screen_start`), or disconnect. Counts in the pointer rate bucket. |
 
 ### 4.2 Keyboard
 | `t` | Fields | Rules |
@@ -227,7 +228,7 @@ v1 ships **Windows only**. The macOS/Linux behaviours below are specified now fo
 ## 8. Rate limits (per authenticated connection)
 | Bucket | Message types | Limit |
 |---|---|---|
-| pointer | `move`, `click`, `down`, `up`, `scroll`, `zoom`, `tap_abs` | 200 msg/s |
+| pointer | `move`, `click`, `down`, `up`, `scroll`, `zoom`, `tap_abs`, `pointer_abs` | 200 msg/s |
 | text | `text`, `key` | 20 msg/s |
 | hotkey | `hotkey` | 10 msg/s |
 | screen | `screen_start`, `screen_update`, `screen_stop`, `screen_ack` | 60 msg/s |

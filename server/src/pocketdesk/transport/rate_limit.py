@@ -28,6 +28,7 @@ BUCKET_BY_TYPE: dict[str, str] = {
     "scroll": POINTER,
     "zoom": POINTER,
     "tap_abs": POINTER,
+    "pointer_abs": POINTER,
     "text": TEXT,
     "key": TEXT,
     "hotkey": HOTKEY,

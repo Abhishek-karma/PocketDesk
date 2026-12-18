@@ -1,4 +1,4 @@
-"""Adaptive screen streaming loop: capture, encode, send, react to acks."""
+"""Adaptive screen streaming loop: capture, idle-skip, encode, send, react."""
 
 from __future__ import annotations
 
@@ -9,12 +9,20 @@ import time
 from collections.abc import Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from typing import Any, TypeVar
 
 from pocketdesk.protocol.codec import MAX_CHUNK_BYTES, encode_screen_frame
 from pocketdesk.protocol.messages import ScreenInfo
-from pocketdesk.screen.capture import CapturedFrame, ScreenError, ScreenSource
+from pocketdesk.screen.capture import (
+    CapturedFrame,
+    RawCapture,
+    ScreenError,
+    ScreenSource,
+)
+from pocketdesk.screen.idle import SKIP, IdleTracker, frame_signature
 
 LOGGER = logging.getLogger("pocketdesk.screen.streamer")
+_T = TypeVar("_T")
 MAX_SCREEN_JPEG_BYTES = MAX_CHUNK_BYTES
 QUALITY_FLOOR = 10
 LAG_DROP_THRESHOLD = 3
@@ -42,6 +50,7 @@ class ScreenStreamer:
         on_geometry: Callable[[tuple[int, int, int, int]], None],
         on_stopped: Callable[[], None] | None = None,
         clock: Callable[[], float] = time.monotonic,
+        capture_cursor: bool = True,
     ) -> None:
         self._source = source
         self._settings = settings
@@ -51,6 +60,7 @@ class ScreenStreamer:
         self._on_geometry = on_geometry
         self._on_stopped = on_stopped
         self._clock = clock
+        self._capture_cursor = capture_cursor
         self._executor = ThreadPoolExecutor(
             max_workers=1, thread_name_prefix="pocketdesk-screen"
         )
@@ -61,9 +71,12 @@ class ScreenStreamer:
         self._last_acked = 0
         self._good_since: float | None = None
         self._resend_info = True
+        self._force_next = False
+        self._idle = IdleTracker()
         self._task: asyncio.Task[None] | None = None
         self._active = False
         self._rect: tuple[int, int, int, int] | None = None
+        self._resources_closed = False
 
     @property
     def active(self) -> bool:
@@ -73,12 +86,19 @@ class ScreenStreamer:
     def rect(self) -> tuple[int, int, int, int] | None:
         return self._rect
 
+    @property
+    def settings_monitor(self) -> int:
+        return self._settings.monitor
+
     async def start(self) -> None:
         """Capture a first frame, announce geometry, and start the loop."""
         self._active = True
         try:
-            frame = await self._capture_fitting()
+            raw = await self._grab()
+            frame = await self._encode_fitting(raw)
             await self._emit_info(frame)
+            signature = await self._run_blocking(frame_signature, raw)
+            self._idle.classify(signature, raw.cursor, self._clock())
             await self._send_encoded(frame, 0)
             self._last_sent = 0
             self._sequence = 1
@@ -107,6 +127,7 @@ class ScreenStreamer:
         self._quality = self._settings.quality
         self._fps = float(self._settings.fps)
         self._good_since = None
+        self._force_next = True
         if changed_geometry:
             self._resend_info = True
 
@@ -121,6 +142,12 @@ class ScreenStreamer:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
+        await self._finish_resources()
+
+    async def _finish_resources(self) -> None:
+        if self._resources_closed:
+            return
+        self._resources_closed = True
         close = getattr(self._source, "close", None)
         if close is not None:
             try:
@@ -130,13 +157,22 @@ class ScreenStreamer:
                 LOGGER.debug("screen source close failed", exc_info=True)
         self._executor.shutdown(wait=False, cancel_futures=True)
 
-    async def _capture_fitting(self) -> CapturedFrame:
+    async def _run_blocking(self, function: Callable[..., _T], *args: Any) -> _T:
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(self._executor, function, *args)
+
+    async def _grab(self) -> RawCapture:
+        return await self._run_blocking(
+            self._source.grab,
+            self._settings.monitor,
+            self._capture_cursor,
+        )
+
+    async def _encode_fitting(self, raw: RawCapture) -> CapturedFrame:
         for _ in range(12):
-            loop = asyncio.get_running_loop()
-            frame = await loop.run_in_executor(
-                self._executor,
-                self._source.capture,
-                self._settings.monitor,
+            frame = await self._run_blocking(
+                self._source.encode,
+                raw,
                 self._settings.scale,
                 self._quality,
             )
@@ -174,13 +210,19 @@ class ScreenStreamer:
             while self._active:
                 started = self._clock()
                 try:
-                    frame = await self._capture_fitting()
-                    if self._resend_info:
-                        await self._emit_info(frame)
-                    sequence = self._sequence
-                    self._sequence = (self._sequence + 1) & 0xFFFFFFFF
-                    await self._send_encoded(frame, sequence)
-                    self._last_sent = sequence
+                    raw = await self._grab()
+                    signature = await self._run_blocking(frame_signature, raw)
+                    decision = self._idle.classify(signature, raw.cursor, self._clock())
+                    force = self._force_next or self._resend_info
+                    self._force_next = False
+                    if decision != SKIP or force:
+                        frame = await self._encode_fitting(raw)
+                        if self._resend_info:
+                            await self._emit_info(frame)
+                        sequence = self._sequence
+                        self._sequence = (self._sequence + 1) & 0xFFFFFFFF
+                        await self._send_encoded(frame, sequence)
+                        self._last_sent = sequence
                     self._adapt(self._clock())
                 except ScreenError as exc:
                     await self._report_error("not_available", str(exc))
@@ -192,7 +234,9 @@ class ScreenStreamer:
                     await self._report_error("internal", "screen stream failed")
                     break
 
-                delay = 1.0 / max(self._fps, 1.0) - (self._clock() - started)
+                now = self._clock()
+                fps = self._idle.cadence(now, self._fps)
+                delay = 1.0 / max(fps, 1.0) - (now - started)
                 if delay > 0:
                     await asyncio.sleep(delay)
                 else:
@@ -200,6 +244,8 @@ class ScreenStreamer:
         finally:
             self._active = False
             self._rect = None
+            with contextlib.suppress(Exception):
+                await self._finish_resources()
             if self._on_stopped is not None:
                 try:
                     self._on_stopped()

@@ -14,6 +14,9 @@ def build_injectors() -> Injectors:
     """Return real Windows injectors; raise on unsupported platforms."""
     if platform.system() != "Windows":
         raise RuntimeError("PocketDesk v1 input injection is Windows-only")
+    from pocketdesk.screen.cursor import enable_dpi_awareness
+
+    enable_dpi_awareness()
     from pocketdesk.input.keyboard import SendInputKeyboard
     from pocketdesk.input.media import MediaKeys
     from pocketdesk.input.mouse import PynputMouse

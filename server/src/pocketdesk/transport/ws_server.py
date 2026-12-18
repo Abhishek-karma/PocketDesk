@@ -43,6 +43,7 @@ from pocketdesk.protocol.messages import (
     Media,
     Move,
     Ping,
+    PointerAbs,
     Pong,
     Present,
     ProtocolError,
@@ -96,6 +97,7 @@ def current_os() -> Literal["windows", "macos", "linux"]:
 @dataclass
 class _ScreenState:
     streamer: ScreenStreamer | None = None
+    held_pointer: str | None = None
 
 
 @dataclass(frozen=True)
@@ -407,6 +409,7 @@ class WebSocketServer:
                 if digest is not None:
                     self._connections.get(digest, set()).discard(ws)
                 self._clients.pop(ws, None)
+            await self._release_pointer(screen_state)
             if screen_state.streamer is not None:
                 try:
                     await screen_state.streamer.stop()
@@ -482,6 +485,7 @@ class WebSocketServer:
                 encode_message(error("not_available", "screen capture is unavailable"))
             )
             return
+        await self._release_pointer(state)
         if state.streamer is not None:
             await state.streamer.stop()
             state.streamer = None
@@ -495,6 +499,17 @@ class WebSocketServer:
         async def send_error(code: str, text: str) -> None:
             await ws.send_str(encode_message(error(code, text)))
 
+        holder: list[ScreenStreamer | None] = [None]
+
+        def on_stopped() -> None:
+            self._set_streaming(ws, False)
+            if state.streamer is holder[0]:
+                state.streamer = None
+                try:
+                    asyncio.get_running_loop().create_task(self._release_pointer(state))
+                except RuntimeError:
+                    LOGGER.debug("no loop to release pointer_abs")
+
         streamer = ScreenStreamer(
             self.screen_source,
             ScreenSettings(
@@ -506,9 +521,11 @@ class WebSocketServer:
             send_info,
             send_frame,
             send_error,
-            lambda rect: self.injectors.mouse.set_screen_rect(*rect),
-            on_stopped=lambda: self._set_streaming(ws, False),
+            lambda _rect: None,
+            on_stopped=on_stopped,
+            capture_cursor=self.settings.screen_capture_cursor,
         )
+        holder[0] = streamer
         try:
             await streamer.start()
         except ScreenError as exc:
@@ -532,18 +549,75 @@ class WebSocketServer:
             if client is not None:
                 client.streaming = value
 
+    async def _pointer_abs(
+        self, ws: web.WebSocketResponse, message: PointerAbs, state: _ScreenState
+    ) -> None:
+        streamer = state.streamer
+        if streamer is None or not streamer.active or streamer.rect is None:
+            await ws.send_str(
+                encode_message(error("forbidden", "screen view is not active"))
+            )
+            return
+        rect = streamer.rect
+        mouse = self.injectors.mouse
+        if message.a == "down":
+            if message.b is None:
+                await ws.send_str(
+                    encode_message(error("bad_message", "down requires a button"))
+                )
+                return
+            if state.held_pointer is not None:
+                await ws.send_str(
+                    encode_message(error("bad_message", "a button is already held"))
+                )
+                return
+            mouse.pointer_abs("down", message.x, message.y, message.b, rect)
+            state.held_pointer = message.b
+        elif message.a == "move":
+            if state.held_pointer is None:
+                await ws.send_str(
+                    encode_message(error("bad_message", "move without a held button"))
+                )
+                return
+            mouse.pointer_abs("move", message.x, message.y, state.held_pointer, rect)
+        else:
+            if state.held_pointer is None:
+                await ws.send_str(
+                    encode_message(error("bad_message", "up without a held button"))
+                )
+                return
+            button = state.held_pointer
+            mouse.pointer_abs("up", message.x, message.y, button, rect)
+            state.held_pointer = None
+
+    async def _release_pointer(self, state: _ScreenState) -> None:
+        button = state.held_pointer
+        if button is None:
+            return
+        state.held_pointer = None
+        try:
+            self.injectors.mouse.up(button)
+        except Exception:
+            LOGGER.exception("pointer_abs release failed")
+
     async def _update_screen(
         self,
         ws: web.WebSocketResponse,
         message: ScreenUpdate,
         state: _ScreenState,
     ) -> None:
-        if state.streamer is None:
+        streamer = state.streamer
+        if streamer is None or not streamer.active:
             await ws.send_str(
                 encode_message(error("not_available", "screen view is not active"))
             )
             return
-        await state.streamer.update(
+        monitor_changed = (
+            message.monitor is not None and message.monitor != streamer.settings_monitor
+        )
+        if monitor_changed:
+            await self._release_pointer(state)
+        await streamer.update(
             fps=message.fps,
             quality=message.quality,
             scale=message.scale,
@@ -553,6 +627,7 @@ class WebSocketServer:
     async def _stop_screen(
         self, ws: web.WebSocketResponse, state: _ScreenState
     ) -> None:
+        await self._release_pointer(state)
         if state.streamer is not None:
             await state.streamer.stop()
             state.streamer = None
@@ -637,11 +712,13 @@ class WebSocketServer:
         elif isinstance(message, TapAbs):
             streamer = screen_state.streamer
             if streamer is not None and streamer.active and streamer.rect is not None:
-                mouse.tap_abs(message.x, message.y, message.b)
+                mouse.tap_abs(message.x, message.y, message.b, streamer.rect)
             else:
                 await ws.send_str(
                     encode_message(error("forbidden", "screen view is not active"))
                 )
+        elif isinstance(message, PointerAbs):
+            await self._pointer_abs(ws, message, screen_state)
         elif isinstance(message, ScreenStart):
             await self._start_screen(ws, message, screen_state)
         elif isinstance(message, ScreenUpdate):

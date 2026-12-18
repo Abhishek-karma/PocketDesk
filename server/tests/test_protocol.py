@@ -21,8 +21,10 @@ from pocketdesk.protocol.messages import (
     ALLOWED_KEYS,
     Hello,
     Ping,
+    PointerAbs,
     Pong,
     ProtocolError,
+    TapAbs,
     encode_message,
     parse_client_message,
 )
@@ -55,6 +57,18 @@ def test_parse_ping() -> None:
         ('{"t": "text", "s": "ok\\u0001bad"}', "bad_message"),
         ('{"t": "text", "s": "ok\\u007fbad"}', "bad_message"),
         ('{"t": "text", "s": ""}', "bad_message"),
+        ('{"t": "tap_abs", "x": 0.5, "y": 0.5, "b": "side"}', "bad_message"),
+        ('{"t": "tap_abs", "x": 1.5, "y": 0.5}', "bad_message"),
+        ('{"t": "tap_abs", "x": 0.5}', "bad_message"),
+        ('{"t": "pointer_abs", "a": "tap", "x": 0.5, "y": 0.5}', "bad_message"),
+        (
+            '{"t": "pointer_abs", "a": "down", "x": -0.1, "y": 0.5, "b": "left"}',
+            "bad_message",
+        ),
+        (
+            '{"t": "pointer_abs", "a": "down", "x": 0.5, "y": 0.5, "b": "side"}',
+            "bad_message",
+        ),
         ("not json", "bad_message"),
         ('["ping"]', "bad_message"),
     ],
@@ -63,6 +77,24 @@ def test_invalid_messages(frame: str, code: str) -> None:
     with pytest.raises(ProtocolError) as exc:
         parse_client_message(frame)
     assert exc.value.code == code
+
+
+def test_tap_abs_and_pointer_abs_parse() -> None:
+    tap = parse_client_message('{"t": "tap_abs", "x": 0.25, "y": 0.75, "b": "middle"}')
+    assert isinstance(tap, TapAbs)
+    assert (tap.x, tap.y, tap.b) == (0.25, 0.75, "middle")
+    default_tap = parse_client_message('{"t": "tap_abs", "x": 0.0, "y": 1.0}')
+    assert isinstance(default_tap, TapAbs)
+    assert default_tap.b == "left"
+
+    down = parse_client_message(
+        '{"t": "pointer_abs", "a": "down", "x": 0.5, "y": 0.5, "b": "right"}'
+    )
+    assert isinstance(down, PointerAbs)
+    assert (down.a, down.x, down.y, down.b) == ("down", 0.5, 0.5, "right")
+    move = parse_client_message('{"t": "pointer_abs", "a": "move", "x": 0.5, "y": 0.5}')
+    assert isinstance(move, PointerAbs)
+    assert move.b is None
 
 
 def test_hotkey_and_multiline_text_are_valid() -> None:

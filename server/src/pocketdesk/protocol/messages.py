@@ -141,7 +141,15 @@ class TapAbs(_Model):
     t: Literal["tap_abs"]
     x: float = Field(ge=0.0, le=1.0)
     y: float = Field(ge=0.0, le=1.0)
-    b: Literal["left", "right"] = "left"
+    b: _BUTTON = "left"
+
+
+class PointerAbs(_Model):
+    t: Literal["pointer_abs"]
+    a: Literal["down", "move", "up"]
+    x: float = Field(ge=0.0, le=1.0)
+    y: float = Field(ge=0.0, le=1.0)
+    b: _BUTTON | None = None
 
 
 class Text(_Model):
@@ -289,6 +297,7 @@ CLIENT_MODELS = (
     Scroll,
     Zoom,
     TapAbs,
+    PointerAbs,
     Text,
     Key,
     Hotkey,
@@ -314,6 +323,7 @@ MESSAGE_TYPES: frozenset[str] = frozenset(
         "scroll",
         "zoom",
         "tap_abs",
+        "pointer_abs",
         "text",
         "key",
         "hotkey",
@@ -340,6 +350,7 @@ ClientMessage = Annotated[
     | Scroll
     | Zoom
     | TapAbs
+    | PointerAbs
     | Text
     | Key
     | Hotkey

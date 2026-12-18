@@ -52,6 +52,7 @@ class Settings:
     allow_system_actions: bool = False
     max_concurrent_transfers: int = 2
     panic_hotkey: str = "ctrl+alt+shift+p"
+    screen_capture_cursor: bool = True
     log_level: str = "INFO"
 
     def __post_init__(self) -> None:

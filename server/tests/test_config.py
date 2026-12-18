@@ -31,6 +31,7 @@ def test_defaults_match_architecture() -> None:
     assert settings.max_concurrent_transfers == 2
     assert settings.panic_hotkey == "ctrl+alt+shift+p"
     assert settings.log_level == "INFO"
+    assert settings.screen_capture_cursor is True
     assert settings.config_path == settings.config_dir / "config.toml"
 
 
@@ -58,6 +59,18 @@ def test_load_toml_overrides(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) ->
     assert settings.port == 9001
     assert settings.allow_system_actions is True
     assert settings.max_file_size_bytes == 1024
+
+
+def test_screen_capture_cursor_toml_and_env(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv("POCKETDESK_SCREEN_CAPTURE_CURSOR", raising=False)
+    path = tmp_path / "config.toml"
+    path.write_text("screen_capture_cursor = false\n", encoding="utf-8")
+    assert load_settings(path).screen_capture_cursor is False
+
+    monkeypatch.setenv("POCKETDESK_SCREEN_CAPTURE_CURSOR", "true")
+    assert load_settings(path).screen_capture_cursor is True
 
 
 def test_unknown_toml_keys_are_ignored(tmp_path: Path) -> None:

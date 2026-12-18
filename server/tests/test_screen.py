@@ -1,10 +1,10 @@
-"""Tests for screen streaming, tap_abs and the screen rate bucket."""
+"""Tests for screen streaming, tap_abs, pointer_abs and the screen buckets."""
 
 from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 
 import aiohttp
@@ -15,29 +15,46 @@ from pocketdesk.app import PocketDeskServer
 from pocketdesk.config import Settings
 from pocketdesk.input.base import Injectors
 from pocketdesk.protocol.codec import decode_screen_frame
-from pocketdesk.screen.capture import CapturedFrame, ScreenError
+from pocketdesk.screen.capture import CapturedFrame, RawCapture, ScreenError
 from pocketdesk.screen.streamer import ScreenSettings, ScreenStreamer
 from pocketdesk.transport.discovery import Discovery
 
 
 class FakeScreen:
-    def __init__(self, monitors: int = 1, jpeg: bytes = b"\xff\xd8fake") -> None:
+    def __init__(
+        self,
+        monitors: int = 1,
+        jpeg: bytes = b"\xff\xd8fake",
+        changing: bool = False,
+    ) -> None:
         self.monitors = monitors
         self.jpeg = jpeg
+        self.changing = changing
         self.calls: list[tuple[int, float, int]] = []
+        self.grab_calls: list[tuple[int, bool]] = []
+        self.encode_calls: list[tuple[float, int]] = []
         self.closed = False
+        self._tick = 0
+        self.cursor: tuple[int, int] | None = None
+        self.bgra_override: bytes | None = None
 
-    def capture(self, monitor: int, scale: float, quality: int) -> CapturedFrame:
-        self.calls.append((monitor, scale, quality))
+    def grab(self, monitor: int, with_cursor: bool = True) -> RawCapture:
+        self.grab_calls.append((monitor, with_cursor))
         if monitor < 1 or monitor > self.monitors:
             raise ScreenError("monitor out of range")
+        self._tick += 1
         width = 320
         height = 180
         left = (monitor - 1) * width
-        return CapturedFrame(
-            jpeg=self.jpeg,
-            width=max(1, round(width * scale)),
-            height=max(1, round(height * scale)),
+        if self.bgra_override is not None:
+            bgra = self.bgra_override
+        else:
+            value = (self._tick * 97) % 256 if self.changing else 32
+            bgra = bytes([value, value, value, 255]) * (width * height)
+        return RawCapture(
+            bgra=bgra,
+            width=width,
+            height=height,
             left=left,
             top=0,
             monitor_width=width,
@@ -45,6 +62,23 @@ class FakeScreen:
             desktop_width=width * self.monitors,
             desktop_height=height,
             monitors=self.monitors,
+            cursor=self.cursor,
+        )
+
+    def encode(self, raw: RawCapture, scale: float, quality: int) -> CapturedFrame:
+        self.encode_calls.append((scale, quality))
+        self.calls.append((0, scale, quality))
+        return CapturedFrame(
+            jpeg=self.jpeg,
+            width=max(1, round(raw.width * scale)),
+            height=max(1, round(raw.height * scale)),
+            left=raw.left,
+            top=raw.top,
+            monitor_width=raw.monitor_width,
+            monitor_height=raw.monitor_height,
+            desktop_width=raw.desktop_width,
+            desktop_height=raw.desktop_height,
+            monitors=raw.monitors,
         )
 
     def close(self) -> None:
@@ -64,13 +98,13 @@ def make_server(
         port=0,
         server_name="TEST-PC",
         pairing_global_rate_per_min=1000,
+        **kwargs,  # type: ignore[arg-type]
     )
     return PocketDeskServer(
         settings,
         injectors=Injectors(),
         screen_source=screen_source,
         web_dir=Path(__file__).parents[1] / "web",
-        **kwargs,  # type: ignore[arg-type]
     )
 
 
@@ -119,9 +153,52 @@ async def receive_text(
             raise AssertionError(f"closed before {message_type}")
 
 
+async def receive_reply(ws: aiohttp.ClientWebSocketResponse) -> dict[str, object]:
+    """Read the next text reply, skipping binary screen frames."""
+    while True:
+        message = await asyncio.wait_for(ws.receive(), timeout=2.0)
+        if message.type is WSMsgType.TEXT:
+            return json.loads(message.data)
+        if message.type in (WSMsgType.CLOSE, WSMsgType.ERROR):
+            raise AssertionError("closed before text reply")
+
+
+async def wait_for_call(
+    calls: list[tuple[object, ...]],
+    predicate: Callable[[tuple[object, ...]], bool],
+    timeout: float = 2.0,
+) -> tuple[object, ...]:
+    deadline = asyncio.get_running_loop().time() + timeout
+    while asyncio.get_running_loop().time() < deadline:
+        for call in list(calls):
+            if predicate(call):
+                return call
+        await asyncio.sleep(0.01)
+    raise AssertionError(f"call not observed: {calls!r}")
+
+
+async def start_stream(ws: aiohttp.ClientWebSocketResponse, monitor: int = 1) -> None:
+    await ws.send_str(
+        json.dumps(
+            {
+                "t": "screen_start",
+                "fps": 15,
+                "quality": 60,
+                "scale": 0.5,
+                "monitor": monitor,
+            }
+        )
+    )
+    await receive_text(ws, "screen_info")
+    frame = await asyncio.wait_for(ws.receive(), timeout=2.0)
+    assert frame.type is WSMsgType.BINARY
+    decoded = decode_screen_frame(frame.data)
+    assert decoded is not None
+
+
 @pytest.mark.asyncio
 async def test_streamer_sends_info_and_frames() -> None:
-    source = FakeScreen()
+    source = FakeScreen(changing=True)
     infos: list[object] = []
     frames: list[bytes] = []
     errors: list[tuple[str, str]] = []
@@ -167,6 +244,7 @@ async def test_streamer_sends_info_and_frames() -> None:
     assert sequence == 0
     assert (width, height) == (160, 90)
     assert jpeg == source.jpeg
+    assert source.grab_calls[0] == (1, True)
     assert errors == []
     assert source.closed is True
 
@@ -195,6 +273,67 @@ async def test_streamer_rejects_bad_monitor() -> None:
     with pytest.raises(ScreenError):
         await streamer.start()
     await streamer.stop()
+
+
+@pytest.mark.asyncio
+async def test_streamer_skips_static_frames_and_sends_on_change() -> None:
+    source = FakeScreen(changing=False)
+    frames: list[bytes] = []
+
+    async def noop_info(info: object) -> None:
+        return None
+
+    async def send_frame(frame: bytes) -> None:
+        frames.append(frame)
+
+    async def noop_error(code: str, text: str) -> None:
+        return None
+
+    streamer = ScreenStreamer(
+        source,
+        ScreenSettings(fps=30, quality=60, scale=0.5, monitor=1),
+        noop_info,
+        send_frame,
+        noop_error,
+        lambda rect: None,
+    )
+    await streamer.start()
+    await asyncio.sleep(0.15)
+    assert len(frames) == 1
+    source.changing = True
+    for _ in range(100):
+        if len(frames) >= 2:
+            break
+        await asyncio.sleep(0.01)
+    assert len(frames) >= 2
+    await streamer.stop()
+
+
+@pytest.mark.asyncio
+async def test_streamer_cursor_capture_flag() -> None:
+    source = FakeScreen()
+
+    async def noop_info(info: object) -> None:
+        return None
+
+    async def noop_frame(frame: bytes) -> None:
+        return None
+
+    async def noop_error(code: str, text: str) -> None:
+        return None
+
+    streamer = ScreenStreamer(
+        source,
+        ScreenSettings(fps=15, quality=60, scale=0.5, monitor=1),
+        noop_info,
+        noop_frame,
+        noop_error,
+        lambda rect: None,
+        capture_cursor=False,
+    )
+    await streamer.start()
+    await streamer.stop()
+    assert source.grab_calls[0] == (1, False)
 
 
 def test_adaptive_quality_drops_and_recovers() -> None:
@@ -264,40 +403,226 @@ async def test_screen_start_stream_info_and_tap_abs(
         token = await pair_token(client, instance)
         ws, reply = await auth_ws(client, instance, token)
         assert "screen" in reply["caps"]
+        await start_stream(ws)
+        await ws.send_str(json.dumps({"t": "screen_ack", "seq": 0}))
+        await ws.send_str(json.dumps({"t": "tap_abs", "x": 0.5, "y": 0.5}))
+        call = await wait_for_call(
+            instance.injectors.mouse.calls,
+            lambda item: item[0] == "tap_abs",
+        )
+        assert call == ("tap_abs", 0.5, 0.5, "left", (0, 0, 320, 180))
+        await ws.send_str(
+            json.dumps({"t": "tap_abs", "x": 0.25, "y": 0.75, "b": "middle"})
+        )
+        await wait_for_call(
+            instance.injectors.mouse.calls,
+            lambda item: item[0] == "tap_abs" and len(item) > 3 and item[3] == "middle",
+        )
+        assert not any(
+            c[0] == "set_screen_rect" for c in instance.injectors.mouse.calls
+        )
+        await ws.send_str(json.dumps({"t": "screen_stop"}))
+        await ws.close()
+    finally:
+        await instance.stop()
 
+
+async def test_pointer_abs_requires_active_stream(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, client: ClientSession
+) -> None:
+    instance = make_server(tmp_path, monkeypatch, FakeScreen())
+    await instance.start()
+    try:
+        token = await pair_token(client, instance)
+        ws, _ = await auth_ws(client, instance, token)
         await ws.send_str(
             json.dumps(
                 {
-                    "t": "screen_start",
-                    "fps": 15,
-                    "quality": 60,
-                    "scale": 0.5,
-                    "monitor": 1,
+                    "t": "pointer_abs",
+                    "a": "down",
+                    "x": 0.5,
+                    "y": 0.5,
+                    "b": "left",
                 }
             )
         )
-        info = await receive_text(ws, "screen_info")
-        assert info["sw"] == 160
-        assert info["sh"] == 90
-        assert info["monitors"] == 1
-
-        frame = await asyncio.wait_for(ws.receive(), timeout=2.0)
-        assert frame.type is WSMsgType.BINARY
-        decoded = decode_screen_frame(frame.data)
-        assert decoded is not None
-        sequence, width, height, _ = decoded
-        assert (width, height) == (160, 90)
-
-        await ws.send_str(json.dumps({"t": "screen_ack", "seq": sequence}))
-        await ws.send_str(json.dumps({"t": "tap_abs", "x": 0.5, "y": 0.5}))
-        await asyncio.sleep(0.05)
-
-        calls = instance.injectors.mouse.calls
-        assert ("set_screen_rect", 0, 0, 320, 180) in calls
-        assert ("tap_abs", 0.5, 0.5, "left") in calls
-
-        await ws.send_str(json.dumps({"t": "screen_stop"}))
+        assert (await receive_reply(ws))["code"] == "forbidden"
+        assert not any(
+            call[0] == "pointer_abs" for call in instance.injectors.mouse.calls
+        )
         await ws.close()
+    finally:
+        await instance.stop()
+
+
+async def test_pointer_abs_pairs_and_releases(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, client: ClientSession
+) -> None:
+    source = FakeScreen(monitors=2)
+    instance = make_server(tmp_path, monkeypatch, source)
+    await instance.start()
+    try:
+        token = await pair_token(client, instance)
+        ws, _ = await auth_ws(client, instance, token)
+        await start_stream(ws, monitor=2)
+        await ws.send_str(
+            json.dumps({"t": "pointer_abs", "a": "move", "x": 0.5, "y": 0.5})
+        )
+        assert (await receive_reply(ws))["code"] == "bad_message"
+        await ws.send_str(
+            json.dumps({"t": "pointer_abs", "a": "up", "x": 0.5, "y": 0.5})
+        )
+        assert (await receive_reply(ws))["code"] == "bad_message"
+        await ws.send_str(
+            json.dumps({"t": "pointer_abs", "a": "down", "x": 0.5, "y": 0.5})
+        )
+        assert (await receive_reply(ws))["code"] == "bad_message"
+
+        rect = (320, 0, 320, 180)
+        await ws.send_str(
+            json.dumps(
+                {
+                    "t": "pointer_abs",
+                    "a": "down",
+                    "x": 0.25,
+                    "y": 0.25,
+                    "b": "left",
+                }
+            )
+        )
+        await ws.send_str(
+            json.dumps({"t": "pointer_abs", "a": "move", "x": 0.75, "y": 0.75})
+        )
+        await ws.send_str(
+            json.dumps(
+                {"t": "pointer_abs", "a": "down", "x": 0.5, "y": 0.5, "b": "right"}
+            )
+        )
+        assert (await receive_reply(ws))["code"] == "bad_message"
+        await ws.send_str(
+            json.dumps({"t": "pointer_abs", "a": "up", "x": 0.75, "y": 0.75})
+        )
+        calls = instance.injectors.mouse.calls
+        await wait_for_call(calls, lambda item: item[:2] == ("pointer_abs", "up"))
+        pointer_calls = [call for call in calls if call[0] == "pointer_abs"]
+        assert pointer_calls == [
+            ("pointer_abs", "down", 0.25, 0.25, "left", rect),
+            ("pointer_abs", "move", 0.75, 0.75, "left", rect),
+            ("pointer_abs", "up", 0.75, 0.75, "left", rect),
+        ]
+        await ws.send_str(
+            json.dumps({"t": "pointer_abs", "a": "move", "x": 0.1, "y": 0.1})
+        )
+        assert (await receive_reply(ws))["code"] == "bad_message"
+        await ws.close()
+    finally:
+        await instance.stop()
+
+
+@pytest.mark.parametrize("ending", ["screen_stop", "monitor", "disconnect"])
+async def test_pointer_abs_releases_on_exit_paths(
+    ending: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    client: ClientSession,
+) -> None:
+    source = FakeScreen(monitors=2)
+    instance = make_server(tmp_path, monkeypatch, source)
+    await instance.start()
+    try:
+        token = await pair_token(client, instance)
+        ws, _ = await auth_ws(client, instance, token)
+        await start_stream(ws)
+        await ws.send_str(
+            json.dumps(
+                {
+                    "t": "pointer_abs",
+                    "a": "down",
+                    "x": 0.5,
+                    "y": 0.5,
+                    "b": "right",
+                }
+            )
+        )
+        await wait_for_call(
+            instance.injectors.mouse.calls,
+            lambda item: item[:2] == ("pointer_abs", "down"),
+        )
+        if ending == "screen_stop":
+            await ws.send_str(json.dumps({"t": "screen_stop"}))
+        elif ending == "monitor":
+            await ws.send_str(json.dumps({"t": "screen_update", "monitor": 2}))
+        else:
+            await ws.close()
+        up = await wait_for_call(
+            instance.injectors.mouse.calls,
+            lambda item: item == ("up", "right"),
+        )
+        assert up == ("up", "right")
+        if ending == "monitor":
+            await receive_text(ws, "screen_info")
+            await ws.send_str(
+                json.dumps({"t": "pointer_abs", "a": "up", "x": 0.5, "y": 0.5})
+            )
+            assert (await receive_reply(ws))["code"] == "bad_message"
+            await ws.close()
+    finally:
+        await instance.stop()
+
+
+async def test_tap_abs_uses_each_clients_monitor_rect(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, client: ClientSession
+) -> None:
+    source = FakeScreen(monitors=2)
+    instance = make_server(tmp_path, monkeypatch, source)
+    await instance.start()
+    try:
+        token = await pair_token(client, instance)
+        ws_a, _ = await auth_ws(client, instance, token)
+        ws_b, _ = await auth_ws(client, instance, token)
+        await start_stream(ws_a, monitor=1)
+        await start_stream(ws_b, monitor=2)
+        calls = instance.injectors.mouse.calls
+
+        await ws_a.send_str(json.dumps({"t": "tap_abs", "x": 0.5, "y": 0.5}))
+        call = await wait_for_call(calls, lambda item: item[0] == "tap_abs")
+        assert call == ("tap_abs", 0.5, 0.5, "left", (0, 0, 320, 180))
+
+        await ws_b.send_str(
+            json.dumps(
+                {
+                    "t": "pointer_abs",
+                    "a": "down",
+                    "x": 0.5,
+                    "y": 0.5,
+                    "b": "left",
+                }
+            )
+        )
+        await wait_for_call(calls, lambda item: item[:2] == ("pointer_abs", "down"))
+        assert calls[-1] == (
+            "pointer_abs",
+            "down",
+            0.5,
+            0.5,
+            "left",
+            (320, 0, 320, 180),
+        )
+        await ws_b.send_str(json.dumps({"t": "screen_stop"}))
+        await wait_for_call(calls, lambda item: item == ("up", "left"))
+        await wait_for_call(calls, lambda item: item[:2] == ("pointer_abs", "down"))
+
+        await ws_a.send_str(json.dumps({"t": "tap_abs", "x": 0.5, "y": 0.5}))
+        deadline = asyncio.get_running_loop().time() + 2.0
+        while asyncio.get_running_loop().time() < deadline:
+            taps = [item for item in calls if item[0] == "tap_abs"]
+            if len(taps) >= 2:
+                break
+            await asyncio.sleep(0.01)
+        taps = [item for item in calls if item[0] == "tap_abs"]
+        assert taps[-1] == ("tap_abs", 0.5, 0.5, "left", (0, 0, 320, 180))
+        await ws_a.close()
+        await ws_b.close()
     finally:
         await instance.stop()
 
@@ -313,7 +638,6 @@ async def test_screen_update_reemits_info(
         ws, _ = await auth_ws(client, instance, token)
         await ws.send_str(json.dumps({"t": "screen_start"}))
         await receive_text(ws, "screen_info")
-
         await ws.send_str(
             json.dumps({"t": "screen_update", "monitor": 2, "scale": 1.0})
         )
@@ -337,7 +661,7 @@ async def test_screen_start_without_source_is_not_available(
         ws, reply = await auth_ws(client, instance, token)
         assert "screen" not in reply["caps"]
         await ws.send_str(json.dumps({"t": "screen_start"}))
-        assert (await ws.receive_json())["code"] == "not_available"
+        assert (await receive_reply(ws))["code"] == "not_available"
         await ws.close()
     finally:
         await instance.stop()
@@ -353,7 +677,7 @@ async def test_screen_rate_limit_reports(
         ws, _ = await auth_ws(client, instance, token)
         for _ in range(61):
             await ws.send_str(json.dumps({"t": "screen_ack", "seq": 0}))
-        assert (await ws.receive_json())["code"] == "rate_limited"
+        assert (await receive_reply(ws))["code"] == "rate_limited"
         await ws.close()
     finally:
         await instance.stop()
