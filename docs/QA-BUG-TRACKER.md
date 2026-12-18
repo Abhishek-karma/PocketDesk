@@ -52,11 +52,11 @@ introduced it — retest on the build that contains the fix.
 
 | ID | Date | Area | Severity | Status | Target | Build | Summary |
 |---|---|---|---|---|---|---|---|
-| QA-001 | 2026-12-18 | Touchpad | Critical | Open | M8 | `PocketDesk 0.1.0` EXE, 2026-12-18 10:16:04 | Input injection fails after typing text: clicks, backspace, scroll, zoom and keys stop working |
-| QA-002 | 2026-12-18 | Screen | Major | Open | M8 | `17563f3` source, Flutter widget test | Screen view stays active and sends rejected taps after reconnect or stream error |
-| QA-003 | 2026-12-18 | Screen | Major | Open | M8 | `17563f3` source, in-process WSS repro | Screen taps use another client's monitor geometry |
-| QA-004 | 2026-12-18 | Keyboard | Major | Open | M8 | `17563f3` source, Flutter widget test | Flutter keyboard desyncs after text is typed while disconnected |
-| QA-005 | 2026-12-18 | Keyboard | Minor | Open | M8 | `17563f3` source, Flutter widget test | Special keys and shortcuts overtake queued keyboard text |
+| QA-001 | 2026-12-18 | Touchpad | Critical | Fixed | M8 | `PocketDesk 0.1.0` EXE, 2026-12-18 10:16:04 | Input injection fails after typing text: clicks, backspace, scroll, zoom and keys stop working |
+| QA-002 | 2026-12-18 | Screen | Major | Verified | M8 | `17563f3` source, Flutter widget test | Screen view stays active and sends rejected taps after reconnect or stream error |
+| QA-003 | 2026-12-18 | Screen | Major | Verified | M8 | `17563f3` source, in-process WSS repro | Screen taps use another client's monitor geometry |
+| QA-004 | 2026-12-18 | Keyboard | Major | Verified | M8 | `17563f3` source, Flutter widget test | Flutter keyboard desyncs after text is typed while disconnected |
+| QA-005 | 2026-12-18 | Keyboard | Minor | Verified | M8 | `17563f3` source, Flutter widget test | Special keys and shortcuts overtake queued keyboard text |
 
 **Area values:** Pairing · Touchpad · Keyboard · Screen · Media · Files ·
 Tray/System · Packaging · Performance · Docs · Security.
@@ -97,7 +97,7 @@ Copy this block for every entry, newest at the top of the details section.
 
 - **Area:** Keyboard
 - **Severity:** Minor
-- **Status:** Open
+- **Status:** Verified
 - **Target:** M8
 - **Build:** `milestone-8` source at commit `17563f3`; reproduced with Flutter widget test on 2026-12-18 (web path by source inspection)
 - **Device / PC:** Flutter widget-test host for the mobile client; web code inspection · no physical phone or PC input injection
@@ -115,15 +115,15 @@ Copy this block for every entry, newest at the top of the details section.
   - Temporary widget test (`mobile\test\qa_temp_test.dart`, run with `flutter test --no-pub test\qa_temp_test.dart` on 2026-12-18, then deleted): 300 synthetic characters followed immediately by `Del` produced send order `text:256`, `key:delete`, `text:44`. The test asserted and confirmed that buggy order; no typed content is recorded here.
   - Server dispatch is sequential in WebSocket arrival order (`server\src\pocketdesk\transport\ws_server.py:274`, dispatch at `:660-668`), so client send order becomes PC input order.
 - **Workaround:** Let queued text drain before tapping special keys or shortcuts — about `55 ms` per queued 256-character chunk (roughly 0.4 s after pasting 2,000 characters).
-- **Fix:** _None yet._
-- **Verified:** _Not yet._
+- **Fix:** commit `622e2ec` — Flutter `_sendKey`/`_sendHotkey` and web `keyboard.js` shortcut/keybar actions now go through the same ordered input queue as `text`/`key`/`hotkey`; regression test `mobile/test/keyboard_screen_test.dart`.
+- **Verified:** 2026-12-18 on `622e2ec`: `flutter test` (16 passed) and `node --check server/web/*.js`; QA-005 widget test sends `text:256`, `text:44`, then `hotkey` in order.
 - **Notes:** Affects both Flutter and web. Flutter's Return key (`onSubmitted` at `keyboard_screen.dart:161-163`) is already queued via `_enqueue`, so it keeps order. Suggested fix: send keys and hotkeys through the same ordered queue as text (or wait until the queue is empty before sending them directly), and add a send-order regression test.
 
 ### QA-004 — Flutter keyboard desyncs after text is entered while disconnected
 
 - **Area:** Keyboard
 - **Severity:** Major
-- **Status:** Open
+- **Status:** Verified
 - **Target:** M8
 - **Build:** `milestone-8` source at commit `17563f3`; reproduced with Flutter widget test on 2026-12-18
 - **Device / PC:** Flutter widget-test host for the mobile client · fake `DeskClient`; no physical phone or PC input
@@ -141,15 +141,15 @@ Copy this block for every entry, newest at the top of the details section.
   - Temporary widget test (`mobile\test\qa_temp_test.dart`, run with `flutter test --no-pub test\qa_temp_test.dart` on 2026-12-18, then deleted): with a fake `DeskClient` returning `false` for sends, entering a 5-character synthetic string sent nothing. After the fake began accepting sends (simulating reconnect), appending one character sent exactly one `text` message containing only the appended character. The test asserted and confirmed this buggy behavior; no typed content is recorded here.
   - Web contrast: `server\web\app.js:99-106` disables `textInput` and calls `keyboard.clearText()` when not ready; `server\web\keyboard.js:185-193` clears the input value, `textValue`, queue and timer. Web therefore does not keep the stale field prefix.
 - **Workaround:** Do not type while the reconnect banner is showing. If text was entered while offline, force-close and reopen the app so the local field and baseline reset without sending backspaces; avoid appending to or clearing the stale field after reconnect (clearing it sends backspaces to the PC for text the PC never received).
-- **Fix:** _None yet._
-- **Verified:** _Not yet._
+- **Fix:** commit `622e2ec` — `HomeShell` passes connection status to `KeyboardScreen`; the field is disabled while offline, local field/baseline/queue reset on disconnect/reconnect, and a failed send clears local state; web `keyboard.js` also clears the field/baseline on failed send. Regression tests in `mobile/test/keyboard_screen_test.dart`.
+- **Verified:** 2026-12-18 on `622e2ec`: offline input, reconnect, and failed-send widget tests pass; `flutter test` 16 passed.
 - **Notes:** `_lastText` represents "what the phone field contained", not "what the PC received". Suggested fix: only advance the sent baseline after a successful send and retain the queue for flush on reconnect (or discard both queue and local field state when disconnected); disable the field while offline and reset keyboard sync state when the client changes. Add a widget test covering offline input → reconnect → edit/delete.
 
 ### QA-003 — Screen taps use another client's monitor geometry
 
 - **Area:** Screen
 - **Severity:** Major
-- **Status:** Open
+- **Status:** Verified
 - **Target:** M8
 - **Build:** `milestone-8` source at commit `17563f3`; reproduced in-process on 2026-12-18 with a fake two-monitor screen source
 - **Device / PC:** Two in-process WSS clients on a Windows 11 host · real `PynputMouse` with a fake controller (no OS clicks); temp config dir under `%LOCALAPPDATA%\Temp\opencode`
@@ -169,15 +169,15 @@ Copy this block for every entry, newest at the top of the details section.
   - Every connection's `ScreenStreamer` writes that shared rect through `lambda rect: self.injectors.mouse.set_screen_rect(*rect)` (`server\src\pocketdesk\transport\ws_server.py:498-511`). Geometry is emitted on stream start and after monitor/scale changes (`server\src\pocketdesk\screen\streamer.py:150-165`, `:172-199`).
   - `_dispatch` checks the requesting connection's `screen_state.streamer` and `streamer.rect` (`ws_server.py:637-640`) but then calls shared `mouse.tap_abs(...)` without passing that rect. `_stop_screen` (`:553-559`), streamer stop (`streamer.py:200-207`) and connection cleanup (`ws_server.py:403-415`) never restore or clear the global rect; only another streamer geometry update overwrites it.
 - **Workaround:** Use screen control from one client at a time; if another client has streamed a different monitor, restart A's stream (or change its monitor away and back) so A re-emits its geometry before tapping.
-- **Fix:** _None yet._
-- **Verified:** _Not yet._
+- **Fix:** commit `622e2ec` — geometry is now stored per connection (`_ScreenState.screen_rect`) and updated from that connection's streamer `on_geometry`; `tap_abs`/`pointer_abs` pass the requesting connection's active rect to `PynputMouse` (shared `_screen_rect` removed); monitor changes clear the rect until new geometry arrives, and stop/disconnect clears it.
+- **Verified:** 2026-12-18 on `622e2ec`: `tests/test_screen.py::test_tap_abs_uses_each_clients_monitor_rect` (two clients on monitors 1/2, including after B stops) passes; full `pytest` 172 passed.
 - **Notes:** Wrong-monitor clicks continue even when A is the only remaining streaming client. Suggested fix: keep geometry per streamer/connection instead of on the shared mouse injector, and pass the authorized streamer's `rect` into `tap_abs` for each call. Add a server test with two clients on different monitors, including after one sends `screen_stop` or disconnects.
 
 ### QA-002 — Screen view stays active after the stream is gone
 
 - **Area:** Screen
 - **Severity:** Major
-- **Status:** Open
+- **Status:** Verified
 - **Target:** M8
 - **Build:** `milestone-8` source at commit `17563f3`; Flutter behavior reproduced with widget test on 2026-12-18 (web path by source inspection)
 - **Device / PC:** Flutter widget-test host for the mobile client; web source inspection · no physical phone or PC input injection
@@ -196,15 +196,15 @@ Copy this block for every entry, newest at the top of the details section.
   - Web comparison: disconnect resets the view (`server\web\app.js:99-106`, `screen.js:66-74`), but `ScreenView.handleError` resets only for `not_available` (`server\web\screen.js:95-100`), so an `internal` stream failure leaves `active = true` and the Stop button/gestures active.
   - Temporary widget test (`mobile\test\qa_temp_test.dart`, run with `flutter test --no-pub test\qa_temp_test.dart` on 2026-12-18, then deleted): with a fake `DeskClient`, tapping **Share screen** sent one `screen_start` and showed **Stop**; rebuilding `ScreenScreen` with the same client instance (what `HomeShell` does when `onHello` restores connected status) kept **Stop**, and tapping the view emitted `tap_abs` with zero new `screen_start`. The test asserted and confirmed this buggy behavior.
 - **Workaround:** Tap **Stop**, then **Share screen** to send a fresh `screen_start` on the current connection; after a stream error, do the same once capture is available again.
-- **Fix:** _None yet._
-- **Verified:** _Not yet._
+- **Fix:** commit `622e2ec` — `HomeShell` passes connection status to `ScreenScreen`; reconnect/disconnect/client/availability changes reset active state and frames; `tap_abs` is gated on active+connected and cleared on Stop; `DeskClient.serverErrors` lets `ScreenScreen` reset and surface `not_available`/`internal`. Web `ScreenView.handleError` resets on `internal` too.
+- **Verified:** 2026-12-18 on `622e2ec`: `mobile/test/screen_screen_test.dart` covers reconnect reset, manual Stop, and `internal` error reset; `flutter test` 16 passed; web JS passes `node --check`.
 - **Notes:** Auto-resume itself is planned M8 F10 work (`docs\M8-PLAN.md:207-209`); the defect here is that Flutter retains a stale active UI when no stream exists and then sends taps the server must reject. Suggested interim fix: reset screen state on disconnect/stream error/client change, gate gestures on active stream state, and clear or disable the last frame after stop; then implement F10 auto-resume only for streams that were active. Cover reconnect, manual Stop, and `not_available`/`internal` error paths with widget tests.
 
 ### QA-001 — Click buttons and other input stop working after typing text
 
 - **Area:** Touchpad
 - **Severity:** Critical
-- **Status:** Open
+- **Status:** Fixed
 - **Target:** M8
 - **Build:** `PocketDesk 0.1.0`, `dist\PocketDesk.exe` built 2026-12-18 10:16:04 (bug still present in `milestone-8` source at `server\src\pocketdesk\input\keyboard.py:106-112`)
 - **Device / PC:** Android phone client paired as `PocketDesk phone` (model/OS and client app not recorded in server log) · Windows 11 Pro 10.0.26300, Ryzen 5 5600G
@@ -226,8 +226,8 @@ Copy this block for every entry, newest at the top of the details section.
   - Reproduced without injecting input: in the server venv, setting `SendInput.argtypes` to a local `_Input` pointer and calling pynput's `SendInput(0, byref(INPUT), sizeof(INPUT))` raises the exact same `ctypes.ArgumentError`.
   - The same exception also appears in this log on 2026-12-15 (113 times from 20:08:49), alongside a separate `TypeError: 'NoneType' object is not iterable` mouse-move failure (524 occurrences at `pynput\mouse\_base.py:111`); that move error is not part of this entry.
 - **Workaround:** Restart `PocketDesk.exe` to reset `SendInput.argtypes`; input works again until the next text is typed. Avoid sending text from the Keyboard tab if clicks/backspace are needed.
-- **Fix:** _None yet._
-- **Verified:** _Not yet._
+- **Fix:** commit `622e2ec` — `_send_units_windows` now uses a private `ctypes.WinDLL("user32")` handle, so `ctypes.windll.user32.SendInput` used by pynput is never mutated; the prototype is saved/restored around the call.
+- **Verified:** _Automated regression test `test_send_units_uses_private_windll_and_restores_prototype` passes on `622e2ec`; physical retest on a rebuilt `PocketDesk.exe` is still required (`dist` rebuild was blocked by the running EXE at 3068/8164)._
 - **Notes:** `type_text` itself keeps working because `_send_units_windows()` re-applies its own `argtypes` on every call — so typed characters arrive, but deleting them with backspace (a pynput named key) fails. Enter, Del and shortcuts also fail for the same reason. The log has no success entry for `type_text`, so the exact text send before 13:25:33 is not recorded. Suggested fix: do not leave the shared `SendInput.argtypes` pointing at the local `_Input` type — restore the previous `argtypes`/`restype` after the call or use a `c_voidp` prototype with `byref(inputs)`, and add a regression test that calls `type_text()` followed by a pynput action (including backspace).
 
 ## QA cycle: Milestone 8
