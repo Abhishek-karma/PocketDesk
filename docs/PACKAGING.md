@@ -161,9 +161,12 @@ Recorded build-machine result (2026-12-18, Windows 11 x64):
   installed EXE path). The installed EXE passed the same smoke, and a reinstall
   still left exactly one rule. The first build allowed duplicate firewall rules
   on repeat installs; deleting the named rule before adding it fixed that.
-- Still manual: uninstaller cleanup (the UAC prompt was cancelled during this
-  pass), a truly clean machine without Python, camera QR scanning, and packaged
-  touchpad/media/panic actions.
+- The uninstaller was verified on the dev PC: program files, Start-menu/desktop/
+  Startup shortcuts and the firewall rule were removed, while
+  `%APPDATA%\PocketDesk` (certificate, tokens, logs) and
+  `%USERPROFILE%\PocketDesk\Received` data were preserved.
+- Still manual: a truly clean machine without Python, camera QR scanning, and
+  packaged touchpad/media/panic actions on physical hardware.
 
 Clean Windows 10/11 VM or spare PC (no Python installed):
 
