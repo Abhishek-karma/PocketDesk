@@ -111,11 +111,13 @@ Inno Setup 6, per-machine install (`Program Files`, admin). Details:
 - Start-menu shortcut always; desktop shortcut and **Start with Windows** are
   optional tasks. The startup shortcut goes in the common Startup folder, so it
   works for every user without a registry Run key.
-- The installer adds one inbound rule, private profile only:
+- The installer refreshes one inbound rule, private profile only, and is
+  idempotent across upgrades:
 
   ```text
-  netsh advfirewall firewall add rule name="PocketDesk Server" dir=in
-      action=allow program="<install>\PocketDesk.exe" protocol=TCP
+  netsh advfirewall firewall delete rule name="PocketDesk Server (installed)"
+  netsh advfirewall firewall add rule name="PocketDesk Server (installed)"
+      dir=in action=allow program="<install>\PocketDesk.exe" protocol=TCP
       localport=8765 profile=private enable=yes
   ```
 
@@ -143,9 +145,9 @@ Build machine:
   file upload and panic without using the source tree.
 - `SHA256SUMS.txt` matches both artifacts.
 
-Recorded build-machine result (2026-12-14, Windows 10/11 x64):
+Recorded build-machine result (2026-12-18, Windows 11 x64):
 
-- `ruff`, `mypy` and 125 `pytest` tests pass.
+- `ruff`, `mypy` and 128 `pytest` tests pass.
 - `PocketDesk.exe` (33 MB) and `PocketDesk-0.1.0-Setup.exe` (34 MB) were built
   with PyInstaller 6.22.3 and Inno Setup 6.7.3.
 - A clean-config smoke ran against the packaged EXE: bundled HTTPS web client,
@@ -153,9 +155,15 @@ Recorded build-machine result (2026-12-14, Windows 10/11 x64):
   hello/caps, ping/pong, a real 480x270 screen frame with ack,
   checksum-verified file upload into the temporary Received folder, tray icon
   start, and the rotating log file. No input injection was sent.
-- Not yet verified: the installer's UAC/firewall/startup/uninstall flow on a
-  clean machine, camera QR scanning, and packaged touchpad/media/panic actions.
-  These stay manual release checks.
+- The installer was run on the dev PC: `Program Files\PocketDesk` was created,
+  the Start-menu/desktop/Startup shortcuts appeared, and exactly one
+  `PocketDesk Server (installed)` rule was present (Private, inbound, TCP 8765,
+  installed EXE path). The installed EXE passed the same smoke, and a reinstall
+  still left exactly one rule. The first build allowed duplicate firewall rules
+  on repeat installs; deleting the named rule before adding it fixed that.
+- Still manual: uninstaller cleanup (the UAC prompt was cancelled during this
+  pass), a truly clean machine without Python, camera QR scanning, and packaged
+  touchpad/media/panic actions.
 
 Clean Windows 10/11 VM or spare PC (no Python installed):
 

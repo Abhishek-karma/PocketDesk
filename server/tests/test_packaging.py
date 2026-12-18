@@ -10,11 +10,16 @@ PACKAGING = ROOT / "packaging"
 
 def test_installer_has_private_firewall_rule_and_startup() -> None:
     script = (PACKAGING / "pocketdesk.iss").read_text(encoding="utf-8")
+    assert 'FirewallRuleName "PocketDesk Server (installed)"' in script
     assert 'advfirewall firewall add rule name=""{#FirewallRuleName}""' in script
+    # Delete before add for upgrades, plus delete on uninstall.
+    assert (
+        script.count('advfirewall firewall delete rule name=""{#FirewallRuleName}""')
+        >= 2
+    )
     assert "profile=private" in script
     assert "localport=8765" in script
     assert "[UninstallRun]" in script
-    assert "advfirewall firewall delete rule" in script
     assert "{commonstartup}" in script
     assert "runasoriginaluser" in script
 

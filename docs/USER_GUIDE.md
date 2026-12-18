@@ -138,7 +138,8 @@ an existing file.
     protocol=TCP localport=8765 profile=private enable=yes
   ```
 
-  The stock installer adds this rule for you and removes it on uninstall. If you
+  The stock installer adds an equivalent rule named
+  `PocketDesk Server (installed)` for you and removes it on uninstall. If you
   change `port` in `config.toml`, update the rule as well.
 - Test from the phone browser: `https://<pc-ip>:8765/` should show the PocketDesk
   landing page after accepting the self-signed certificate warning.

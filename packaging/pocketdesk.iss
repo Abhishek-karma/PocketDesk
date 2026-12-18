@@ -8,7 +8,7 @@
 #define MyAppName "PocketDesk"
 #define MyAppPublisher "PocketDesk"
 #define MyAppExeName "PocketDesk.exe"
-#define FirewallRuleName "PocketDesk Server"
+#define FirewallRuleName "PocketDesk Server (installed)"
 
 [Setup]
 AppId={{B2C2B9E4-9E7A-4C1A-9E2B-3E7B6D5A1F20}
@@ -49,6 +49,7 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 Name: "{commonstartup}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: startup
 
 [Run]
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""{#FirewallRuleName}"""; Flags: runhidden; StatusMsg: "Refreshing private-network firewall rule..."
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""{#FirewallRuleName}"" dir=in action=allow program=""{app}\{#MyAppExeName}"" protocol=TCP localport=8765 profile=private enable=yes"; Flags: runhidden; StatusMsg: "Adding private-network firewall rule..."
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent runasoriginaluser
 

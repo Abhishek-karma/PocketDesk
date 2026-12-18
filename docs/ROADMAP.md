@@ -64,7 +64,7 @@ Work top to bottom. Tick a box **in the same commit** as the work. Do not start 
 - [x] README screenshots, user guide, troubleshooting (firewall, same Wi-Fi, fingerprint check, DHCP re-pair)
 - [x] Performance pass: record idle/streaming/file-transfer latency and CPU in `docs/PERF.md`
 **Done when:** a clean Windows machine can install, pair, and use all features without a dev environment.
-**Status:** all implementation items are complete and tested statically. Packaged smoke and an emulator app run cover web/QR pairing, WSS, screen, touchpad, keyboard, media and file upload; `USER_GUIDE.md`, screenshots and `PERF.md` are in place. A clean-machine install/uninstall (UAC, firewall rule, Start with Windows) and physical-device camera/QR checks remain manual release gates.
+**Status:** all implementation items are complete. Packaged smoke, an emulator app run (pairing, touchpad, keyboard, screen, media, file upload), and an installer pass on the dev PC (files, shortcuts, one private firewall rule, installed-EXE smoke, idempotent reinstall) are verified; `USER_GUIDE.md`, screenshots and `PERF.md` are in place. Uninstaller cleanup, a truly clean Windows machine, and physical-device camera/QR checks remain manual release gates.
 
 ## Backlog (post v1)
 macOS and Linux (X11) support · clipboard sync · PC→phone file transfer · audio streaming · WebRTC/H.264 video · monitor-spanning UI · relay server for remote use · biometric lock in app
