@@ -51,6 +51,32 @@ All features run over the protocol in `PROTOCOL.md`. Settings named here map to 
 - Indicator colours/states per `SECURITY.md` §5; screen streaming shows an additional indicator.
 - **Accept:** disabled by default; enabling in the PC UI enables the buttons on the phone; panic hotkey disconnects all clients and pauses the server.
 
+## F8. Touchpad scroll rail (Milestone 8)
+- A vertical rail on the right edge of the touchpad: 48 dp hit zone, 10 dp visible track, rounded thumb. It is a **relative** rail, not a position-accurate scrollbar — the thumb springs back on release because the PC does not report scroll position.
+- Drag up/down sends `scroll` scaled by `scroll_speed`; direct manipulation (drag down = page down, `dy < 0`) regardless of natural scrolling. Two-finger scroll keeps the natural/traditional setting.
+- Fling momentum decays over 0.5–1.5 s and is clamped below the pointer rate limit; touching the rail stops it. Haptic tick every 3 wheel steps.
+- Using the rail never sends `move` (cursor stays put). Works in Flutter and web, portrait and landscape.
+- Settings: rail speed 0.5–2× (default 1), inertia (default on), show rail (default on), haptics inherited.
+- **Accept:** a 200 dp drag scrolls a long PDF/web page proportionally; no cursor movement; fling glides and stops on tap; 60 fps; a 10 s continuous drag produces no `rate_limited`; TalkBack/VoiceOver announces and operates the rail.
+
+## F9. Screen view 2.0 — control (Milestone 8)
+- Control/View segmented switch; default Control.
+- Control: tap = left click; long-press 500 ms = right click; one-finger drag = `pointer_abs` down/move/up; two-finger drag = scroll; two-finger tap = right click; pinch = local zoom only.
+- View: one-finger pan and pinch zoom the local image; no PC input. `Fit` / `1:1` buttons reset the transform.
+- Precision loupe toggle: 2× magnifier with crosshair follows the finger; taps land at the crosshair; haptic on press.
+- Toolbar: left/middle/right click, scroll up/down (hold to repeat), collapsible quick keys (Esc, Tab, Enter, Backspace, arrows, sticky Ctrl/Alt/Shift/Win), monitor picker, quality preset, fullscreen, stats.
+- `pointer_abs` is valid only while streaming (`forbidden` otherwise); normalized `x/y` map into the streamed monitor rect; button state is paired and released on `up`, `screen_stop`, monitor change or disconnect. `tap_abs.b` gains `middle`.
+- **Accept:** drag a window across the desktop from the phone; text is legible at the Sharp preset; taps land within 5 px at 2× zoom; right click works via long-press and two-finger tap; no stuck button after stop or Wi-Fi drop; View mode sends no pointer messages.
+
+## F10. Screen streaming quality & lifecycle (Milestone 8)
+- The Windows cursor is visible in frames (server config `screen_capture_cursor`, default on); secure desktop/lock screen reports `not_available`.
+- Idle detection: unchanged frames are not encoded or sent; capture drops to 2 fps after 1 s idle and 1 fps after 10 s. Cursor-only movement streams at a capped 10 fps; large changes resume the requested fps immediately.
+- Presets: Smooth (10 fps/40/0.4), Balanced (15/60/0.5, default), Sharp (20/80/0.75), Custom sliders. Values persist per device and are sent as `screen_update`; adaptive quality/fps from `PROTOCOL.md` §4.4 remains.
+- Immersive fullscreen with landscape lock (where supported) and a screen wake lock while streaming; both release on stop, background or error.
+- Streaming pauses when the app is backgrounded and auto-resumes after reconnect only if it was active (never after a manual stop).
+- Stats overlay: fps, kbps, RTT, resolution, dropped frames; shows "idle" when frames are intentionally skipped.
+- **Accept:** static desktop server CPU < 5% of one core (M7 measured ~49% while streaming); no visible freeze when content changes; 30-minute session has stable memory; Wi-Fi drop/reconnect resumes within 10 s; wake lock is released on stop.
+
 ## Out of scope for v1
 Gamepad emulation (removed from scope), audio streaming, remote file browser, clipboard sync (candidate v1.1), multi-user accounts, internet relay, Wayland, voice input, PC→phone file transfer.
 

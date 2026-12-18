@@ -66,5 +66,22 @@ Work top to bottom. Tick a box **in the same commit** as the work. Do not start 
 **Done when:** a clean Windows machine can install, pair, and use all features without a dev environment.
 **Status:** all implementation items are complete. Packaged smoke, an emulator app run (pairing, touchpad, keyboard, screen, media, file upload), and an installer install→reinstall→uninstall pass on the dev PC (files, shortcuts, one private firewall rule, installed-EXE smoke, data preserved on uninstall) are verified; `USER_GUIDE.md`, screenshots and `PERF.md` are in place. A truly clean Windows machine and physical-device camera/QR checks remain manual release gates.
 
+## Milestone 8 — Precision control & screen view 2.0 (planned)
+Plan and design notes: [`M8-PLAN.md`](M8-PLAN.md). Protocol changes are additive, `v = 1`.
+- [ ] Protocol first: add `pointer_abs` (`down|move|up`), allow `tap_abs.b = middle`, define release-on-stop; update `PROTOCOL.md` §4.1/§8 and tests
+- [ ] Server: map `pointer_abs` into the streamed monitor rect with strict validation; release the button on `up`, `screen_stop`, monitor change and disconnect; tests
+- [ ] Server: composite the Windows cursor into frames, skip unchanged frames and drop to 2 fps when idle; JPEG downscale/subsampling pass; update `PERF.md`
+- [ ] Flutter: scroll rail on the touchpad's right edge with momentum, haptics, semantics and settings; pure controller + tests
+- [ ] Web: scroll rail parity
+- [ ] Flutter: screen Control/View modes, drag, two-finger scroll, precision loupe, control toolbar and quick keys
+- [ ] Web: screen drag/scroll/precision parity
+- [ ] Flutter: fullscreen landscape, wake lock, background pause, reconnect auto-resume and stats overlay
+- [ ] Web: fullscreen/wake lock/stats parity
+- [ ] Settings: rail speed/inertia/visibility, screen presets/custom values, precision loupe and stats; persist per device
+- [ ] Docs: `FEATURES.md` F8–F10, `USER_GUIDE.md`, screenshots; physical-device and multi-monitor QA
+**Done when:** F8–F10 pass on a real phone over 5 GHz Wi-Fi, a 30-minute stream soak is clean, and `pytest`, `ruff check .`, `mypy src`, `flutter analyze` and `flutter test` are green.
+
+**Stretch (not required for Done when):** three-finger tap = middle click and three-finger swipe = Task View/Show desktop · picture-in-picture screen preview on the touchpad · WebP frame type `0x03` with JPEG fallback · text clipboard sync (candidate M9).
+
 ## Backlog (post v1)
 macOS and Linux (X11) support · clipboard sync · PC→phone file transfer · audio streaming · WebRTC/H.264 video · monitor-spanning UI · relay server for remote use · biometric lock in app
