@@ -30,7 +30,7 @@ function initKeyboard(options) {
 
   function sendHotkey(keys) {
     if (!isReady()) return;
-    send({ t: "hotkey", keys });
+    enqueueInput({ t: "hotkey", keys });
     haptic();
   }
 
@@ -93,10 +93,11 @@ function initKeyboard(options) {
         }
         if (!isReady()) return;
         if (sticky.size > 0) {
-          sendHotkey([...sticky, item.key]);
+          enqueueInput({ t: "hotkey", keys: [...sticky, item.key] });
           clearSticky();
+          haptic();
         } else {
-          send({ t: "key", k: item.key, a: "press" });
+          enqueueInput({ t: "key", k: item.key, a: "press" });
           haptic();
         }
       });
@@ -118,23 +119,20 @@ function initKeyboard(options) {
     elements.textInput.addEventListener("keydown", (event) => {
       if (event.key === "Enter") {
         event.preventDefault();
-        if (isReady()) enqueueText({ t: "key", k: "enter", a: "press" });
+        if (isReady()) enqueueInput({ t: "key", k: "enter", a: "press" });
       } else if (
         event.key === "Backspace" &&
         elements.textInput.value === "" &&
         isReady()
       ) {
         event.preventDefault();
-        enqueueText({ t: "key", k: "backspace", a: "press" });
+        enqueueInput({ t: "key", k: "backspace", a: "press" });
       }
     });
   }
 
   function syncText() {
-    if (!isReady()) {
-      textValue = elements.textInput.value;
-      return;
-    }
+    if (!isReady()) return;
     const next = elements.textInput.value;
     if (next === textValue) return;
     const previous = Array.from(textValue);
@@ -149,7 +147,7 @@ function initKeyboard(options) {
     }
     textValue = next;
     for (let index = 0; index < previous.length - prefix; index += 1) {
-      enqueueText({ t: "key", k: "backspace", a: "press" });
+      enqueueInput({ t: "key", k: "backspace", a: "press" });
     }
     const added = current.slice(prefix).join("");
     if (added) queueText(added);
@@ -158,11 +156,11 @@ function initKeyboard(options) {
   function queueText(text) {
     const characters = Array.from(text);
     for (let index = 0; index < characters.length; index += 256) {
-      enqueueText({ t: "text", s: characters.slice(index, index + 256).join("") });
+      enqueueInput({ t: "text", s: characters.slice(index, index + 256).join("") });
     }
   }
 
-  function enqueueText(action) {
+  function enqueueInput(action) {
     if (!isReady()) return;
     textQueue.push(action);
     pumpText();
@@ -173,7 +171,9 @@ function initKeyboard(options) {
     const action = textQueue.shift();
     if (!action) return;
     if (!send(action)) {
-      textQueue.length = 0;
+      // Discard the field and baseline too so a later reconnect cannot send
+      // deltas assuming the PC received this text.
+      clearText();
       return;
     }
     textTimer = setTimeout(() => {

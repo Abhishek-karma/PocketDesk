@@ -12,10 +12,6 @@ _KEYEVENTF_KEYUP = 0x0002
 _KEYEVENTF_UNICODE = 0x0004
 _INPUT_KEYBOARD = 1
 
-# Save original SendInput prototype so pynput is not affected
-_original_sendinput_argtypes: Any = None  # type: ignore
-_original_sendinput_restype: Any = None  # type: ignore
-
 _NAMED_ATTRIBUTES = {
     "enter": "enter",
     "esc": "esc",
@@ -112,28 +108,28 @@ def _send_units_windows(units: list[int], *, user32: Any | None = None) -> None:
             event.type = _INPUT_KEYBOARD
             event.ki = _KeyboardInput(0, unit, flags, 0, 0)
     if user32 is None:
+        # A private WinDLL instance keeps its own SendInput function object.
+        # Never mutate ctypes.windll.user32: pynput shares that one and its
+        # prototype must remain compatible with pynput's INPUT structure.
         user32 = ctypes.WinDLL("user32")
     send_input = user32.SendInput
 
-    # Save original prototype if not already saved
-    global _original_sendinput_argtypes, _original_sendinput_restype
-    if _original_sendinput_argtypes is None:
-        _original_sendinput_argtypes = getattr(user32.SendInput, "argtypes", None)  # type: ignore
-        _original_sendinput_restype = getattr(user32.SendInput, "restype", None)  # type: ignore
-
-    # Use c_void_p as the second argument type - it's permissive and works with
-    # both the _Input structure and pynput's internal type, avoiding prototype conflicts.
+    # Set and restore the prototype on the selected handle. With a private
+    # handle restoration is cosmetic; with an injected fake it keeps tests clean.
+    previous_argtypes = getattr(send_input, "argtypes", None)
+    previous_restype = getattr(send_input, "restype", None)
+    # c_void_p accepts both our _Input array and pynput's INPUT structure.
     send_input.argtypes = [wintypes.UINT, ctypes.c_void_p, ctypes.c_int]
     send_input.restype = wintypes.UINT
-    sent = send_input(len(inputs), ctypes.byref(inputs), ctypes.sizeof(_Input))
+    try:
+        sent = send_input(len(inputs), ctypes.byref(inputs), ctypes.sizeof(_Input))
+    finally:
+        if previous_argtypes is not None:
+            send_input.argtypes = previous_argtypes
+        if previous_restype is not None:
+            send_input.restype = previous_restype
     if sent != len(inputs):
         raise OSError(f"SendInput accepted {sent} of {len(inputs)} events")
-
-    # Restore original prototype so pynput is not affected
-    if _original_sendinput_argtypes is not None:  # type: ignore
-        send_input.argtypes = _original_sendinput_argtypes  # type: ignore
-    if _original_sendinput_restype is not None:  # type: ignore
-        send_input.restype = _original_sendinput_restype  # type: ignore
 
 
 class SendInputKeyboard:

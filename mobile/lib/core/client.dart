@@ -37,10 +37,13 @@ class DeskClient {
       StreamController<Uint8List>.broadcast();
   final StreamController<Map<String, dynamic>> _fileEvents =
       StreamController<Map<String, dynamic>>.broadcast();
+  final StreamController<Map<String, dynamic>> _serverErrors =
+      StreamController<Map<String, dynamic>>.broadcast();
 
   Stream<ScreenInfo> get screenInfos => _screenInfos.stream;
   Stream<Uint8List> get screenFrames => _screenFrames.stream;
   Stream<Map<String, dynamic>> get fileEvents => _fileEvents.stream;
+  Stream<Map<String, dynamic>> get serverErrors => _serverErrors.stream;
 
   WebSocket? _socket;
   IOWebSocketChannel? _channel;
@@ -164,6 +167,7 @@ class DeskClient {
         _fileEvents.add(message);
         return;
       }
+      _serverErrors.add(message);
       if (code == 'auth_failed' || code == 'unsupported') {
         _manualClose = true;
         final text = message['msg'] is String
@@ -191,8 +195,6 @@ class DeskClient {
   void _onDone() {
     final closeCode = _socket?.closeCode;
     _ready = false;
-    _active = false;  // Reset screen active state
-    _jpeg = null;     // Clear screen frames
     _handshakeTimer?.cancel();
     _stopPing();
     _subscription = null;
@@ -287,5 +289,6 @@ class DeskClient {
     await _screenInfos.close();
     await _screenFrames.close();
     await _fileEvents.close();
+    await _serverErrors.close();
   }
 }

@@ -220,6 +220,35 @@ def test_send_units_windows_rejects_short_send_and_skips_empty() -> None:
         _send_units_windows([65], user32=user32)
 
 
+def test_send_units_uses_private_windll_and_restores_prototype(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression QA-001: type_text must never overwrite pynput's SendInput."""
+
+    class _Bomb:
+        def __getattr__(self, name: str) -> Any:
+            raise AssertionError("shared ctypes.windll must not be touched")
+
+    seen: list[int] = []
+
+    class FakeSendInput:
+        def __init__(self) -> None:
+            self.argtypes = ["original-argtypes"]
+            self.restype = "original-restype"
+
+        def __call__(self, count: int, pointer: Any, size: int) -> int:
+            seen.append(count)
+            return count
+
+    fake_user32 = SimpleNamespace(SendInput=FakeSendInput())
+    monkeypatch.setattr(ctypes, "windll", _Bomb(), raising=False)
+    monkeypatch.setattr(ctypes, "WinDLL", lambda name: fake_user32, raising=False)
+    _send_units_windows([ord("A")])
+    assert seen == [2]
+    assert fake_user32.SendInput.argtypes == ["original-argtypes"]
+    assert fake_user32.SendInput.restype == "original-restype"
+
+
 @pytest.mark.asyncio
 async def test_move_accumulator_coalesces_and_flushes() -> None:
     applied: list[tuple[int, int]] = []

@@ -12,10 +12,12 @@ class ScreenScreen extends StatefulWidget {
     super.key,
     required this.client,
     required this.available,
+    this.connected = true,
   });
 
   final DeskClient? client;
   final bool available;
+  final bool connected;
 
   @override
   State<ScreenScreen> createState() => _ScreenScreenState();
@@ -24,10 +26,12 @@ class ScreenScreen extends StatefulWidget {
 class _ScreenScreenState extends State<ScreenScreen> {
   StreamSubscription<Uint8List>? _framesSubscription;
   StreamSubscription<ScreenInfo>? _infoSubscription;
+  StreamSubscription<Map<String, dynamic>>? _errorSubscription;
   Uint8List? _jpeg;
   ScreenInfo? _info;
   int _monitor = 1;
   bool _active = false;
+  String _statusMessage = '';
 
   @override
   void initState() {
@@ -38,11 +42,17 @@ class _ScreenScreenState extends State<ScreenScreen> {
   @override
   void didUpdateWidget(covariant ScreenScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.client != widget.client) {
+    final clientChanged = oldWidget.client != widget.client;
+    final connectionChanged = oldWidget.connected != widget.connected;
+    final availabilityChanged = oldWidget.available != widget.available;
+    if (clientChanged) {
       _attach(widget.client);
-      _active = false;
-      _jpeg = null;
-      _info = null;
+    }
+    if (clientChanged || connectionChanged || availabilityChanged) {
+      // Reset after a reconnect or stream error: the new server connection has
+      // no streamer, so the UI must go back to "Share screen" and stop sending
+      // tap_abs until the user starts a fresh stream.
+      _resetStreamState(clearInfo: clientChanged || !widget.connected);
     }
   }
 
@@ -50,21 +60,36 @@ class _ScreenScreenState extends State<ScreenScreen> {
   void dispose() {
     unawaited(_framesSubscription?.cancel());
     unawaited(_infoSubscription?.cancel());
+    unawaited(_errorSubscription?.cancel());
     if (_active) widget.client?.send({'t': 'screen_stop'});
     super.dispose();
+  }
+
+  void _resetStreamState({bool clearInfo = false}) {
+    _active = false;
+    _jpeg = null;
+    _statusMessage = '';
+    if (clearInfo) {
+      _info = null;
+      _monitor = 1;
+    }
   }
 
   void _attach(DeskClient? client) {
     unawaited(_framesSubscription?.cancel());
     unawaited(_infoSubscription?.cancel());
+    unawaited(_errorSubscription?.cancel());
     _framesSubscription = null;
     _infoSubscription = null;
+    _errorSubscription = null;
     if (client == null) return;
     _framesSubscription = client.screenFrames.listen(_onFrame);
     _infoSubscription = client.screenInfos.listen(_onInfo);
+    _errorSubscription = client.serverErrors.listen(_onServerError);
   }
 
   void _onFrame(Uint8List data) {
+    if (!_active || !widget.connected) return;
     final frame = decodeScreenFrame(data);
     if (frame == null) return;
     if (!mounted) return;
@@ -80,28 +105,47 @@ class _ScreenScreenState extends State<ScreenScreen> {
     });
   }
 
+  void _onServerError(Map<String, dynamic> message) {
+    final code = message['code'];
+    if (code != 'not_available' && code != 'internal') return;
+    if (!mounted) return;
+    setState(() {
+      _resetStreamState();
+      _statusMessage = message['msg'] is String
+          ? message['msg'] as String
+          : 'Screen view stopped';
+    });
+  }
+
   void _start() {
     final client = widget.client;
-    if (client == null) return;
-    setState(() {
-      _active = true;
-      _jpeg = null;
-    });
-    client.send({
+    if (client == null || !widget.connected) return;
+    final sent = client.send({
       't': 'screen_start',
       'fps': 15,
       'quality': 60,
       'scale': 0.5,
       'monitor': _monitor,
     });
+    if (!sent) return;
+    setState(() {
+      _active = true;
+      _jpeg = null;
+      _statusMessage = '';
+    });
   }
 
   void _stop() {
-    widget.client?.send({'t': 'screen_stop'});
-    setState(() => _active = false);
+    if (_active) widget.client?.send({'t': 'screen_stop'});
+    setState(() {
+      _active = false;
+      _jpeg = null;
+      _statusMessage = '';
+    });
   }
 
   void _tap(Offset position, Size size, String button) {
+    if (!_active || !widget.connected) return;
     if (size.width <= 0 || size.height <= 0) return;
     final x = (position.dx / size.width).clamp(0.0, 1.0);
     final y = (position.dy / size.height).clamp(0.0, 1.0);
@@ -133,7 +177,7 @@ class _ScreenScreenState extends State<ScreenScreen> {
             Row(
               children: [
                 FilledButton.icon(
-                  onPressed: widget.client == null
+                  onPressed: widget.client == null || !widget.connected
                       ? null
                       : (_active ? _stop : _start),
                   icon: Icon(_active ? Icons.stop : Icons.play_arrow),
@@ -214,9 +258,11 @@ class _ScreenScreenState extends State<ScreenScreen> {
             ),
             const SizedBox(height: 4),
             Text(
-              _active
-                  ? 'Tap to click · long-press for right click · pinch to zoom locally'
-                  : 'Screen is not being shared',
+              _statusMessage.isNotEmpty
+                  ? _statusMessage
+                  : _active
+                      ? 'Tap to click · long-press for right click · pinch to zoom locally'
+                      : 'Screen is not being shared',
               style: Theme.of(context).textTheme.labelSmall,
               textAlign: TextAlign.center,
             ),

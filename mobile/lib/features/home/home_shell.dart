@@ -26,12 +26,14 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     final state = ref.watch(connectionProvider);
     final settings = ref.watch(settingsProvider);
     final client = state.client;
+    final connected = state.status == LinkStatus.connected;
     final pages = <Widget>[
       TouchpadScreen(client: client, settings: settings),
-      KeyboardScreen(client: client),
+      KeyboardScreen(client: client, connected: connected),
       ScreenScreen(
         client: client,
         available: state.caps.contains('screen'),
+        connected: connected,
       ),
       MediaScreen(client: client, caps: state.caps),
       FilesScreen(

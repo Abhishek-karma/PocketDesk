@@ -93,7 +93,7 @@ class ScreenView {
   }
 
   handleError(message) {
-    if (message.code === "not_available") {
+    if (message.code === "not_available" || message.code === "internal") {
       this.reset();
       this.elements.status.textContent = message.msg || "screen view unavailable";
     }

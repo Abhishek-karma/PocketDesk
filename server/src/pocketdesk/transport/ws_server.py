@@ -489,6 +489,7 @@ class WebSocketServer:
             )
             return
         await self._release_pointer(state)
+        state.screen_rect = None
         if state.streamer is not None:
             await state.streamer.stop()
             state.streamer = None
@@ -514,6 +515,12 @@ class WebSocketServer:
                 except RuntimeError:
                     LOGGER.debug("no loop to release pointer_abs")
 
+        def on_geometry(rect: tuple[int, int, int, int]) -> None:
+            # Geometry is per connection and per streamer; ignore a stale
+            # streamer's late callback.
+            if state.streamer is None or state.streamer is holder[0]:
+                state.screen_rect = rect
+
         streamer = ScreenStreamer(
             self.screen_source,
             ScreenSettings(
@@ -525,7 +532,7 @@ class WebSocketServer:
             send_info,
             send_frame,
             send_error,
-            lambda _rect: None,
+            on_geometry,
             on_stopped=on_stopped,
             capture_cursor=self.settings.screen_capture_cursor,
         )
@@ -533,11 +540,13 @@ class WebSocketServer:
         try:
             await streamer.start()
         except ScreenError as exc:
+            state.screen_rect = None
             await streamer.stop()
             await ws.send_str(encode_message(error("not_available", str(exc))))
             return
         except Exception:
             LOGGER.exception("screen start failed")
+            state.screen_rect = None
             await streamer.stop()
             if not ws.closed:
                 await ws.send_str(
@@ -557,10 +566,7 @@ class WebSocketServer:
     async def _pointer_abs(
         self, ws: web.WebSocketResponse, message: PointerAbs, state: _ScreenState
     ) -> None:
-        # Use per-connection screen rect, fall back to streamer rect if available
-        rect = state.screen_rect if state.screen_rect is not None else (
-            state.streamer.rect if state.streamer is not None and state.streamer.rect is not None else None
-        )
+        rect = self._active_rect(state)
         if rect is None:
             await ws.send_str(
                 encode_message(error("forbidden", "screen view is not active"))
@@ -607,6 +613,13 @@ class WebSocketServer:
         except Exception:
             LOGGER.exception("pointer_abs release failed")
 
+    def _active_rect(self, state: _ScreenState) -> tuple[int, int, int, int] | None:
+        """Return this connection's monitor rect only while its own stream is live."""
+        streamer = state.streamer
+        if streamer is None or not streamer.active:
+            return None
+        return state.screen_rect
+
     async def _update_screen(
         self,
         ws: web.WebSocketResponse,
@@ -624,6 +637,8 @@ class WebSocketServer:
         )
         if monitor_changed:
             await self._release_pointer(state)
+            # Reject taps until the streamer emits the new monitor geometry.
+            state.screen_rect = None
         await streamer.update(
             fps=message.fps,
             quality=message.quality,
@@ -718,10 +733,7 @@ class WebSocketServer:
         elif isinstance(message, Zoom):
             mouse.zoom(message.d)
         elif isinstance(message, TapAbs):
-           # Use per-connection screen rect from _ScreenState, fall back to streamer
-            rect = screen_state.screen_rect if screen_state.screen_rect is not None else (
-                screen_state.streamer.rect if screen_state.streamer is not None and screen_state.streamer.rect is not None else None
-            )
+            rect = self._active_rect(screen_state)
             if rect is not None:
                 mouse.tap_abs(message.x, message.y, message.b, rect)
             else:

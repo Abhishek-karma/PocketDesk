@@ -12,6 +12,7 @@ from pydantic import (
     Field,
     TypeAdapter,
     ValidationError,
+    ValidationInfo,
     field_validator,
 )
 
@@ -158,11 +159,13 @@ class PointerAbs(_Model):
     a: Literal["down", "move", "up"]
     x: float = Field(ge=0.0, le=1.0)
     y: float = Field(ge=0.0, le=1.0)
-    b: _BUTTON | None = Field(default=None, description="Required on down, optional on move/up")
+    b: _BUTTON | None = Field(
+        default=None, description="Required on down, optional on move/up"
+    )
 
     @field_validator("b", mode="before")
     @classmethod
-    def _pointer_abs_button(cls, value: object, info) -> _BUTTON | None:
+    def _pointer_abs_button(cls, value: object, info: ValidationInfo) -> _BUTTON | None:
         """Validate that button is provided on 'down' action."""
         if info.data.get("a") == "down" and value is None:
             raise ValueError("button 'b' is required on pointer_abs down action")

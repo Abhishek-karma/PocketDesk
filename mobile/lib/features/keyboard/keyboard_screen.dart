@@ -5,9 +5,14 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/client.dart';
 
 class KeyboardScreen extends StatefulWidget {
-  const KeyboardScreen({super.key, required this.client});
+  const KeyboardScreen({
+    super.key,
+    required this.client,
+    this.connected = true,
+  });
 
   final DeskClient? client;
+  final bool connected;
 
   @override
   State<KeyboardScreen> createState() => _KeyboardScreenState();
@@ -43,11 +48,26 @@ class _KeyboardScreenState extends State<KeyboardScreen> {
   Timer? _timer;
   String _lastText = '';
   bool _composing = false;
+  bool _resetting = false;
+
+  bool get _canSend => widget.connected && widget.client != null;
 
   @override
   void initState() {
     super.initState();
     _controller.addListener(_onTextChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant KeyboardScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.client != widget.client ||
+        oldWidget.connected != widget.connected) {
+      // Discard local edits together with the field; after a reconnect the
+      // phone field and PC baseline start clean instead of sending deltas
+      // against text the PC never received (QA-004).
+      _resetLocal();
+    }
   }
 
   @override
@@ -58,16 +78,25 @@ class _KeyboardScreenState extends State<KeyboardScreen> {
     super.dispose();
   }
 
+  void _resetLocal() {
+    _resetting = true;
+    _timer?.cancel();
+    _timer = null;
+    _queue.clear();
+    _sticky.clear();
+    _lastText = '';
+    _controller.clear();
+    _resetting = false;
+  }
+
   void _onTextChanged() {
+    if (_resetting) return;
     _composing = !_controller.value.composing.isCollapsed;
     if (!_composing) _syncText();
   }
 
   void _syncText() {
-    if (widget.client == null) {
-      _lastText = _controller.text;
-      return;
-    }
+    if (!_canSend) return;
     final next = _controller.text;
     if (next == _lastText) return;
     final previous = _lastText.runes.toList();
@@ -78,17 +107,13 @@ class _KeyboardScreenState extends State<KeyboardScreen> {
         previous[prefix] == current[prefix]) {
       prefix += 1;
     }
-    // Only advance _lastText after we successfully send the backspaces
-    // and queue the new text - this keeps phone state in sync with PC state
+    _lastText = next;
     for (var index = 0; index < previous.length - prefix; index += 1) {
       _enqueue({'t': 'key', 'k': 'backspace', 'a': 'press'});
     }
     final added = current.sublist(prefix);
     if (added.isNotEmpty) {
       _queueText(String.fromCharCodes(added));
-    } else {
-      // Field was cleared - mark _lastText so we know to clear PC state on reconnect
-      _lastText = next;
     }
   }
 
@@ -101,12 +126,10 @@ class _KeyboardScreenState extends State<KeyboardScreen> {
         's': String.fromCharCodes(runes.sublist(start, end)),
       });
     }
-    // Update _lastText only after queuing - this keeps phone state in sync
-    // with what has been sent to the PC
-    _lastText = text;
   }
 
   void _enqueue(Map<String, dynamic> message) {
+    if (!_canSend) return;
     _queue.add(message);
     _pump();
   }
@@ -114,10 +137,15 @@ class _KeyboardScreenState extends State<KeyboardScreen> {
   void _pump() {
     if (_timer != null) return;
     if (_queue.isEmpty) return;
+    if (!_canSend) {
+      _resetLocal();
+      return;
+    }
     final message = _queue.removeAt(0);
     if (widget.client?.send(message) != true) {
-      // On send failure, we keep the queue for retry on reconnect
-      // but do NOT clear _lastText so we can flush later
+      // The send failed while we were not ready. Discard the queue and local
+      // field together so a later reconnect cannot send deltas for lost text.
+      _resetLocal();
       return;
     }
     _timer = Timer(const Duration(milliseconds: 55), () {
@@ -126,32 +154,22 @@ class _KeyboardScreenState extends State<KeyboardScreen> {
     });
   }
 
-  // New method: flush queued messages when reconnecting
-  void _flushQueueOnReconnect() {
-    // Send all queued messages in order, then clear them
-    while (_queue.isNotEmpty) {
-      final message = _queue.removeAt(0);
-      widget.client?.send(message);
-    }
-    _lastText = ''; // Reset local text state after flushing
-  }
-
   void _sendKey(String key) {
-    if (widget.client == null) return;
+    if (!_canSend) return;
     if (_sticky.isNotEmpty) {
       final keys = [..._sticky, key];
       if (keys.length <= 4) {
-        // Send hotkey through the queue so it respects text send order
+        // Queue hotkeys after pending text so order matches the field (QA-005).
         _enqueue({'t': 'hotkey', 'keys': keys});
         setState(_sticky.clear);
         return;
       }
     }
-    // Send key through the queue so it respects text send order
     _enqueue({'t': 'key', 'k': key, 'a': 'press'});
   }
 
   void _toggleSticky(String key) {
+    if (!_canSend) return;
     setState(() {
       if (_sticky.contains(key)) {
         _sticky.remove(key);
@@ -162,32 +180,20 @@ class _KeyboardScreenState extends State<KeyboardScreen> {
   }
 
   void _sendHotkey(List<String> keys) {
-    // Send hotkey through the queue so it respects text send order
+    if (!_canSend) return;
     _enqueue({'t': 'hotkey', 'keys': keys});
-  }
-
-  void _toggleSticky(String key) {
-    setState(() {
-      if (_sticky.contains(key)) {
-        _sticky.remove(key);
-      } else if (_sticky.length < 3) {
-        _sticky.add(key);
-      }
-    });
-  }
-
-  void _sendHotkey(List<String> keys) {
-    widget.client?.send({'t': 'hotkey', 'keys': keys});
   }
 
   @override
   Widget build(BuildContext context) {
+    final enabled = _canSend;
     return SafeArea(
       child: ListView(
         padding: const EdgeInsets.all(12),
         children: [
           TextField(
             controller: _controller,
+            enabled: enabled,
             decoration: const InputDecoration(
               labelText: 'Type on the PC',
               border: OutlineInputBorder(),
@@ -196,7 +202,9 @@ class _KeyboardScreenState extends State<KeyboardScreen> {
             maxLines: 1,
             textInputAction: TextInputAction.send,
             onSubmitted: (_) {
-              _enqueue({'t': 'key', 'k': 'enter', 'a': 'press'});
+              if (enabled) {
+                _enqueue({'t': 'key', 'k': 'enter', 'a': 'press'});
+              }
             },
           ),
           const SizedBox(height: 12),
@@ -213,10 +221,12 @@ class _KeyboardScreenState extends State<KeyboardScreen> {
               ])
                 ActionChip(
                   label: Text(shortcut.$1),
-                  onPressed: () {
-                    setState(_sticky.clear);
-                    _sendHotkey(shortcut.$2);
-                  },
+                  onPressed: enabled
+                      ? () {
+                          setState(_sticky.clear);
+                          _sendHotkey(shortcut.$2);
+                        }
+                      : null,
                 ),
             ],
           ),
@@ -236,7 +246,7 @@ class _KeyboardScreenState extends State<KeyboardScreen> {
                         onSelected: (_) => _toggleSticky(key),
                       )
                     : OutlinedButton(
-                        onPressed: () => _sendKey(key),
+                        onPressed: enabled ? () => _sendKey(key) : null,
                         child: Text(label),
                       ),
             ],
