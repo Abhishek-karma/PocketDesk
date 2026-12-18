@@ -98,6 +98,9 @@ def current_os() -> Literal["windows", "macos", "linux"]:
 class _ScreenState:
     streamer: ScreenStreamer | None = None
     held_pointer: str | None = None
+    # Per-connection screen rect for tap_abs/pointer_abs mapping
+    # This is set when screen streaming starts and cleared on stop
+    screen_rect: tuple[int, int, int, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -505,6 +508,7 @@ class WebSocketServer:
             self._set_streaming(ws, False)
             if state.streamer is holder[0]:
                 state.streamer = None
+                state.screen_rect = None
                 try:
                     asyncio.get_running_loop().create_task(self._release_pointer(state))
                 except RuntimeError:
@@ -541,6 +545,7 @@ class WebSocketServer:
                 )
             return
         state.streamer = streamer
+        state.screen_rect = streamer.rect
         self._set_streaming(ws, True)
 
     def _set_streaming(self, ws: web.WebSocketResponse, value: bool) -> None:
@@ -552,13 +557,15 @@ class WebSocketServer:
     async def _pointer_abs(
         self, ws: web.WebSocketResponse, message: PointerAbs, state: _ScreenState
     ) -> None:
-        streamer = state.streamer
-        if streamer is None or not streamer.active or streamer.rect is None:
+        # Use per-connection screen rect, fall back to streamer rect if available
+        rect = state.screen_rect if state.screen_rect is not None else (
+            state.streamer.rect if state.streamer is not None and state.streamer.rect is not None else None
+        )
+        if rect is None:
             await ws.send_str(
                 encode_message(error("forbidden", "screen view is not active"))
             )
             return
-        rect = streamer.rect
         mouse = self.injectors.mouse
         if message.a == "down":
             if message.b is None:
@@ -631,6 +638,7 @@ class WebSocketServer:
         if state.streamer is not None:
             await state.streamer.stop()
             state.streamer = None
+        state.screen_rect = None
         self._set_streaming(ws, False)
 
     async def _begin_file(
@@ -710,9 +718,12 @@ class WebSocketServer:
         elif isinstance(message, Zoom):
             mouse.zoom(message.d)
         elif isinstance(message, TapAbs):
-            streamer = screen_state.streamer
-            if streamer is not None and streamer.active and streamer.rect is not None:
-                mouse.tap_abs(message.x, message.y, message.b, streamer.rect)
+           # Use per-connection screen rect from _ScreenState, fall back to streamer
+            rect = screen_state.screen_rect if screen_state.screen_rect is not None else (
+                screen_state.streamer.rect if screen_state.streamer is not None and screen_state.streamer.rect is not None else None
+            )
+            if rect is not None:
+                mouse.tap_abs(message.x, message.y, message.b, rect)
             else:
                 await ws.send_str(
                     encode_message(error("forbidden", "screen view is not active"))

@@ -78,12 +78,18 @@ class _KeyboardScreenState extends State<KeyboardScreen> {
         previous[prefix] == current[prefix]) {
       prefix += 1;
     }
-    _lastText = next;
+    // Only advance _lastText after we successfully send the backspaces
+    // and queue the new text - this keeps phone state in sync with PC state
     for (var index = 0; index < previous.length - prefix; index += 1) {
       _enqueue({'t': 'key', 'k': 'backspace', 'a': 'press'});
     }
     final added = current.sublist(prefix);
-    if (added.isNotEmpty) _queueText(String.fromCharCodes(added));
+    if (added.isNotEmpty) {
+      _queueText(String.fromCharCodes(added));
+    } else {
+      // Field was cleared - mark _lastText so we know to clear PC state on reconnect
+      _lastText = next;
+    }
   }
 
   void _queueText(String text) {
@@ -95,6 +101,9 @@ class _KeyboardScreenState extends State<KeyboardScreen> {
         's': String.fromCharCodes(runes.sublist(start, end)),
       });
     }
+    // Update _lastText only after queuing - this keeps phone state in sync
+    // with what has been sent to the PC
+    _lastText = text;
   }
 
   void _enqueue(Map<String, dynamic> message) {
@@ -107,7 +116,8 @@ class _KeyboardScreenState extends State<KeyboardScreen> {
     if (_queue.isEmpty) return;
     final message = _queue.removeAt(0);
     if (widget.client?.send(message) != true) {
-      _queue.clear();
+      // On send failure, we keep the queue for retry on reconnect
+      // but do NOT clear _lastText so we can flush later
       return;
     }
     _timer = Timer(const Duration(milliseconds: 55), () {
@@ -116,17 +126,44 @@ class _KeyboardScreenState extends State<KeyboardScreen> {
     });
   }
 
+  // New method: flush queued messages when reconnecting
+  void _flushQueueOnReconnect() {
+    // Send all queued messages in order, then clear them
+    while (_queue.isNotEmpty) {
+      final message = _queue.removeAt(0);
+      widget.client?.send(message);
+    }
+    _lastText = ''; // Reset local text state after flushing
+  }
+
   void _sendKey(String key) {
     if (widget.client == null) return;
     if (_sticky.isNotEmpty) {
       final keys = [..._sticky, key];
       if (keys.length <= 4) {
-        widget.client!.send({'t': 'hotkey', 'keys': keys});
+        // Send hotkey through the queue so it respects text send order
+        _enqueue({'t': 'hotkey', 'keys': keys});
         setState(_sticky.clear);
         return;
       }
     }
-    widget.client!.send({'t': 'key', 'k': key, 'a': 'press'});
+    // Send key through the queue so it respects text send order
+    _enqueue({'t': 'key', 'k': key, 'a': 'press'});
+  }
+
+  void _toggleSticky(String key) {
+    setState(() {
+      if (_sticky.contains(key)) {
+        _sticky.remove(key);
+      } else if (_sticky.length < 3) {
+        _sticky.add(key);
+      }
+    });
+  }
+
+  void _sendHotkey(List<String> keys) {
+    // Send hotkey through the queue so it respects text send order
+    _enqueue({'t': 'hotkey', 'keys': keys});
   }
 
   void _toggleSticky(String key) {

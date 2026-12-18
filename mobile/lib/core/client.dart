@@ -191,6 +191,8 @@ class DeskClient {
   void _onDone() {
     final closeCode = _socket?.closeCode;
     _ready = false;
+    _active = false;  // Reset screen active state
+    _jpeg = null;     // Clear screen frames
     _handshakeTimer?.cancel();
     _stopPing();
     _subscription = null;
