@@ -1,7 +1,11 @@
 # Milestone 8 — Precision control & screen view 2.0 (plan)
 
-**Status:** planned, not implemented. This file is the design input for
-`ROADMAP.md` Milestone 8; `FEATURES.md` F8–F10 are the acceptance contract.
+**Status (2026-12-19):** in progress. Protocol, server `pointer_abs`/cursor/idle,
+Flutter scroll rail and most of the screen Control/View toolbar are landed;
+web M8 parity, precision loupe, quality presets, stats, wake lock, background
+pause/auto-resume, per-device settings and physical-device/soak QA remain.
+`ROADMAP.md` tracks the live checklist; `FEATURES.md` F8–F10 remain the
+acceptance contract.
 
 ## Goal
 

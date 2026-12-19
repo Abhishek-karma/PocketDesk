@@ -7,6 +7,8 @@ from pathlib import Path
 
 import qrcode
 
+from pocketdesk.fs_security import restrict_file
+
 
 def qr_ascii(text: str) -> str:
     """Render a QR code as terminal-friendly block characters."""
@@ -27,4 +29,6 @@ def qr_png(text: str, path: Path) -> Path:
     code.make_image(fill_color="black", back_color="white").save(path)
     if os.name == "posix":
         path.chmod(0o600)
+    else:
+        restrict_file(path)
     return path

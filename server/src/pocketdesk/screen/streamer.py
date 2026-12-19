@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
-from pocketdesk.protocol.codec import MAX_CHUNK_BYTES, encode_screen_frame
+from pocketdesk.protocol.codec import MAX_SCREEN_JPEG_BYTES, encode_screen_frame
 from pocketdesk.protocol.messages import ScreenInfo
 from pocketdesk.screen.capture import (
     CapturedFrame,
@@ -23,7 +23,6 @@ from pocketdesk.screen.idle import SKIP, IdleTracker, frame_signature
 
 LOGGER = logging.getLogger("pocketdesk.screen.streamer")
 _T = TypeVar("_T")
-MAX_SCREEN_JPEG_BYTES = MAX_CHUNK_BYTES
 QUALITY_FLOOR = 10
 LAG_DROP_THRESHOLD = 3
 RECOVERY_SECONDS = 3.0
@@ -76,6 +75,7 @@ class ScreenStreamer:
         self._task: asyncio.Task[None] | None = None
         self._active = False
         self._rect: tuple[int, int, int, int] | None = None
+        self._monitors: int | None = None
         self._resources_closed = False
 
     @property
@@ -95,6 +95,7 @@ class ScreenStreamer:
         self._active = True
         try:
             raw = await self._grab()
+            self._monitors = raw.monitors
             frame = await self._encode_fitting(raw)
             await self._emit_info(frame)
             signature = await self._run_blocking(frame_signature, raw)
@@ -113,8 +114,15 @@ class ScreenStreamer:
         quality: int | None = None,
         scale: float | None = None,
         monitor: int | None = None,
-    ) -> None:
-        """Apply screen_update fields, resetting adaptation to the new target."""
+    ) -> bool:
+        """Apply screen_update fields; return False when rejected as invalid."""
+        if (
+            monitor is not None
+            and self._monitors is not None
+            and not (1 <= monitor <= self._monitors)
+        ):
+            await self._report_error("bad_message", "monitor out of range")
+            return False
         changed_geometry = (
             monitor is not None and monitor != self._settings.monitor
         ) or (scale is not None and scale != self._settings.scale)
@@ -130,6 +138,7 @@ class ScreenStreamer:
         self._force_next = True
         if changed_geometry:
             self._resend_info = True
+        return True
 
     def ack(self, sequence: int) -> None:
         self._last_acked = sequence
@@ -179,9 +188,11 @@ class ScreenStreamer:
             if len(frame.jpeg) <= MAX_SCREEN_JPEG_BYTES:
                 return frame
             if self._quality <= QUALITY_FLOOR:
-                raise ScreenError("frame exceeds the binary frame limit; lower scale")
+                raise ScreenError(
+                    "frame exceeds the 512 KiB screen frame limit; lower scale"
+                )
             self._quality = max(QUALITY_FLOOR, self._quality - 10)
-        raise ScreenError("could not fit the frame into the binary frame limit")
+        raise ScreenError("could not fit the frame into the 512 KiB screen frame limit")
 
     async def _emit_info(self, frame: CapturedFrame) -> None:
         info = ScreenInfo(
@@ -197,6 +208,7 @@ class ScreenStreamer:
         )
         await self._send_info(info)
         self._rect = (frame.left, frame.top, frame.monitor_width, frame.monitor_height)
+        self._monitors = frame.monitors
         self._on_geometry(self._rect)
         self._resend_info = False
 
@@ -211,6 +223,7 @@ class ScreenStreamer:
                 started = self._clock()
                 try:
                     raw = await self._grab()
+                    self._monitors = raw.monitors
                     signature = await self._run_blocking(frame_signature, raw)
                     decision = self._idle.classify(signature, raw.cursor, self._clock())
                     force = self._force_next or self._resend_info
@@ -225,7 +238,7 @@ class ScreenStreamer:
                         self._last_sent = sequence
                     self._adapt(self._clock())
                 except ScreenError as exc:
-                    await self._report_error("not_available", str(exc))
+                    await self._report_error(exc.code, str(exc))
                     break
                 except asyncio.CancelledError:
                     raise

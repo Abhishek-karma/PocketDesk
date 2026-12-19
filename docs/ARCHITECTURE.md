@@ -42,15 +42,18 @@ pocketdesk/
 │   ├── web/
 │   │   ├── index.html
 │   │   ├── app.js
+│   │   ├── protocol.js, touchpad.js, keyboard.js, screen.js, files.js, sha256.js
 │   │   └── style.css
 │   ├── tests/
 │   └── src/pocketdesk/
 │       ├── __main__.py          # entry point (python -m pocketdesk)
 │       ├── config.py            # settings, paths, ports, logging
 │       ├── app.py               # wires everything together
+│       ├── fs_security.py       # owner-only file permissions (0600 / Windows ACL)
 │       ├── transport/
 │       │   ├── ws_server.py     # aiohttp WSS handler, message routing
 │       │   ├── http_server.py   # web client + POST /pair
+│       │   ├── rate_limit.py    # per-bucket token buckets
 │       │   └── discovery.py     # mDNS advertise
 │       ├── auth/
 │       │   ├── pairing.py       # code creation, QR payload, lockout
@@ -63,9 +66,14 @@ pocketdesk/
 │       │   ├── base.py          # injector interfaces + fakes for tests
 │       │   ├── mouse.py
 │       │   ├── keyboard.py      # key allowlist + Unicode typing
-│       │   └── media.py
+│       │   ├── media.py
+│       │   ├── coalesce.py      # ~8 ms move accumulator
+│       │   ├── factory.py       # builds real injectors (Windows-only)
+│       │   └── hotkeys.py       # panic global hotkey
 │       ├── screen/
 │       │   ├── capture.py
+│       │   ├── cursor.py        # Windows cursor capture + compositing
+│       │   ├── idle.py          # static-frame skip + idle cadence
 │       │   └── streamer.py      # frame loop, adaptive quality
 │       ├── files/
 │       │   └── transfer.py      # sanitizing, hashing, size limits
@@ -99,7 +107,7 @@ mDNS advertises `_pocketdesk._tcp` with TXT `name=<server name>`, `v=1`, `port=<
 5. Ping/pong carries `n` as a millisecond timestamp so the client can display RTT.
 
 ## Concurrency model
-- One `asyncio` loop. Blocking work (screen capture, JPEG encode, file I/O) runs in `run_in_executor`.
+- One `asyncio` loop. Blocking work (screen capture, JPEG encode, file hashing/writes, token/config saves) runs in `run_in_executor`/worker threads.
 - Per-connection session holds auth state, rate-limit buckets, active feature state and transfer state.
 - Coalesce `move` events: apply the latest accumulated delta every ~8 ms tick.
 - Injectors sit behind `input/base.py` interfaces (`MouseInjector`, `KeyboardInjector`, `MediaInjector`) so tests use fakes and never move a real cursor.
@@ -120,9 +128,10 @@ mDNS advertises `_pocketdesk._tcp` with TXT `name=<server name>`, `v=1`, `port=<
 | `allow_system_actions` | `false` | Gates `system` cap |
 | `max_concurrent_transfers` | `2` | |
 | `panic_hotkey` | `ctrl+alt+shift+p` | |
+| `screen_capture_cursor` | `true` | Composite the cursor into frames (off = faster capture) |
 | `log_level` | `INFO` | Never logs tokens/codes/text |
 
-Client settings (Flutter): `sensitivity` 1.0 (0.5–3), `scroll_speed` 1.0, `natural_scrolling` true, `haptics` true, `screen_fps` 15, `screen_quality` 60, `screen_scale` 0.5, `theme` system. These are applied client-side before sending; the server does no scaling.
+Client settings (Flutter): `sensitivity` 1.0 (0.5–3), `scroll_speed` 1.0, `natural_scrolling` true, `haptics` true, `theme` system. Screen `fps`/`quality`/`scale` are sent per `screen_start` (currently 15/60/0.5; M8 presets are pending). These are applied client-side before sending; the server does no scaling.
 
 ## Platform notes
 Windows is the only v1 target; the macOS/Linux notes below are specified now for the post-v1 backlog, not v1 acceptance.

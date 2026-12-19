@@ -6,6 +6,11 @@ import 'package:flutter/services.dart';
 import '../../core/client.dart';
 import '../../core/models.dart';
 import '../../core/protocol.dart';
+import 'screen_controls.dart';
+import 'screen_input.dart';
+import 'screen_pointer.dart';
+import 'screen_system_ui.dart';
+import 'screen_viewer.dart';
 
 class ScreenScreen extends StatefulWidget {
   const ScreenScreen({
@@ -13,12 +18,14 @@ class ScreenScreen extends StatefulWidget {
     required this.client,
     required this.available,
     this.connected = true,
+    this.haptics = true,
     this.onFullscreenChanged,
   });
 
   final DeskClient? client;
   final bool available;
   final bool connected;
+  final bool haptics;
   final ValueChanged<bool>? onFullscreenChanged;
 
   @override
@@ -26,23 +33,14 @@ class ScreenScreen extends StatefulWidget {
 }
 
 class _ScreenScreenState extends State<ScreenScreen> {
-  static const _quickKeys = <String>[
-    'esc',
-    'tab',
-    'enter',
-    'backspace',
-    'left',
-    'up',
-    'down',
-    'right',
-  ];
-
   StreamSubscription<Uint8List>? _framesSubscription;
   StreamSubscription<ScreenInfo>? _infoSubscription;
   StreamSubscription<Map<String, dynamic>>? _errorSubscription;
   final TransformationController _transform = TransformationController();
   final TextEditingController _textController = TextEditingController();
   final FocusNode _textFocus = FocusNode();
+  late final PacedInputQueue _input;
+  late final ScreenPointerController _pointer;
   Uint8List? _jpeg;
   ScreenInfo? _info;
   int _monitor = 1;
@@ -55,22 +53,23 @@ class _ScreenScreenState extends State<ScreenScreen> {
   bool _resettingText = false;
   final Set<String> _stickyKeys = {};
 
-  // Raw pointer state for Control mode drag/tap/long-press.
-  final Map<int, Offset> _touches = {};
-  int? _primaryPointer;
-  Offset? _dragStart;
-  Offset? _lastPointer;
-  bool _dragMoved = false;
-  bool _dragging = false;
-  bool _longPressed = false;
-  Timer? _longTimer;
-  Size _canvasSize = Size.zero;
-
   bool get _canControl => _active && widget.connected && widget.client != null;
 
   @override
   void initState() {
     super.initState();
+    _input = PacedInputQueue(
+      send: (message) => widget.client?.send(message) ?? false,
+      canSend: () => _canControl,
+      onFailed: _resetTextInput,
+    );
+    _pointer = ScreenPointerController(
+      canControl: () => _canControl,
+      controlMode: () => _controlMode,
+      sendTapAbs: _sendTapAbs,
+      sendPointerAbs: _sendPointerAbs,
+      buzz: _buzz,
+    );
     _textController.addListener(_onTextChanged);
     _attach(widget.client);
   }
@@ -87,10 +86,10 @@ class _ScreenScreenState extends State<ScreenScreen> {
     if ((connectionChanged || availabilityChanged) && _landscape) {
       _landscape = false;
       widget.onFullscreenChanged?.call(false);
-      _restoreSystemUi();
+      restoreSystemUi();
     }
     if (clientChanged || connectionChanged || availabilityChanged) {
-      _cancelPointer();
+      _pointer.cancel();
       _resetStreamState(clearInfo: clientChanged || !widget.connected);
     }
   }
@@ -100,42 +99,24 @@ class _ScreenScreenState extends State<ScreenScreen> {
     _textController.removeListener(_onTextChanged);
     _textController.dispose();
     _textFocus.dispose();
-    _cancelPointer();
-    _longTimer?.cancel();
+    _input.clear();
+    _pointer.dispose();
     unawaited(_framesSubscription?.cancel());
     unawaited(_infoSubscription?.cancel());
     unawaited(_errorSubscription?.cancel());
     if (_active) widget.client?.send({'t': 'screen_stop'});
     if (_landscape) widget.onFullscreenChanged?.call(false);
     _landscape = false;
-    _restoreSystemUi();
+    restoreSystemUi();
     _transform.dispose();
     super.dispose();
-  }
-
-  void _restoreSystemUi() {
-    unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
-    unawaited(
-      SystemChrome.setPreferredOrientations(const [DeviceOrientation.portraitUp]),
-    );
   }
 
   Future<void> _toggleLandscape() async {
     final next = !_landscape;
     setState(() => _landscape = next);
     widget.onFullscreenChanged?.call(next);
-    if (next) {
-      await SystemChrome.setPreferredOrientations(const [
-        DeviceOrientation.landscapeLeft,
-        DeviceOrientation.landscapeRight,
-      ]);
-      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-    } else {
-      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-      await SystemChrome.setPreferredOrientations(const [
-        DeviceOrientation.portraitUp,
-      ]);
-    }
+    await setLandscapeFullscreen(next);
   }
 
   void _onTextChanged() {
@@ -148,29 +129,13 @@ class _ScreenScreenState extends State<ScreenScreen> {
     if (!_canControl) return;
     final next = _textController.text;
     if (next == _sentText) return;
-    final previous = _sentText.runes.toList();
-    final current = next.runes.toList();
-    var prefix = 0;
-    while (prefix < previous.length &&
-        prefix < current.length &&
-        previous[prefix] == current[prefix]) {
-      prefix += 1;
-    }
+    final messages = textDiffMessages(_sentText, next);
     _sentText = next;
-    for (var index = 0; index < previous.length - prefix; index += 1) {
-      widget.client?.send({'t': 'key', 'k': 'backspace', 'a': 'press'});
-    }
-    final added = current.sublist(prefix);
-    for (var start = 0; start < added.length; start += 256) {
-      final end = (start + 256).clamp(0, added.length).toInt();
-      widget.client?.send({
-        't': 'text',
-        's': String.fromCharCodes(added.sublist(start, end)),
-      });
-    }
+    _input.addAll(messages);
   }
 
   void _resetTextInput() {
+    _input.clear();
     _resettingText = true;
     _sentText = '';
     _textController.clear();
@@ -180,6 +145,7 @@ class _ScreenScreenState extends State<ScreenScreen> {
 
   void _resetStreamState({bool clearInfo = false}) {
     _resetTextInput();
+    _stickyKeys.clear();
     _active = false;
     _jpeg = null;
     _statusMessage = '';
@@ -250,8 +216,9 @@ class _ScreenScreenState extends State<ScreenScreen> {
   }
 
   void _stop() {
-    _cancelPointer();
+    _pointer.cancel();
     _resetTextInput();
+    _stickyKeys.clear();
     if (_active) widget.client?.send({'t': 'screen_stop'});
     setState(() {
       _active = false;
@@ -262,20 +229,12 @@ class _ScreenScreenState extends State<ScreenScreen> {
   }
 
   void _buzz() {
-    unawaited(HapticFeedback.selectionClick());
-  }
-
-  Offset? _normalize(Offset local, Size size) {
-    if (size.width <= 0 || size.height <= 0) return null;
-    return Offset(
-      (local.dx / size.width).clamp(0.0, 1.0),
-      (local.dy / size.height).clamp(0.0, 1.0),
-    );
+    if (widget.haptics) unawaited(HapticFeedback.selectionClick());
   }
 
   void _sendTapAbs(Offset local, Size size, String button) {
     if (!_canControl) return;
-    final p = _normalize(local, size);
+    final p = normalizeOffset(local, size);
     if (p == null) return;
     widget.client?.send({'t': 'tap_abs', 'x': p.dx, 'y': p.dy, 'b': button});
   }
@@ -287,7 +246,7 @@ class _ScreenScreenState extends State<ScreenScreen> {
     String? button,
   }) {
     if (!_canControl) return;
-    final p = _normalize(local, size);
+    final p = normalizeOffset(local, size);
     if (p == null) return;
     final message = <String, dynamic>{
       't': 'pointer_abs',
@@ -297,104 +256,6 @@ class _ScreenScreenState extends State<ScreenScreen> {
     };
     if (button != null) message['b'] = button;
     widget.client?.send(message);
-  }
-
-  void _cancelPointer() {
-    _longTimer?.cancel();
-    _longTimer = null;
-    if (_dragging && _lastPointer != null) {
-      _sendPointerAbs('up', _lastPointer!, _canvasSize, button: 'left');
-    }
-    _dragging = false;
-    _dragMoved = false;
-    _longPressed = false;
-    _primaryPointer = null;
-    _dragStart = null;
-    _lastPointer = null;
-    _touches.clear();
-  }
-
-  void _onPointerDown(PointerDownEvent event, Size size) {
-    if (!_controlMode || !_canControl) return;
-    if (_touches.isNotEmpty) {
-      // A second finger starts a pinch: release any drag so no button sticks.
-      _cancelPointer();
-      return;
-    }
-    _canvasSize = size;
-    _touches[event.pointer] = event.localPosition;
-    _primaryPointer = event.pointer;
-    _dragStart = event.localPosition;
-    _lastPointer = event.localPosition;
-    _dragMoved = false;
-    _dragging = false;
-    _longPressed = false;
-    _longTimer?.cancel();
-    final pointer = event.pointer;
-    final start = event.localPosition;
-    _longTimer = Timer(const Duration(milliseconds: 500), () {
-      if (_primaryPointer != pointer ||
-          _dragMoved ||
-          _longPressed ||
-          !_canControl) {
-        return;
-      }
-      _longPressed = true;
-      _sendTapAbs(start, size, 'right');
-      _buzz();
-    });
-  }
-
-  void _onPointerMove(PointerMoveEvent event, Size size) {
-    if (!_controlMode || !_touches.containsKey(event.pointer)) return;
-    _touches[event.pointer] = event.localPosition;
-    if (_touches.length != 1 || event.pointer != _primaryPointer) return;
-    final start = _dragStart;
-    if (start == null) return;
-    final position = event.localPosition;
-    if (!_dragMoved && (position - start).distance > 8) {
-      _dragMoved = true;
-      _dragging = true;
-      _longTimer?.cancel();
-      _sendPointerAbs('down', start, size, button: 'left');
-      _sendPointerAbs('move', position, size);
-    } else if (_dragMoved) {
-      _sendPointerAbs('move', position, size);
-    }
-    _lastPointer = position;
-  }
-
-  void _onPointerUp(PointerUpEvent event, Size size) {
-    _longTimer?.cancel();
-    final wasPrimary = event.pointer == _primaryPointer;
-    _touches.remove(event.pointer);
-    if (!_controlMode) return;
-    if (wasPrimary && _touches.isEmpty) {
-      if (_dragging) {
-        _sendPointerAbs('up', event.localPosition, size, button: 'left');
-      } else if (!_dragMoved && !_longPressed && _canControl) {
-        _sendTapAbs(event.localPosition, size, 'left');
-        _buzz();
-      }
-      _dragging = false;
-      _dragMoved = false;
-      _longPressed = false;
-      _primaryPointer = null;
-      _dragStart = null;
-      _lastPointer = null;
-    } else if (_touches.isEmpty) {
-      _dragging = false;
-      _dragMoved = false;
-      _primaryPointer = null;
-      _dragStart = null;
-      _lastPointer = null;
-    }
-  }
-
-  void _onPointerCancel(PointerCancelEvent event) {
-    _longTimer?.cancel();
-    _touches.remove(event.pointer);
-    if (_touches.isEmpty) _cancelPointer();
   }
 
   void _sendClick(String button) {
@@ -414,12 +275,12 @@ class _ScreenScreenState extends State<ScreenScreen> {
     if (_stickyKeys.isNotEmpty) {
       final keys = [..._stickyKeys, key];
       if (keys.length <= 4) {
-        widget.client?.send({'t': 'hotkey', 'keys': keys});
+        _input.add({'t': 'hotkey', 'keys': keys});
         setState(_stickyKeys.clear);
         return;
       }
     }
-    widget.client?.send({'t': 'key', 'k': key, 'a': 'press'});
+    _input.add({'t': 'key', 'k': key, 'a': 'press'});
   }
 
   void _toggleSticky(String key) {
@@ -433,160 +294,15 @@ class _ScreenScreenState extends State<ScreenScreen> {
     });
   }
 
-  Widget _toolbar(BuildContext context, ScreenInfo? info) {
-    final canStart = widget.client != null && widget.connected;
-    return Wrap(
-      spacing: 6,
-      runSpacing: 4,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        FilledButton.icon(
-          onPressed: canStart ? (_active ? _stop : _start) : null,
-          icon: Icon(_active ? Icons.stop : Icons.play_arrow, size: 18),
-          label: Text(_active ? 'Stop' : 'Share screen'),
-        ),
-        if (info != null && info.monitors > 1)
-          DropdownButton<int>(
-            value: _monitor,
-            items: [
-              for (var index = 1; index <= info.monitors; index += 1)
-                DropdownMenuItem(value: index, child: Text('M$index')),
-            ],
-            onChanged: (value) {
-              if (value == null) return;
-              setState(() => _monitor = value);
-              widget.client?.send({'t': 'screen_update', 'monitor': value});
-            },
-          ),
-        ChoiceChip(
-          label: const Text('Control'),
-          selected: _controlMode,
-          onSelected: (_) => setState(() => _controlMode = true),
-        ),
-        ChoiceChip(
-          label: const Text('View'),
-          selected: !_controlMode,
-          onSelected: (_) => setState(() => _controlMode = false),
-        ),
-        IconButton(
-          tooltip: _landscape ? 'Portrait' : 'Rotate to landscape',
-          onPressed: _active ? _toggleLandscape : null,
-          icon: Icon(_landscape ? Icons.screen_lock_portrait : Icons.screen_rotation),
-        ),
-        IconButton(
-          tooltip: 'Reset zoom',
-          onPressed: () => _transform.value = Matrix4.identity(),
-          icon: const Icon(Icons.fit_screen),
-        ),
-        FilterChip(
-          label: const Text('Keys'),
-          selected: _showKeys,
-          onSelected: (value) {
-            setState(() => _showKeys = value);
-            if (value) {
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (mounted) _textFocus.requestFocus();
-              });
-            } else {
-              _textFocus.unfocus();
-            }
-          },
-        ),
-        if (info != null)
-          Text(
-            '${info.mw}×${info.mh}',
-            style: Theme.of(context).textTheme.labelSmall,
-          ),
-      ],
-    );
-  }
-
-  Widget _controlBar(BuildContext context) {
-    return Column(
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-          children: [
-            for (final (label, button) in const [
-              ('Left', 'left'),
-              ('Middle', 'middle'),
-              ('Right', 'right'),
-            ])
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 3),
-                  child: FilledButton.tonal(
-                    onPressed: _canControl ? () => _sendClick(button) : null,
-                    child: Text(label),
-                  ),
-                ),
-              ),
-            IconButton(
-              tooltip: 'Scroll up',
-              onPressed: _canControl ? () => _sendScroll(3) : null,
-              icon: const Icon(Icons.keyboard_arrow_up),
-            ),
-            IconButton(
-              tooltip: 'Scroll down',
-              onPressed: _canControl ? () => _sendScroll(-3) : null,
-              icon: const Icon(Icons.keyboard_arrow_down),
-            ),
-          ],
-        ),
-        if (_showKeys) ...[
-          const SizedBox(height: 6),
-          TextField(
-            controller: _textController,
-            focusNode: _textFocus,
-            enabled: _canControl,
-            maxLines: 1,
-            textInputAction: TextInputAction.send,
-            onSubmitted: (_) {
-              if (_canControl) {
-                widget.client?.send({'t': 'key', 'k': 'enter', 'a': 'press'});
-              }
-            },
-            decoration: const InputDecoration(
-              hintText: 'Tap to open phone keyboard',
-              prefixIcon: Icon(Icons.keyboard, size: 20),
-              isDense: true,
-              border: OutlineInputBorder(),
-              contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-            ),
-          ),
-          const SizedBox(height: 4),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                for (final key in _quickKeys)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 4),
-                    child: OutlinedButton(
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        minimumSize: const Size(0, 34),
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      ),
-                      onPressed: _canControl ? () => _sendKey(key) : null,
-                      child: Text(key == 'backspace' ? 'Bksp' : key),
-                    ),
-                  ),
-                for (final mod in const ['ctrl', 'alt', 'shift', 'win'])
-                  Padding(
-                    padding: const EdgeInsets.only(right: 4),
-                    child: FilterChip(
-                      label: Text(mod),
-                      selected: _stickyKeys.contains(mod),
-                      onSelected: (_) => _toggleSticky(mod),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ],
-      ],
-    );
+  void _onShowKeysChanged(bool value) {
+    setState(() => _showKeys = value);
+    if (value) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _textFocus.requestFocus();
+      });
+    } else {
+      _textFocus.unfocus();
+    }
   }
 
   @override
@@ -618,58 +334,36 @@ class _ScreenScreenState extends State<ScreenScreen> {
           padding: const EdgeInsets.all(8),
           child: Column(
             children: [
-              _toolbar(context, info),
+              ScreenToolbar(
+                canStart: widget.client != null && widget.connected,
+                active: _active,
+                onToggleShare: _active ? _stop : _start,
+                info: info,
+                monitor: _monitor,
+                onMonitorChanged: (value) {
+                  setState(() => _monitor = value);
+                  widget.client?.send({'t': 'screen_update', 'monitor': value});
+                },
+                controlMode: _controlMode,
+                onModeChanged: (value) => setState(() => _controlMode = value),
+                landscape: _landscape,
+                onToggleLandscape: () => unawaited(_toggleLandscape()),
+                onResetZoom: () => _transform.value = Matrix4.identity(),
+                showKeys: _showKeys,
+                onShowKeysChanged: _onShowKeysChanged,
+              ),
               const SizedBox(height: 6),
               Expanded(
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: Colors.black,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  clipBehavior: Clip.antiAlias,
-                  child: InteractiveViewer(
-                    transformationController: _transform,
-                    minScale: 1,
-                    maxScale: 4,
-                    panEnabled: !_controlMode,
-                    scaleEnabled: true,
-                    child: Center(
-                      child: AspectRatio(
-                        aspectRatio: aspect,
-                        child: LayoutBuilder(
-                          builder: (context, constraints) {
-                            final size = constraints.biggest;
-                            _canvasSize = size;
-                            return Listener(
-                              behavior: HitTestBehavior.opaque,
-                              onPointerDown: (event) =>
-                                  _onPointerDown(event, size),
-                              onPointerMove: (event) =>
-                                  _onPointerMove(event, size),
-                              onPointerUp: (event) => _onPointerUp(event, size),
-                              onPointerCancel: _onPointerCancel,
-                              child: _jpeg == null
-                                  ? const Center(
-                                      child: Text(
-                                        'Press Share screen',
-                                        style:
-                                            TextStyle(color: Colors.white70),
-                                      ),
-                                    )
-                                  : ClipRect(
-                                      child: Image.memory(
-                                        _jpeg!,
-                                        fit: BoxFit.contain,
-                                        gaplessPlayback: true,
-                                        filterQuality: FilterQuality.low,
-                                      ),
-                                    ),
-                            );
-                          },
-                        ),
-                      ),
-                    ),
-                  ),
+                child: ScreenViewer(
+                  jpeg: _jpeg,
+                  aspectRatio: aspect,
+                  transform: _transform,
+                  controlMode: _controlMode,
+                  onSizeChanged: _pointer.setCanvasSize,
+                  onPointerDown: _pointer.handleDown,
+                  onPointerMove: _pointer.handleMove,
+                  onPointerUp: _pointer.handleUp,
+                  onPointerCancel: _pointer.handleCancel,
                 ),
               ),
               const SizedBox(height: 4),
@@ -679,7 +373,19 @@ class _ScreenScreenState extends State<ScreenScreen> {
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 6),
-              _controlBar(context),
+              ScreenControlBar(
+                canControl: _canControl,
+                showKeys: _showKeys,
+                onClick: _sendClick,
+                onScroll: _sendScroll,
+                textController: _textController,
+                textFocus: _textFocus,
+                onSubmitted: () =>
+                    _input.add({'t': 'key', 'k': 'enter', 'a': 'press'}),
+                onKey: _sendKey,
+                stickyKeys: _stickyKeys,
+                onToggleSticky: _toggleSticky,
+              ),
             ],
           ),
         ),

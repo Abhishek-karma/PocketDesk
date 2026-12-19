@@ -19,7 +19,7 @@ PocketDesk can type, click, and read the screen of a PC. Treat it as remote-acce
 - QR payload: `https://<ip>:<port>/?code=<6-digit>&fp=<sha256-hex>` (see `PROTOCOL.md` §2).
 - `POST /pair` consumes a code **once**, within **120 s**.
 - Wrong/expired/used code → `401 auth_failed`; 5 failures burn the code; 5 failures per IP in 5 min → 5-min IP lockout; global limit 20/min.
-- Token = `secrets.token_urlsafe(32)` (256-bit entropy, 43 chars). Server persists **only** `sha256(token)` (lowercase hex) with device name, created and last-seen time. Plaintext tokens and pairing codes are never persisted or logged.
+- Token = `secrets.token_urlsafe(32)` (256-bit entropy, 43 chars). Server persists **only** `sha256(token)` (lowercase hex) with device name, created and last-seen time. Plaintext tokens and pairing codes are never persisted or logged. The tray's QR PNG is written to the OS temp directory only while the code is valid and is deleted when the code expires or the server stops.
 - Re-pairing creates a new token; "Revoke" deletes the hash. Revoked tokens fail `hello` immediately.
 
 ## 2. Token storage

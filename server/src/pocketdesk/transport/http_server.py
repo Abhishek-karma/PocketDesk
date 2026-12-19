@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -99,7 +100,7 @@ def create_app(ctx: HttpContext) -> web.Application:
             status = 429 if exc.code == "rate_limited" else 401
             return _error_response(status, exc.code, exc.msg)
 
-        token = ctx.tokens.issue(device)
+        token = await asyncio.to_thread(ctx.tokens.issue, device)
         LOGGER.info("device paired device=%s ip=%s", device, peer)
         return web.json_response({"token": token})
 

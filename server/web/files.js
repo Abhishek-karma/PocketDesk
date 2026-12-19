@@ -121,6 +121,7 @@ class FileUploader {
     cancel.className = "chip";
     cancel.textContent = "Cancel";
     cancel.addEventListener("click", () => {
+      item.cancelled = true;
       this.send({ t: "file_cancel", id });
       cancel.hidden = true;
       state.textContent = "Cancelled";
@@ -175,8 +176,10 @@ class FileUploader {
       await response;
     } catch (error) {
       if (this.pending.delete(id)) {
-        this.send({ t: "file_cancel", id });
-        item.state.textContent = error.msg || "Upload failed";
+        if (!item.cancelled) {
+          this.send({ t: "file_cancel", id });
+          item.state.textContent = error.msg || "Upload failed";
+        }
       }
     }
   }

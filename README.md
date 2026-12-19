@@ -86,8 +86,8 @@ See `docs/ARCHITECTURE.md`. Documentation lives in `docs/`.
 | `docs/ROADMAP.md` | Milestones and task checklist |
 | `docs/TESTING.md` | Test strategy and manual checklist |
 | `docs/QA-BUG-TRACKER.md` | QA bug log, severity/status rules and M8 QA checklist |
+| `docs/M8-PLAN.md` | Milestone 8 design input (F8–F10 precision control) |
 | `docs/PACKAGING.md` | Windows EXE/installer build, data paths and release checks |
 | `docs/USER_GUIDE.md` | Install, pair, controls and troubleshooting |
 | `docs/PERF.md` | Measured latency/CPU for the packaged server |
 | `mobile/README.md` | Flutter app setup, pairing and permissions |
-| `docs/PERF.md` | Measured latency/CPU (created in Milestone 7) |

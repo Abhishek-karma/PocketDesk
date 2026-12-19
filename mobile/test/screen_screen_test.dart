@@ -120,4 +120,80 @@ void main() {
     expect(find.text('screen stream failed'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('keys row sends phone text and quick keys in paced order',
+      (tester) async {
+    final client = FakeScreenClient();
+    await tester.pumpWidget(screenApp(client));
+    await tester.tap(find.text('Share screen'));
+    await tester.pump();
+    await tester.tap(find.text('Keys'));
+    await tester.pump();
+
+    expect(find.text('Tap to open phone keyboard'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'ab');
+    await tester.pump();
+    await tester.tap(find.widgetWithText(OutlinedButton, 'esc'));
+    await tester.pump();
+
+    final textIndex =
+        client.sent.indexWhere((m) => m['t'] == 'text' && m['s'] == 'ab');
+    expect(textIndex, greaterThanOrEqualTo(0));
+    expect(client.sent.where((m) => m['t'] == 'key'), isEmpty);
+
+    await tester.pump(const Duration(milliseconds: 60));
+    final keyIndex =
+        client.sent.indexWhere((m) => m['t'] == 'key' && m['k'] == 'esc');
+    expect(keyIndex, greaterThan(textIndex));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('sticky keys clear when the connection drops', (tester) async {
+    final client = FakeScreenClient();
+    await tester.pumpWidget(screenApp(client));
+    await tester.tap(find.text('Share screen'));
+    await tester.pump();
+    await tester.tap(find.text('Keys'));
+    await tester.pump();
+    await tester.tap(find.widgetWithText(FilterChip, 'ctrl'));
+    await tester.pump();
+    expect(
+      tester.widget<FilterChip>(find.widgetWithText(FilterChip, 'ctrl')).selected,
+      isTrue,
+    );
+
+    await tester.pumpWidget(screenApp(client, connected: false));
+    await tester.pump();
+    expect(
+      tester.widget<FilterChip>(find.widgetWithText(FilterChip, 'ctrl')).selected,
+      isFalse,
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('rotate toggles landscape and notifies fullscreen',
+      (tester) async {
+    final client = FakeScreenClient();
+    final states = <bool>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ScreenScreen(
+            client: client,
+            available: true,
+            onFullscreenChanged: states.add,
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Share screen'));
+    await tester.pump();
+    await tester.tap(find.byIcon(Icons.screen_rotation));
+    await tester.pump();
+    expect(states, [true]);
+    await tester.tap(find.byIcon(Icons.screen_lock_portrait));
+    await tester.pump();
+    expect(states, [true, false]);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }

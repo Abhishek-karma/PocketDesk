@@ -10,6 +10,10 @@ FILE_CHUNK = 0x02
 SCREEN_HEADER_SIZE = 9
 FILE_HEADER_SIZE = 17
 MAX_CHUNK_BYTES = 65_536
+# Screen frames are single WebSocket messages (not chunked); 512 KiB lets the
+# Sharp preset fit at 1080p without silently killing the stream.
+MAX_SCREEN_JPEG_BYTES = 512 * 1024
+# Largest frame a client may send: a 0x02 file chunk.
 MAX_BINARY_FRAME = FILE_HEADER_SIZE + MAX_CHUNK_BYTES
 
 

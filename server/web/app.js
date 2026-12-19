@@ -119,6 +119,7 @@ function setCaps(next) {
   elements.fileRow.hidden = !caps.includes("files");
   if (!hasMedia) elements.presentStatus.textContent = "";
   if (fileUploader) fileUploader.setAvailable(caps.includes("files"));
+  if (screenView) screenView.setAvailable(caps.includes("screen"));
 }
 
 function refreshPairButton() {
@@ -163,7 +164,6 @@ function startClient(token, device) {
       setReady(true);
       showControls();
       setCaps(message.caps || []);
-      screenView.setAvailable((message.caps || []).includes("screen"));
       connectedLabel = `connected to ${message.server}`;
       setStatus(connectedLabel);
     },

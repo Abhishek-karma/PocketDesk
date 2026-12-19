@@ -5,7 +5,6 @@ from __future__ import annotations
 import datetime
 import hashlib
 import ipaddress
-import os
 import ssl
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,6 +14,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
+from pocketdesk.fs_security import restrict_file
 from pocketdesk.network import lan_addresses
 
 CERT_COMMON_NAME = "PocketDesk LAN"
@@ -40,9 +40,8 @@ def _fingerprint(cert: x509.Certificate) -> str:
 
 
 def _restrict(path: Path) -> None:
-    """0600 on POSIX; on Windows the user-profile ACL already restricts access."""
-    if os.name == "posix":
-        path.chmod(0o600)
+    """Owner-only permissions: 0600 on POSIX, an owner ACL on Windows."""
+    restrict_file(path)
 
 
 def _san_addresses(cert: x509.Certificate) -> set[str]:

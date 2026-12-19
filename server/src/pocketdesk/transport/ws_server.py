@@ -75,9 +75,25 @@ if TYPE_CHECKING:
 LOGGER = logging.getLogger("pocketdesk.transport.ws")
 
 # Transport guard: bounded memory per frame. The protocol limits (64 KiB text,
-# header + 65,536 B binary) are enforced below and close with 4409. Frames above
-# this guard are rejected by aiohttp with 1009 rather than buffered forever.
+# header + 65,536 B file chunk, 512 KiB screen JPEG) are enforced by the
+# application and close with 4409. Frames above this guard are rejected by
+# aiohttp with 1009 rather than buffered forever.
 WS_MAX_MESSAGE_BYTES = 1 << 20
+# Skip a screen frame when the TLS socket already has this much unsent data
+# waiting (PROTOCOL.md §4.4: skip, never queue).
+SCREEN_SEND_BUFFER_LIMIT = 256 * 1024
+
+
+def screen_send_buffer_size(ws: web.WebSocketResponse) -> int:
+    """Return the socket's queued outbound bytes, or 0 when unavailable."""
+    writer = getattr(ws, "_writer", None)
+    transport = getattr(writer, "transport", None)
+    if transport is None:
+        return 0
+    try:
+        return int(transport.get_write_buffer_size())
+    except (AttributeError, NotImplementedError, OSError):
+        return 0
 
 
 def is_private_ip(value: str | None) -> bool:
@@ -307,6 +323,13 @@ class WebSocketServer:
                             if digest is not None:
                                 authenticated = True
                                 hello_handle.cancel()
+                                # The idle timeout applies to authenticated
+                                # sockets; start it after hello completes.
+                                idle_handle.cancel()
+                                idle_handle = loop.call_later(
+                                    self.idle_timeout,
+                                    lambda: asyncio.create_task(self._close(ws, 4000)),
+                                )
                                 with self._lock:
                                     self._connections.setdefault(digest, set()).add(ws)
                                 if self.paused:
@@ -383,7 +406,9 @@ class WebSocketServer:
                             )
                             continue
                         try:
-                            received = file_state.service.chunk(chunk.id, chunk.data)
+                            received = await asyncio.to_thread(
+                                file_state.service.chunk, chunk.id, chunk.data
+                            )
                         except TransferError as exc:
                             await ws.send_str(
                                 encode_message(error(exc.code, exc.msg, chunk.id))
@@ -419,7 +444,7 @@ class WebSocketServer:
                 except Exception:
                     LOGGER.exception("screen streamer stop failed")
                 screen_state.streamer = None
-            file_state.service.cleanup_all()
+            await asyncio.to_thread(file_state.service.cleanup_all)
             try:
                 moves.flush()
             except Exception:
@@ -446,8 +471,9 @@ class WebSocketServer:
             )
             await self._close(ws, 4402)
             return None
-        existing = self.tokens.lookup(hello.token)
-        record = self.tokens.verify(hello.token)
+        record, first_use = await asyncio.to_thread(
+            self.tokens.authenticate, hello.token
+        )
         if record is None:
             await ws.send_str(encode_message(error("auth_failed", "invalid token")))
             await self._close(ws, 4401)
@@ -469,7 +495,6 @@ class WebSocketServer:
                 last_activity=self.clock.now(),
             )
         LOGGER.info("client connected device=%s ip=%s", record.device, peer)
-        first_use = existing is not None and existing.last_seen == existing.created
         if first_use and self.on_first_connection is not None:
             try:
                 self.on_first_connection(record.device)
@@ -498,6 +523,9 @@ class WebSocketServer:
             await ws.send_str(encode_message(info))
 
         async def send_frame(data: bytes) -> None:
+            if screen_send_buffer_size(ws) > SCREEN_SEND_BUFFER_LIMIT:
+                # Skip rather than queue behind a slow phone (PROTOCOL.md §4.4).
+                return
             await ws.send_bytes(data)
 
         async def send_error(code: str, text: str) -> None:
@@ -542,7 +570,7 @@ class WebSocketServer:
         except ScreenError as exc:
             state.screen_rect = None
             await streamer.stop()
-            await ws.send_str(encode_message(error("not_available", str(exc))))
+            await ws.send_str(encode_message(error(exc.code, str(exc))))
             return
         except Exception:
             LOGGER.exception("screen start failed")
@@ -635,16 +663,18 @@ class WebSocketServer:
         monitor_changed = (
             message.monitor is not None and message.monitor != streamer.settings_monitor
         )
-        if monitor_changed:
-            await self._release_pointer(state)
-            # Reject taps until the streamer emits the new monitor geometry.
-            state.screen_rect = None
-        await streamer.update(
+        applied = await streamer.update(
             fps=message.fps,
             quality=message.quality,
             scale=message.scale,
             monitor=message.monitor,
         )
+        if not applied:
+            return
+        if monitor_changed:
+            await self._release_pointer(state)
+            # Reject taps until the streamer emits the new monitor geometry.
+            state.screen_rect = None
 
     async def _stop_screen(
         self, ws: web.WebSocketResponse, state: _ScreenState
@@ -663,7 +693,9 @@ class WebSocketServer:
         state: _FileState,
     ) -> None:
         try:
-            state.service.begin(message.id, message.name, message.size)
+            await asyncio.to_thread(
+                state.service.begin, message.id, message.name, message.size
+            )
         except TransferError as exc:
             await ws.send_str(encode_message(error(exc.code, exc.msg, message.id)))
 
@@ -674,7 +706,9 @@ class WebSocketServer:
         state: _FileState,
     ) -> None:
         try:
-            name, size = state.service.end(message.id, message.sha256)
+            name, size = await asyncio.to_thread(
+                state.service.end, message.id, message.sha256
+            )
         except TransferError as exc:
             state.last_progress.pop(message.id, None)
             await ws.send_str(encode_message(error(exc.code, exc.msg, message.id)))
@@ -695,7 +729,7 @@ class WebSocketServer:
     ) -> None:
         state.last_progress.pop(message.id, None)
         try:
-            state.service.cancel(message.id)
+            await asyncio.to_thread(state.service.cancel, message.id)
         except TransferError as exc:
             await ws.send_str(encode_message(error(exc.code, exc.msg, message.id)))
 

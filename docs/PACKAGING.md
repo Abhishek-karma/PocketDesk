@@ -46,15 +46,18 @@ antivirus false positives.
 | Path | Contents | Survives uninstall |
 |---|---|---|
 | `%APPDATA%\PocketDesk\config.toml` | User settings (created manually if needed) | yes |
-| `%APPDATA%\PocketDesk\cert.pem`, `key.pem` | Self-signed TLS identity | yes |
-| `%APPDATA%\PocketDesk\tokens.json` | Hashed device tokens | yes |
-| `%APPDATA%\PocketDesk\pairing-qr.png` | Latest QR image opened from the tray | yes |
+| `%APPDATA%\PocketDesk\cert.pem`, `key.pem` | Self-signed TLS identity (owner-only ACL) | yes |
+| `%APPDATA%\PocketDesk\tokens.json` | Hashed device tokens (owner-only ACL) | yes |
 | `%APPDATA%\PocketDesk\logs\pocketdesk.log` | Rotating diagnostic log (1 MB x 3) | yes |
 | `%USERPROFILE%\PocketDesk\Received\` | Phone-to-PC uploads | yes |
 | `C:\Program Files\PocketDesk\` | Installed `PocketDesk.exe`, uninstaller | no |
 
+No pairing QR image is kept in `%APPDATA%\PocketDesk`: the tray writes a
+temporary `qr-<pid>.png` under the OS temp directory, opens it, and deletes it
+when the pairing code expires or the server stops (SECURITY.md §1).
+
 The log file must never contain tokens, pairing codes, typed text, or file
-contents. Existing log statements already follow `SECURITY.md` §10; the file
+contents. Existing log statements already follow `SECURITY.md` §7 and §11; the file
 handler only changes the destination.
 
 ## Implementation notes
@@ -147,7 +150,8 @@ Build machine:
 
 Recorded build-machine result (2026-12-18, Windows 11 x64):
 
-- `ruff`, `mypy` and 128 `pytest` tests pass.
+- `ruff`, `mypy` and the full `pytest` suite pass (128 tests at that build;
+  186 after the 2026-12-19 fixes — rebuild the EXE to include them).
 - `PocketDesk.exe` (33 MB) and `PocketDesk-0.1.0-Setup.exe` (34 MB) were built
   with PyInstaller 6.22.3 and Inno Setup 6.7.3.
 - A clean-config smoke ran against the packaged EXE: bundled HTTPS web client,

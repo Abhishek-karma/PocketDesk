@@ -274,3 +274,29 @@ regresses.
 - iOS builds are not verified; physical-device camera/QR checks remain manual
   release gates.
 - Clipboard sync and PC→phone file transfer are not implemented.
+
+## Deferred / accepted from the 2026-12-19 architecture audit
+
+Fixed in the same pass (with regression tests): pairing QR no longer kept in
+`%APPDATA%`; owner-only ACLs for tokens/cert/key on Windows; `bind_address`
+validated to private/loopback/unspecified; reserved Windows names such as
+`CON.tar.gz` rejected; out-of-range monitor returns `bad_message`; screen JPEG
+cap raised to 512 KiB (PROTOCOL §1); frames skipped when the send buffer is
+full; shared JPEG encode buffer race removed; single-pass token authentication
+with throttled last-seen writes; file-transfer/token/settings I/O off the event
+loop; web caps/cancel fixes; Flutter screen input pacing, haptics, sticky-key
+reset and pairing timeouts; docs drift.
+
+Deferred or accepted for now (do not refile unless scope changes):
+
+| Item | Decision | Reason |
+|---|---|---|
+| Web client M8 parity (scroll rail, Control/View, loupe, presets, stats, fullscreen) | Deferred — M8 | Flutter is the primary control client; web remains basic view/tap. Tracked in ROADMAP M8 and called out in USER_GUIDE. |
+| Flutter precision loupe, quality presets, stats, wake lock, background pause/auto-resume, per-device settings | Deferred — M8 remaining | New feature work, not regressions; checklist stays in ROADMAP. |
+| First-connection notification Disconnect/Revoke buttons | Deferred | `pystray` notifications have no action buttons; the tray menu already provides both actions. A Win32 toast library would be a new dependency (needs approval). |
+| Runtime DHCP IP-change cert regeneration | Deferred — Backlog | Cert regenerates on next start; live rotation needs restarting the TLS listener and a re-pair UX. |
+| Hash-pinned lockfile in `server/` | Deferred | Requires network access to generate hashes; dependency bounds are pinned in `pyproject.toml`. Revisit in CI/backlog. |
+| Frames above 1 MiB close with 1009 | Won't fix | Bounded-memory transport guard, documented in PROTOCOL §1. |
+| Touchpad double-tap sends two `n:1` clicks | Won't fix | Produces the same OS double-click without adding a 300 ms single-click delay. |
+| Server files over 400 lines (`ws_server.py`, `messages.py`, `cursor.py`, large tests) | Deferred — refactor | Behaviour-neutral split should be its own commit; the Flutter screen feature was split into `screen_screen.dart`, `screen_controls.dart`, `screen_input.dart`, `screen_pointer.dart`, `screen_viewer.dart` and `screen_system_ui.dart` here. |
+| Android release signing / iOS build | Deferred — release gates | Unsigned debug APK is fine for M8 QA; release signing/iOS need hardware and store decisions. |

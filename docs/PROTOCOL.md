@@ -15,7 +15,9 @@
 - Plain HTTP is never served. TLS is mandatory for all three endpoints.
 - WebSocket URL: `wss://<host>:8765/ws`.
 - **Text frames:** UTF‑8 JSON, exactly one message per frame, **≤ 64 KiB**. Larger → close `4409`.
-- **Binary frames:** registered types below. Maximum binary frame = header + 65,536 B payload.
+- **Binary frames:** registered types below.
+  - `0x01` screen frames: 9-byte header + JPEG payload, **≤ 512 KiB** JPEG (the server lowers quality to fit).
+  - `0x02` file chunks: 17-byte header + payload **≤ 65,536 B**; larger → close `4409`.
 
   | Type byte | Direction | Meaning |
   |---|---|---|
@@ -23,6 +25,7 @@
   | `0x02` | client → server | File chunk (§6.2) |
 
   Unknown binary type → `error: bad_message`; ignore the frame, keep the socket open.
+- **Transport guard:** frames above 1 MiB are closed by the transport with `1009` before application parsing to bound memory per connection.
 - Every JSON message has `"t"` (type). Unknown `"t"` → `error: unknown_type`; **do not disconnect**.
 - `protocol_version = 1`, carried as `"v"` in `hello` and `hello_ok`.
 
@@ -105,7 +108,7 @@ Server → client:
 | 4000 | Idle timeout (15 s no traffic) |
 | 4401 | Auth failed or no `hello` within 5 s |
 | 4402 | Unsupported protocol version |
-| 4409 | Frame too large (text > 64 KiB, binary > header + 65,536 B) |
+| 4409 | Frame too large (text > 64 KiB, `0x02` chunk payload > 65,536 B, `0x01` JPEG > 512 KiB) |
 | 4413 | Rate limit violation after repeated abuse |
 
 ## 4. Text message catalogue
@@ -151,8 +154,8 @@ Client → server:
 {"t":"screen_stop"}
 {"t":"screen_ack","seq":12345}
 ```
-- `screen_start` fields are all *optional* with defaults: `fps` 1–30 (default 15), `quality` 10–100 (default 60), `scale` 0.1–1.0 (default 0.5), `monitor` ≥ 1 (default 1). Out-of-range → `bad_message`.
-- `screen_update`: any subset of the same fields; omitted fields keep their current value. `monitor` change re-emits `screen_info`.
+- `screen_start` fields are all *optional* with defaults: `fps` 1–30 (default 15), `quality` 10–100 (default 60), `scale` 0.1–1.0 (default 0.5), `monitor` ≥ 1 (default 1). Out-of-range field values or a `monitor` above the available count → `bad_message`.
+- `screen_update`: any subset of the same fields; omitted fields keep their current value. `monitor` change re-emits `screen_info`. A `screen_update` with an unavailable `monitor` → `bad_message` and leaves the current stream unchanged.
 - `screen_ack.seq`: last received frame sequence from `0x01` header.
 
 Server → client after start and after any monitor change:
@@ -165,7 +168,7 @@ Server → client after start and after any monitor change:
 - `tap_abs` while not streaming → `error: forbidden`.
 
 Backpressure and adaptation:
-- Skip (never queue) a frame if the socket send buffer is full.
+- Skip (never queue) a frame if the socket send buffer is full (above the transport high-water mark).
 - `lag = last_sent_seq - last_acked_seq`. If `lag > 3`, reduce effective quality by 10 (floor 10) and cap effective fps at 10.
 - If `lag ≤ 1` continuously for 3 s, raise effective quality by 5 (ceiling requested quality) and restore requested fps.
 - `screen_update` resets the adaptation target to the newly requested values.

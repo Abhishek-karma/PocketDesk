@@ -12,6 +12,10 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from pocketdesk.clock import Clock
+from pocketdesk.fs_security import restrict_file
+
+# Persist last_seen at most this often; first use and revocations always save.
+LAST_SEEN_SAVE_INTERVAL_S = 30.0
 
 
 @dataclass(frozen=True)
@@ -20,6 +24,7 @@ class TokenRecord:
     device: str
     created: float
     last_seen: float
+    first_used: bool = False
 
 
 def token_hash(token: str) -> str:
@@ -51,11 +56,14 @@ class TokenStore:
             if not isinstance(key, str) or not isinstance(value, dict):
                 continue
             try:
+                created = float(value["created"])
+                last_seen = float(value["last_seen"])
                 self._records[key] = TokenRecord(
                     hash=key,
                     device=str(value["device"]),
-                    created=float(value["created"]),
-                    last_seen=float(value["last_seen"]),
+                    created=created,
+                    last_seen=last_seen,
+                    first_used=bool(value.get("first_used", last_seen != created)),
                 )
             except (KeyError, TypeError, ValueError):
                 continue
@@ -66,8 +74,7 @@ class TokenStore:
             payload = {key: asdict(record) for key, record in self._records.items()}
             temporary = self._path.with_name(f"{self._path.name}.tmp")
             temporary.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-            if os.name == "posix":
-                temporary.chmod(0o600)
+            restrict_file(temporary)
             os.replace(temporary, self._path)
 
     def issue(self, device: str) -> str:
@@ -88,15 +95,27 @@ class TokenStore:
 
     def verify(self, token: str) -> TokenRecord | None:
         """Return the record for a valid token, updating its last-seen time."""
+        record, _ = self.authenticate(token)
+        return record
+
+    def authenticate(self, token: str) -> tuple[TokenRecord | None, bool]:
+        """Verify a token in one pass; returns ``(record, first_use)``.
+
+        ``first_use`` is true only the first time a token authenticates, so
+        the PC notification is not repeated on every reconnect.
+        """
         digest = token_hash(token)
         with self._lock:
             record = self._records.get(digest)
             if record is None:
-                return None
-            updated = replace(record, last_seen=self._clock.now())
+                return None, False
+            first_use = not record.first_used
+            now = self._clock.now()
+            updated = replace(record, last_seen=now, first_used=True)
             self._records[digest] = updated
-            self._save()
-            return updated
+            if first_use or now - record.last_seen >= LAST_SEEN_SAVE_INTERVAL_S:
+                self._save()
+            return updated, first_use
 
     def revoke(self, token: str) -> bool:
         """Revoke one token by its plaintext value."""

@@ -6,6 +6,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
+from types import SimpleNamespace
 
 import aiohttp
 import pytest
@@ -14,10 +15,16 @@ from aiohttp import ClientSession, WSMsgType
 from pocketdesk.app import PocketDeskServer
 from pocketdesk.config import Settings
 from pocketdesk.input.base import Injectors
-from pocketdesk.protocol.codec import decode_screen_frame
-from pocketdesk.screen.capture import CapturedFrame, RawCapture, ScreenError
+from pocketdesk.protocol.codec import MAX_SCREEN_JPEG_BYTES, decode_screen_frame
+from pocketdesk.screen.capture import (
+    CapturedFrame,
+    MonitorError,
+    RawCapture,
+    ScreenError,
+)
 from pocketdesk.screen.streamer import ScreenSettings, ScreenStreamer
 from pocketdesk.transport.discovery import Discovery
+from pocketdesk.transport.ws_server import screen_send_buffer_size
 
 
 class FakeScreen:
@@ -41,7 +48,7 @@ class FakeScreen:
     def grab(self, monitor: int, with_cursor: bool = True) -> RawCapture:
         self.grab_calls.append((monitor, with_cursor))
         if monitor < 1 or monitor > self.monitors:
-            raise ScreenError("monitor out of range")
+            raise MonitorError("monitor out of range")
         self._tick += 1
         width = 320
         height = 180
@@ -369,7 +376,7 @@ def test_adaptive_quality_drops_and_recovers() -> None:
 
 
 async def test_streamer_rejects_oversized_jpeg() -> None:
-    source = FakeScreen(jpeg=b"x" * 65_537)
+    source = FakeScreen(jpeg=b"x" * (MAX_SCREEN_JPEG_BYTES + 1))
 
     async def noop_info(info: object) -> None:
         return None
@@ -391,6 +398,120 @@ async def test_streamer_rejects_oversized_jpeg() -> None:
     with pytest.raises(ScreenError):
         await streamer.start()
     await streamer.stop()
+
+
+async def test_streamer_accepts_sharp_sized_jpeg() -> None:
+    # Larger than the old 65,536 B chunk cap; must fit the 512 KiB screen cap.
+    jpeg = b"\xff\xd8" + b"x" * 100_000
+    source = FakeScreen(jpeg=jpeg)
+    frames: list[bytes] = []
+
+    async def noop_info(info: object) -> None:
+        return None
+
+    async def send_frame(frame: bytes) -> None:
+        frames.append(frame)
+
+    async def noop_error(code: str, text: str) -> None:
+        return None
+
+    streamer = ScreenStreamer(
+        source,
+        ScreenSettings(quality=80, scale=0.75),
+        noop_info,
+        send_frame,
+        noop_error,
+        lambda rect: None,
+    )
+    try:
+        await streamer.start()
+        assert len(frames) == 1
+        decoded = decode_screen_frame(frames[0])
+        assert decoded is not None
+        assert decoded[3] == jpeg
+    finally:
+        await streamer.stop()
+
+
+async def test_streamer_update_rejects_bad_monitor() -> None:
+    source = FakeScreen(monitors=1)
+    errors: list[tuple[str, str]] = []
+
+    async def noop_info(info: object) -> None:
+        return None
+
+    async def noop_frame(frame: bytes) -> None:
+        return None
+
+    async def send_error(code: str, text: str) -> None:
+        errors.append((code, text))
+
+    streamer = ScreenStreamer(
+        source,
+        ScreenSettings(),
+        noop_info,
+        noop_frame,
+        send_error,
+        lambda rect: None,
+    )
+    try:
+        await streamer.start()
+        applied = await streamer.update(monitor=2)
+        assert applied is False
+        assert errors == [("bad_message", "monitor out of range")]
+        assert streamer.settings_monitor == 1
+    finally:
+        await streamer.stop()
+
+
+def test_screen_send_buffer_size_reads_transport() -> None:
+    class FakeTransport:
+        def get_write_buffer_size(self) -> int:
+            return 1234
+
+    writer = SimpleNamespace(transport=FakeTransport())
+    ws = SimpleNamespace(_writer=writer)
+    assert screen_send_buffer_size(ws) == 1234  # type: ignore[arg-type]
+    assert screen_send_buffer_size(SimpleNamespace(_writer=None)) == 0  # type: ignore[arg-type]
+    assert screen_send_buffer_size(SimpleNamespace()) == 0  # type: ignore[arg-type]
+
+
+async def test_screen_start_out_of_range_monitor_is_bad_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, client: ClientSession
+) -> None:
+    instance = make_server(tmp_path, monkeypatch, FakeScreen(monitors=1))
+    await instance.start()
+    try:
+        token = await pair_token(client, instance)
+        ws, _ = await auth_ws(client, instance, token)
+        await ws.send_str(json.dumps({"t": "screen_start", "monitor": 2}))
+        assert (await receive_reply(ws))["code"] == "bad_message"
+        await ws.close()
+    finally:
+        await instance.stop()
+
+
+async def test_screen_update_bad_monitor_keeps_stream(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, client: ClientSession
+) -> None:
+    source = FakeScreen(monitors=2)
+    instance = make_server(tmp_path, monkeypatch, source)
+    await instance.start()
+    try:
+        token = await pair_token(client, instance)
+        ws, _ = await auth_ws(client, instance, token)
+        await start_stream(ws, monitor=1)
+        await ws.send_str(json.dumps({"t": "screen_update", "monitor": 3}))
+        assert (await receive_reply(ws))["code"] == "bad_message"
+        await ws.send_str(json.dumps({"t": "tap_abs", "x": 0.5, "y": 0.5}))
+        call = await wait_for_call(
+            instance.injectors.mouse.calls,
+            lambda item: item[0] == "tap_abs",
+        )
+        assert call == ("tap_abs", 0.5, 0.5, "left", (0, 0, 320, 180))
+        await ws.close()
+    finally:
+        await instance.stop()
 
 
 async def test_screen_start_stream_info_and_tap_abs(

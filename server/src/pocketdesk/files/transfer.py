@@ -96,13 +96,17 @@ def sanitize_filename(name: str) -> str:
             parts.append(segment)
     name = "_".join(parts)
     name = "".join("_" if char in INVALID_FILENAME_CHARS else char for char in name)
-    name = name.strip(". _")
+    name = name.strip(". ")
     name = re.sub(r"_+", "_", name)
     if not name:
         raise ValueError("empty filename")
 
     stem, extension = _split_extension(name)
-    if stem.rstrip(" .").lower() in RESERVED_NAMES:
+    # Windows reserves CON, PRN, … with or without extensions, including
+    # multi-dot names such as CON.tar.gz where the base before the first dot
+    # is the device name.
+    base = name.split(".", 1)[0].rstrip(" .").lower()
+    if base in RESERVED_NAMES:
         raise ValueError(f"reserved Windows filename: {name}")
 
     if len(name.encode("utf-8")) > 255:
@@ -204,7 +208,7 @@ class FileTransferService:
             raise TransferError("internal", "could not finalize the file") from exc
         path: Path | None = None
         try:
-            for _ in range(10):
+            for _ in range(10_000):
                 candidate = self._final_path(session.name)
                 try:
                     os.link(session.path, candidate)

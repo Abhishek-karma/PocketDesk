@@ -6,6 +6,8 @@ import asyncio
 import logging
 import os
 import sys
+import tempfile
+import threading
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -14,11 +16,17 @@ from typing import Any, Final, cast
 from aiohttp import web
 
 from pocketdesk.auth.pairing import PairingManager
-from pocketdesk.auth.tls import load_or_create, private_addresses, ssl_context
+from pocketdesk.auth.tls import (
+    TLSMaterial,
+    load_or_create,
+    private_addresses,
+    ssl_context,
+)
 from pocketdesk.auth.tokens import TokenRecord, TokenStore
 from pocketdesk.clock import Clock, SystemClock
 from pocketdesk.config import Settings, save_settings
 from pocketdesk.files.transfer import default_received_dir
+from pocketdesk.fs_security import restrict_file
 from pocketdesk.input.base import Injectors
 from pocketdesk.input.factory import build_injectors
 from pocketdesk.network import pick_qr_address
@@ -78,11 +86,13 @@ class PocketDeskServer:
         self.web_dir = web_dir or _default_web_dir()
         self.received_dir = received_dir or default_received_dir()
         self.addresses = private_addresses()
-        self.tls = load_or_create(
-            settings.config_dir, self.addresses, settings.server_name
-        )
+        # TLS material is created in start() only after the network
+        # precondition passes, so a refused start leaves no stray key/cert.
+        self.tls: TLSMaterial | None = None
         self.tokens = TokenStore(settings.config_dir / "tokens.json", self.clock)
         self.pairing = PairingManager(settings, self.clock)
+        self._qr_image: Path | None = None
+        self._qr_cleanup: threading.Timer | None = None
 
         caps = list(BASE_CAPS)
         if self.screen_source is not None:
@@ -121,25 +131,57 @@ class PocketDeskServer:
         return pick_qr_address(self.addresses)
 
     def qr_url(self) -> str:
+        if self.tls is None:
+            raise RuntimeError("TLS material is not initialized")
         return self.pairing.qr_url(self._qr_address(), self.port, self.tls.fingerprint)
 
     def show_qr(self) -> None:
-        """Print the QR and URL; also write a PNG for the tray window."""
+        """Print the pairing URL and QR to the console (never persisted)."""
         url = self.qr_url()
         print(f"\n{url}\n")
         print(qr_ascii(url))
-        image = qr_png(url, self.settings.config_dir / "pairing-qr.png")
-        LOGGER.info("pairing QR written to %s", image.name)
+
+    def _clear_qr_image(self) -> None:
+        timer = self._qr_cleanup
+        self._qr_cleanup = None
+        if timer is not None:
+            timer.cancel()
+        image = self._qr_image
+        self._qr_image = None
+        if image is not None:
+            try:
+                image.unlink(missing_ok=True)
+            except OSError:
+                LOGGER.debug("could not remove the QR image", exc_info=True)
 
     def display_qr(self) -> None:
-        """Show the QR in the console, then open the PNG for the tray action."""
+        """Show the QR in the console and open it for the tray action.
+
+        The PNG lives in the per-user temp directory only while the pairing
+        code is valid, then is deleted (SECURITY.md §1).
+        """
         self.show_qr()
-        image = self.settings.config_dir / "pairing-qr.png"
-        if sys.platform == "win32" and hasattr(os, "startfile"):
-            try:
-                os.startfile(image)
-            except OSError:
-                LOGGER.debug("could not open the QR image", exc_info=True)
+        if sys.platform != "win32" or not hasattr(os, "startfile"):
+            return
+        image = Path(tempfile.gettempdir()) / "PocketDesk" / f"qr-{os.getpid()}.png"
+        try:
+            qr_png(self.qr_url(), image)
+            restrict_file(image)
+        except OSError:
+            LOGGER.warning("could not write the pairing QR image", exc_info=True)
+            return
+        self._clear_qr_image()
+        self._qr_image = image
+        timer = threading.Timer(
+            self.settings.pairing_code_ttl_s + 5, self._clear_qr_image
+        )
+        timer.daemon = True
+        self._qr_cleanup = timer
+        timer.start()
+        try:
+            os.startfile(image)
+        except OSError:
+            LOGGER.debug("could not open the QR image", exc_info=True)
 
     def snapshot(self) -> ServerSnapshot:
         return ServerSnapshot(
@@ -180,7 +222,7 @@ class PocketDeskServer:
         self.allow_system_actions = enabled
         self.settings = replace(self.settings, allow_system_actions=enabled)
         try:
-            save_settings(self.settings)
+            await asyncio.to_thread(save_settings, self.settings)
         except OSError:
             LOGGER.exception("could not save settings")
         await self.ws_server.set_capability("system", enabled)
@@ -229,6 +271,10 @@ class PocketDeskServer:
             raise RuntimeError(
                 "no private LAN interface available; refusing to start (SECURITY.md §6)"
             )
+        if self.tls is None:
+            self.tls = load_or_create(
+                self.settings.config_dir, self.addresses, self.settings.server_name
+            )
         self._loop = asyncio.get_running_loop()
         self.ws_server.attach_loop(self._loop)
         self._stop_event.clear()
@@ -252,6 +298,7 @@ class PocketDeskServer:
         self.show_qr()
 
     async def stop(self) -> None:
+        self._clear_qr_image()
         if self.discovery is not None:
             await asyncio.to_thread(self.discovery.stop)
         await self.runner.cleanup()

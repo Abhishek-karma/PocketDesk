@@ -47,9 +47,9 @@ pause/resume, panic (disconnect all) and quit.
    pins the fingerprint before requesting a token.
 3. **Manual fallback:** if the camera cannot scan, open Manual and enter the PC
    address, port, 6-digit code and the full 64-character fingerprint.
-4. **Phone browser:** open the QR's URL, compare the certificate fingerprint
-   shown by the browser with the one on the PC, tick "I verified this
-   fingerprint", then enter the pairing code.
+4. **Phone browser:** open the QR's URL (the pairing code is carried in the
+   link), compare the certificate fingerprint shown by the browser with the
+   one on the PC, then tick "I verified this fingerprint".
 
 ![Manual pairing](screenshots/manual.png)
 
@@ -58,6 +58,12 @@ that device's IP for five minutes. The token is stored in the app's secure
 storage and is remembered across launches.
 
 ## Controls
+
+The Flutter app provides the full controls below (including the M8 scroll rail
+and screen Control/View tools). The browser client covers pairing, touchpad,
+keyboard, basic screen view/tap, media and file upload; the M8 scroll rail,
+screen Control/View/Keys toolbar and landscape fullscreen are currently
+Flutter-only.
 
 ### Touchpad
 
@@ -91,8 +97,13 @@ mode:
   on the PC. Scroll up/down and Left/Middle/Right toolbar buttons work at the
   current PC cursor.
 - **View:** pan and pinch the image locally without sending PC input.
-- Toggle **Keys** for quick special keys and sticky Ctrl/Alt/Shift/Win.
-- Use the rotate button to switch to landscape/fullscreen while sharing.
+- Toggle **Keys** to open a phone text field above a single scrollable row of
+  quick keys (Esc, Tab, Enter, Bksp, arrows) and sticky Ctrl/Alt/Shift/Win.
+  Tap the field to raise the phone keyboard; typed text is sent to the PC in
+  order, and the row's keys stay in the same paced queue.
+- Use the rotate button to switch to landscape fullscreen while sharing; the
+  app bars, navigation bar and system bars hide until you rotate back or press
+  Back.
 - Pinch zooms locally; **fit screen** resets the zoom. Stop sharing when
   finished. Secure/UAC desktops cannot be captured or clicked by design.
 
@@ -170,9 +181,9 @@ five attempts failed, wait five minutes for the IP lockout to clear.
 ### Screen view is black or slow
 
 Windows secure desktops (UAC prompts, the login screen, some full-screen
-protected video) cannot be captured. Lower `fps`, `quality` or `scale` from the
-Screen screen if the PC struggles; capture cost is mostly JPEG encoding. On
-multi-monitor PCs, select the correct monitor.
+protected video) cannot be captured. Capture cost is mostly JPEG encoding; on
+a slow PC lower the requested `fps`, `quality` or `scale` (quality presets are
+planned M8 work). On multi-monitor PCs, select the correct monitor.
 
 ### Keyboard or mouse does nothing
 

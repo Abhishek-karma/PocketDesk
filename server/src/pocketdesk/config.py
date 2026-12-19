@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
 import os
@@ -60,6 +61,8 @@ class Settings:
             raise ValueError("port must be between 0 and 65535")
         if self.max_file_size_bytes < 0:
             raise ValueError("max_file_size_bytes must be non-negative")
+        if self.max_concurrent_transfers < 1:
+            raise ValueError("max_concurrent_transfers must be at least 1")
         if self.log_level.upper() not in VALID_LEVELS:
             raise ValueError(f"invalid log_level: {self.log_level!r}")
         if not self.server_name.strip():
@@ -72,6 +75,17 @@ class Settings:
             raise ValueError("ip_lockout_minutes must be non-negative")
         if self.pairing_global_rate_per_min < 1:
             raise ValueError("pairing_global_rate_per_min must be at least 1")
+        try:
+            bind = ipaddress.ip_address(self.bind_address)
+        except ValueError as exc:
+            raise ValueError(f"invalid bind_address: {self.bind_address!r}") from exc
+        if not (
+            bind.is_unspecified
+            or bind.is_loopback
+            or bind.is_private
+            or bind.is_link_local
+        ):
+            raise ValueError("bind_address must be private, loopback or unspecified")
 
     @property
     def config_path(self) -> Path:

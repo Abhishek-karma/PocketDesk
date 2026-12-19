@@ -23,6 +23,14 @@ LOGGER = logging.getLogger("pocketdesk.screen.capture")
 class ScreenError(Exception):
     """The requested monitor/frame cannot be produced right now."""
 
+    code = "not_available"
+
+
+class MonitorError(ScreenError):
+    """The requested monitor does not exist (protocol ``bad_message``)."""
+
+    code = "bad_message"
+
 
 class SecureDesktopError(ScreenError):
     """The lock screen / UAC secure desktop cannot be captured."""
@@ -71,7 +79,6 @@ class MssScreen:
     def __init__(self, cursor_provider: CursorProvider | None = None) -> None:
         self._local = threading.local()
         self._cursor_provider = cursor_provider or WindowsCursorProvider()
-        self._encode_buffer = io.BytesIO()
         enable_dpi_awareness()
 
     def _handle(self) -> object:
@@ -95,7 +102,7 @@ class MssScreen:
         handle = self._handle()
         monitors = handle.monitors  # type: ignore[attr-defined]
         if monitor < 1 or monitor >= len(monitors):
-            raise ScreenError("monitor out of range")
+            raise MonitorError("monitor out of range")
         if platform.system() == "Windows" and is_secure_desktop():
             raise SecureDesktopError("screen is locked or on a secure desktop")
         info = monitors[monitor]
@@ -159,9 +166,8 @@ class MssScreen:
                 Image.Resampling.BOX if scale <= 0.5 else Image.Resampling.BILINEAR
             )
             image = image.resize((width, height), resampling)
-        buffer = self._encode_buffer
-        buffer.seek(0)
-        buffer.truncate(0)
+        # Per-call buffer: concurrent streamers share one source across threads.
+        buffer = io.BytesIO()
         image.save(
             buffer,
             format="JPEG",
