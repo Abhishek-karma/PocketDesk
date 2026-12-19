@@ -66,6 +66,8 @@ storage and is remembered across launches.
 - One finger drag moves the pointer; tap clicks; double-tap double-clicks.
 - Touch and hold, then drag, holds the left button down.
 - Two fingers scroll; a two-finger tap is a right click; pinch zooms.
+- Drag the vertical **scroll rail** on the right edge to scroll precisely; it
+  never moves the PC cursor. A quick flick adds decaying momentum.
 - Left/Middle/Right buttons click without tapping the pad.
 - Sensitivity, scroll speed, natural scrolling and haptics are in Settings.
 
@@ -82,9 +84,17 @@ and shortcuts are sent as key events.
 
 ![Screen view](screenshots/screen.png)
 
-Open Screen → **Share screen**. Choose a monitor, tap the image to click at that
-point, long-press for a right click, and pinch to zoom locally. Stop sharing when
-finished. Secure/UAC desktops cannot be captured or clicked by design.
+Open Screen → **Share screen**. Choose a monitor and a **Control** or **View**
+mode:
+
+- **Control:** tap = left click, long-press = right click, drag = press and drag
+  on the PC. Scroll up/down and Left/Middle/Right toolbar buttons work at the
+  current PC cursor.
+- **View:** pan and pinch the image locally without sending PC input.
+- Toggle **Keys** for quick special keys and sticky Ctrl/Alt/Shift/Win.
+- Use the rotate button to switch to landscape/fullscreen while sharing.
+- Pinch zooms locally; **fit screen** resets the zoom. Stop sharing when
+  finished. Secure/UAC desktops cannot be captured or clicked by design.
 
 ### Media and presentations
 

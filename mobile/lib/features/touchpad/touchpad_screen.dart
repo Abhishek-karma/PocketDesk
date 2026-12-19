@@ -26,9 +26,24 @@ class TouchpadScreen extends StatelessWidget {
         child: Column(
           children: [
             Expanded(
-              child: _TouchpadSurface(
-                client: client,
-                settings: settings,
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: _TouchpadSurface(
+                      client: client,
+                      settings: settings,
+                    ),
+                  ),
+                  Positioned(
+                    top: 12,
+                    bottom: 12,
+                    right: 4,
+                    child: ScrollRail(
+                      client: client,
+                      settings: settings,
+                    ),
+                  ),
+                ],
               ),
             ),
             const SizedBox(height: 8),
@@ -57,13 +72,10 @@ class TouchpadScreen extends StatelessWidget {
             ),
             const SizedBox(height: 6),
             Text(
-              'Drag to move · tap to click · two fingers to scroll/pinch',
+              'Drag to move · tap to click · two fingers to scroll/pinch · '
+              'drag right rail to scroll',
               style: Theme.of(context).textTheme.labelSmall,
-            ),
-            const SizedBox(height: 8),
-            ScrollRail(
-              client: client,
-              settings: settings,
+              textAlign: TextAlign.center,
             ),
           ],
         ),
