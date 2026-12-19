@@ -20,6 +20,7 @@ class HomeShell extends ConsumerStatefulWidget {
 
 class _HomeShellState extends ConsumerState<HomeShell> {
   int _index = 0;
+  bool _screenFullscreen = false;
 
   @override
   Widget build(BuildContext context) {
@@ -34,6 +35,13 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         client: client,
         available: state.caps.contains('screen'),
         connected: connected,
+        onFullscreenChanged: (fullscreen) {
+          if (_screenFullscreen == fullscreen) return;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            setState(() => _screenFullscreen = fullscreen);
+          });
+        },
       ),
       MediaScreen(client: client, caps: state.caps),
       FilesScreen(
@@ -54,42 +62,44 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     };
 
     return Scaffold(
-      appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              state.serverName.isEmpty
-                  ? (state.credentials?.host ?? 'PocketDesk')
-                  : state.serverName,
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            Text(statusText, style: Theme.of(context).textTheme.labelSmall),
-          ],
-        ),
-        actions: [
-          if (state.rttMs != null)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Center(
-                child: Chip(
-                  visualDensity: VisualDensity.compact,
-                  label: Text('${state.rttMs} ms'),
-                ),
+      appBar: _screenFullscreen
+          ? null
+          : AppBar(
+              title: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    state.serverName.isEmpty
+                        ? (state.credentials?.host ?? 'PocketDesk')
+                        : state.serverName,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  Text(statusText, style: Theme.of(context).textTheme.labelSmall),
+                ],
               ),
+              actions: [
+                if (state.rttMs != null)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Center(
+                      child: Chip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text('${state.rttMs} ms'),
+                      ),
+                    ),
+                  ),
+                IconButton(
+                  tooltip: 'Reconnect',
+                  onPressed: state.status == LinkStatus.connected
+                      ? null
+                      : () => ref.read(connectionProvider.notifier).retry(),
+                  icon: const Icon(Icons.refresh),
+                ),
+              ],
             ),
-          IconButton(
-            tooltip: 'Reconnect',
-            onPressed: state.status == LinkStatus.connected
-                ? null
-                : () => ref.read(connectionProvider.notifier).retry(),
-            icon: const Icon(Icons.refresh),
-          ),
-        ],
-      ),
       body: Column(
         children: [
-          if (state.status != LinkStatus.connected)
+          if (!_screenFullscreen && state.status != LinkStatus.connected)
             MaterialBanner(
               content: Text(
                 state.error ??
@@ -110,36 +120,39 @@ class _HomeShellState extends ConsumerState<HomeShell> {
           ),
         ],
       ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _index,
-        onDestinationSelected: (index) => setState(() => _index = index),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.touch_app),
-            label: 'Touchpad',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.keyboard),
-            label: 'Keyboard',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.monitor),
-            label: 'Screen',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.play_circle_outline),
-            label: 'Media',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.upload_file),
-            label: 'Files',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.settings),
-            label: 'Settings',
-          ),
-        ],
-      ),
+      bottomNavigationBar: _screenFullscreen
+          ? null
+          : NavigationBar(
+              selectedIndex: _index,
+              onDestinationSelected: (index) =>
+                  setState(() => _index = index),
+              destinations: const [
+                NavigationDestination(
+                  icon: Icon(Icons.touch_app),
+                  label: 'Touchpad',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.keyboard),
+                  label: 'Keyboard',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.monitor),
+                  label: 'Screen',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.play_circle_outline),
+                  label: 'Media',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.upload_file),
+                  label: 'Files',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.settings),
+                  label: 'Settings',
+                ),
+              ],
+            ),
     );
   }
 }

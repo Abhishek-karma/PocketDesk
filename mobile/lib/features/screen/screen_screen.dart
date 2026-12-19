@@ -13,11 +13,13 @@ class ScreenScreen extends StatefulWidget {
     required this.client,
     required this.available,
     this.connected = true,
+    this.onFullscreenChanged,
   });
 
   final DeskClient? client;
   final bool available;
   final bool connected;
+  final ValueChanged<bool>? onFullscreenChanged;
 
   @override
   State<ScreenScreen> createState() => _ScreenScreenState();
@@ -39,6 +41,8 @@ class _ScreenScreenState extends State<ScreenScreen> {
   StreamSubscription<ScreenInfo>? _infoSubscription;
   StreamSubscription<Map<String, dynamic>>? _errorSubscription;
   final TransformationController _transform = TransformationController();
+  final TextEditingController _textController = TextEditingController();
+  final FocusNode _textFocus = FocusNode();
   Uint8List? _jpeg;
   ScreenInfo? _info;
   int _monitor = 1;
@@ -47,6 +51,8 @@ class _ScreenScreenState extends State<ScreenScreen> {
   bool _showKeys = false;
   bool _landscape = false;
   String _statusMessage = '';
+  String _sentText = '';
+  bool _resettingText = false;
   final Set<String> _stickyKeys = {};
 
   // Raw pointer state for Control mode drag/tap/long-press.
@@ -65,6 +71,7 @@ class _ScreenScreenState extends State<ScreenScreen> {
   @override
   void initState() {
     super.initState();
+    _textController.addListener(_onTextChanged);
     _attach(widget.client);
   }
 
@@ -77,6 +84,11 @@ class _ScreenScreenState extends State<ScreenScreen> {
     if (clientChanged) {
       _attach(widget.client);
     }
+    if ((connectionChanged || availabilityChanged) && _landscape) {
+      _landscape = false;
+      widget.onFullscreenChanged?.call(false);
+      _restoreSystemUi();
+    }
     if (clientChanged || connectionChanged || availabilityChanged) {
       _cancelPointer();
       _resetStreamState(clearInfo: clientChanged || !widget.connected);
@@ -85,12 +97,17 @@ class _ScreenScreenState extends State<ScreenScreen> {
 
   @override
   void dispose() {
+    _textController.removeListener(_onTextChanged);
+    _textController.dispose();
+    _textFocus.dispose();
     _cancelPointer();
     _longTimer?.cancel();
     unawaited(_framesSubscription?.cancel());
     unawaited(_infoSubscription?.cancel());
     unawaited(_errorSubscription?.cancel());
     if (_active) widget.client?.send({'t': 'screen_stop'});
+    if (_landscape) widget.onFullscreenChanged?.call(false);
+    _landscape = false;
     _restoreSystemUi();
     _transform.dispose();
     super.dispose();
@@ -106,6 +123,7 @@ class _ScreenScreenState extends State<ScreenScreen> {
   Future<void> _toggleLandscape() async {
     final next = !_landscape;
     setState(() => _landscape = next);
+    widget.onFullscreenChanged?.call(next);
     if (next) {
       await SystemChrome.setPreferredOrientations(const [
         DeviceOrientation.landscapeLeft,
@@ -120,7 +138,48 @@ class _ScreenScreenState extends State<ScreenScreen> {
     }
   }
 
+  void _onTextChanged() {
+    if (_resettingText) return;
+    if (!_textController.value.composing.isCollapsed) return;
+    _syncTextFromField();
+  }
+
+  void _syncTextFromField() {
+    if (!_canControl) return;
+    final next = _textController.text;
+    if (next == _sentText) return;
+    final previous = _sentText.runes.toList();
+    final current = next.runes.toList();
+    var prefix = 0;
+    while (prefix < previous.length &&
+        prefix < current.length &&
+        previous[prefix] == current[prefix]) {
+      prefix += 1;
+    }
+    _sentText = next;
+    for (var index = 0; index < previous.length - prefix; index += 1) {
+      widget.client?.send({'t': 'key', 'k': 'backspace', 'a': 'press'});
+    }
+    final added = current.sublist(prefix);
+    for (var start = 0; start < added.length; start += 256) {
+      final end = (start + 256).clamp(0, added.length).toInt();
+      widget.client?.send({
+        't': 'text',
+        's': String.fromCharCodes(added.sublist(start, end)),
+      });
+    }
+  }
+
+  void _resetTextInput() {
+    _resettingText = true;
+    _sentText = '';
+    _textController.clear();
+    _resettingText = false;
+    _textFocus.unfocus();
+  }
+
   void _resetStreamState({bool clearInfo = false}) {
+    _resetTextInput();
     _active = false;
     _jpeg = null;
     _statusMessage = '';
@@ -192,6 +251,7 @@ class _ScreenScreenState extends State<ScreenScreen> {
 
   void _stop() {
     _cancelPointer();
+    _resetTextInput();
     if (_active) widget.client?.send({'t': 'screen_stop'});
     setState(() {
       _active = false;
@@ -421,7 +481,16 @@ class _ScreenScreenState extends State<ScreenScreen> {
         FilterChip(
           label: const Text('Keys'),
           selected: _showKeys,
-          onSelected: (value) => setState(() => _showKeys = value),
+          onSelected: (value) {
+            setState(() => _showKeys = value);
+            if (value) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted) _textFocus.requestFocus();
+              });
+            } else {
+              _textFocus.unfocus();
+            }
+          },
         ),
         if (info != null)
           Text(
@@ -464,33 +533,58 @@ class _ScreenScreenState extends State<ScreenScreen> {
             ),
           ],
         ),
-        if (_showKeys)
-          Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Wrap(
-              spacing: 4,
-              runSpacing: 4,
-              alignment: WrapAlignment.center,
+        if (_showKeys) ...[
+          const SizedBox(height: 6),
+          TextField(
+            controller: _textController,
+            focusNode: _textFocus,
+            enabled: _canControl,
+            maxLines: 1,
+            textInputAction: TextInputAction.send,
+            onSubmitted: (_) {
+              if (_canControl) {
+                widget.client?.send({'t': 'key', 'k': 'enter', 'a': 'press'});
+              }
+            },
+            decoration: const InputDecoration(
+              hintText: 'Tap to open phone keyboard',
+              prefixIcon: Icon(Icons.keyboard, size: 20),
+              isDense: true,
+              border: OutlineInputBorder(),
+              contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+            ),
+          ),
+          const SizedBox(height: 4),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
               children: [
                 for (final key in _quickKeys)
-                  OutlinedButton(
-                    style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      minimumSize: const Size(0, 34),
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  Padding(
+                    padding: const EdgeInsets.only(right: 4),
+                    child: OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        minimumSize: const Size(0, 34),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      onPressed: _canControl ? () => _sendKey(key) : null,
+                      child: Text(key == 'backspace' ? 'Bksp' : key),
                     ),
-                    onPressed: _canControl ? () => _sendKey(key) : null,
-                    child: Text(key == 'backspace' ? 'Bksp' : key),
                   ),
                 for (final mod in const ['ctrl', 'alt', 'shift', 'win'])
-                  FilterChip(
-                    label: Text(mod),
-                    selected: _stickyKeys.contains(mod),
-                    onSelected: (_) => _toggleSticky(mod),
+                  Padding(
+                    padding: const EdgeInsets.only(right: 4),
+                    child: FilterChip(
+                      label: Text(mod),
+                      selected: _stickyKeys.contains(mod),
+                      onSelected: (_) => _toggleSticky(mod),
+                    ),
                   ),
               ],
             ),
           ),
+        ],
       ],
     );
   }
@@ -514,74 +608,80 @@ class _ScreenScreenState extends State<ScreenScreen> {
                 ? 'Tap = click · drag = select/move · long-press = right click'
                 : 'View mode: pan/pinch the image only')
             : 'Screen is not being shared';
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.all(8),
-        child: Column(
-          children: [
-            _toolbar(context, info),
-            const SizedBox(height: 6),
-            Expanded(
-              child: Container(
-                decoration: BoxDecoration(
-                  color: Colors.black,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: InteractiveViewer(
-                  transformationController: _transform,
-                  minScale: 1,
-                  maxScale: 4,
-                  panEnabled: !_controlMode,
-                  scaleEnabled: true,
-                  child: Center(
-                    child: AspectRatio(
-                      aspectRatio: aspect,
-                      child: LayoutBuilder(
-                        builder: (context, constraints) {
-                          final size = constraints.biggest;
-                          _canvasSize = size;
-                          return Listener(
-                            behavior: HitTestBehavior.opaque,
-                            onPointerDown: (event) =>
-                                _onPointerDown(event, size),
-                            onPointerMove: (event) =>
-                                _onPointerMove(event, size),
-                            onPointerUp: (event) => _onPointerUp(event, size),
-                            onPointerCancel: _onPointerCancel,
-                            child: _jpeg == null
-                                ? const Center(
-                                    child: Text(
-                                      'Press Share screen',
-                                      style:
-                                          TextStyle(color: Colors.white70),
+    return PopScope(
+      canPop: !_landscape,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop && _landscape) unawaited(_toggleLandscape());
+      },
+      child: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(8),
+          child: Column(
+            children: [
+              _toolbar(context, info),
+              const SizedBox(height: 6),
+              Expanded(
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: Colors.black,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: InteractiveViewer(
+                    transformationController: _transform,
+                    minScale: 1,
+                    maxScale: 4,
+                    panEnabled: !_controlMode,
+                    scaleEnabled: true,
+                    child: Center(
+                      child: AspectRatio(
+                        aspectRatio: aspect,
+                        child: LayoutBuilder(
+                          builder: (context, constraints) {
+                            final size = constraints.biggest;
+                            _canvasSize = size;
+                            return Listener(
+                              behavior: HitTestBehavior.opaque,
+                              onPointerDown: (event) =>
+                                  _onPointerDown(event, size),
+                              onPointerMove: (event) =>
+                                  _onPointerMove(event, size),
+                              onPointerUp: (event) => _onPointerUp(event, size),
+                              onPointerCancel: _onPointerCancel,
+                              child: _jpeg == null
+                                  ? const Center(
+                                      child: Text(
+                                        'Press Share screen',
+                                        style:
+                                            TextStyle(color: Colors.white70),
+                                      ),
+                                    )
+                                  : ClipRect(
+                                      child: Image.memory(
+                                        _jpeg!,
+                                        fit: BoxFit.contain,
+                                        gaplessPlayback: true,
+                                        filterQuality: FilterQuality.low,
+                                      ),
                                     ),
-                                  )
-                                : ClipRect(
-                                    child: Image.memory(
-                                      _jpeg!,
-                                      fit: BoxFit.contain,
-                                      gaplessPlayback: true,
-                                      filterQuality: FilterQuality.low,
-                                    ),
-                                  ),
-                          );
-                        },
+                            );
+                          },
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              status,
-              style: Theme.of(context).textTheme.labelSmall,
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 6),
-            _controlBar(context),
-          ],
+              const SizedBox(height: 4),
+              Text(
+                status,
+                style: Theme.of(context).textTheme.labelSmall,
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 6),
+              _controlBar(context),
+            ],
+          ),
         ),
       ),
     );
