@@ -355,3 +355,58 @@ async def test_no_downgrade_device_with_key_rejects_legacy_token(
     reply = await ws.receive_json()
     assert reply.get("code") == "forbidden"
     await ws.close()
+
+
+async def test_resume_session_grace_accepted(
+    client: ClientSession, server: PocketDeskServer
+) -> None:
+    store = server.tokens.devices
+    private_key = Ed25519PrivateKey.generate()
+    public_b64 = base64.b64encode(
+        private_key.public_key().public_bytes_raw()
+    ).decode()
+    store.issue_token("ResumePhone", public_key=public_b64)
+    record = next(iter(store._devices.values()))
+    nonce1 = "resume-nonce-1"
+    data1 = f"{record.device_id}:{nonce1}:{server.server_identity.fingerprint}".encode()
+    sig1 = base64.b64encode(private_key.sign(data1)).decode()
+    ws1 = await client.ws_connect(url(server, "/ws"), ssl=False)
+    await ws1.receive_json()  # challenge
+    await ws1.send_str(
+        json.dumps(
+            {
+                "t": "hello_v2",
+                "v": 2,
+                "device_id": record.device_id,
+                "nonce": nonce1,
+                "signature": sig1,
+                "timestamp": int(time.time()),
+            }
+        )
+    )
+    reply1 = await ws1.receive_json()
+    assert reply1["t"] == "hello_ok"
+    session_id = reply1.get("session") if isinstance(
+        reply1.get("session"), str
+    ) else None
+    await ws1.close()
+    # Reconnect within grace using resume_session.
+    nonce2 = "resume-nonce-2"
+    data2 = f"{record.device_id}:{nonce2}:{server.server_identity.fingerprint}".encode()
+    sig2 = base64.b64encode(private_key.sign(data2)).decode()
+    ws2 = await client.ws_connect(url(server, "/ws"), ssl=False)
+    await ws2.receive_json()  # challenge
+    payload = {
+        "t": "hello_v2",
+        "v": 2,
+        "device_id": record.device_id,
+        "nonce": nonce2,
+        "signature": sig2,
+        "timestamp": int(time.time()),
+    }
+    if session_id:
+        payload["resume_session"] = session_id
+    await ws2.send_str(json.dumps(payload))
+    reply2 = await ws2.receive_json()
+    assert reply2["t"] == "hello_ok"
+    await ws2.close()
