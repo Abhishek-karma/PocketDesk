@@ -13,6 +13,7 @@ from pydantic import BaseModel
 
 from pocketdesk.auth.tokens import TokenStore
 from pocketdesk.clock import Clock
+from pocketdesk.desktop import active_desktop_available
 from pocketdesk.files.transfer import FileTransferService
 from pocketdesk.input.coalesce import MoveAccumulator
 from pocketdesk.network import is_lan_address
@@ -116,6 +117,7 @@ class WebSocketServer:
         self.hello_timeout = hello_timeout
         self.idle_timeout = idle_timeout
         self._single_controller = bool(single_controller)
+        self._desktop_available = active_desktop_available()
         self.paused = False
         self.on_first_connection: Callable[[str], None] | None = None
         self._registry = SessionRegistry(clock)
@@ -149,6 +151,36 @@ class WebSocketServer:
         arbiter = getattr(self, "_arbiter", None)
         if arbiter is not None:
             arbiter.single_controller = bool(value)
+
+    @property
+    def desktop_available(self) -> bool:
+        return self._desktop_available
+
+    async def refresh_desktop(self) -> bool:
+        """Recompute desktop availability and broadcast caps if it changed."""
+        available = active_desktop_available()
+        if available == self._desktop_available:
+            return self._desktop_available
+        self._desktop_available = available
+        new_caps: list[str] = []
+        if available:
+            new_caps.extend(["mouse", "keyboard", "media"])
+            if self.screen_source is not None:
+                new_caps.append("screen")
+            if self.settings.allow_system_actions:
+                new_caps.append("system")
+        new_caps.append("files")
+        seen: set[str] = set()
+        deduped: list[str] = []
+        for cap in new_caps:
+            if cap not in seen:
+                seen.add(cap)
+                deduped.append(cap)
+        new_caps = deduped
+        if new_caps != self._capabilities:
+            self._capabilities = new_caps
+            await self.broadcast_caps()
+        return self._desktop_available
 
     def attach_loop(self, loop: asyncio.AbstractEventLoop) -> None:
         self._loop = loop
@@ -408,6 +440,11 @@ class WebSocketServer:
         if isinstance(message, ControlRequest):
             await self._control_request(session)
             return
+        if not self._desktop_available and self._is_desktop_message(message):
+            await session.ws.send_str(
+                encode_message(error("not_available", "no active desktop"))
+            )
+            return
         # Enforce per-device permissions before any feature handling.
         required = self._required_permission(message)
         if required is not None:
@@ -509,6 +546,53 @@ class WebSocketServer:
                 Media,
                 Present,
                 System,
+            ),
+        )
+
+    @staticmethod
+    def _is_desktop_message(message: BaseModel) -> bool:
+        from pocketdesk.protocol.messages import (
+            Click,
+            Down,
+            Hotkey,
+            Key,
+            Media,
+            Move,
+            PointerAbs,
+            Present,
+            ScreenAck,
+            ScreenStart,
+            ScreenStop,
+            ScreenUpdate,
+            Scroll,
+            System,
+            TapAbs,
+            Text,
+            Up,
+            Zoom,
+        )
+
+        return isinstance(
+            message,
+            (
+                Move,
+                Click,
+                Down,
+                Up,
+                Scroll,
+                Zoom,
+                TapAbs,
+                PointerAbs,
+                Text,
+                Key,
+                Hotkey,
+                Media,
+                Present,
+                System,
+                ScreenStart,
+                ScreenUpdate,
+                ScreenStop,
+                ScreenAck,
             ),
         )
 

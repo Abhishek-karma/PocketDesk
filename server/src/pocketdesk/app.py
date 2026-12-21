@@ -94,11 +94,25 @@ class PocketDeskServer:
         self._qr_image: Path | None = None
         self._qr_cleanup: threading.Timer | None = None
 
-        caps = list(BASE_CAPS)
-        if self.screen_source is not None:
-            caps.append("screen")
-        if self.allow_system_actions:
-            caps.append("system")
+        from pocketdesk.desktop import active_desktop_available
+
+        desktop_available = active_desktop_available()
+        caps: list[str] = []
+        if desktop_available:
+            caps.extend(BASE_CAPS)
+            if self.screen_source is not None:
+                caps.append("screen")
+            if self.allow_system_actions:
+                caps.append("system")
+        caps.append("files")
+        # De-duplicate while preserving order.
+        seen: set[str] = set()
+        deduped: list[str] = []
+        for cap in caps:
+            if cap not in seen:
+                seen.add(cap)
+                deduped.append(cap)
+        caps = deduped
         self.ws_server = WebSocketServer(
             settings,
             self.tokens,

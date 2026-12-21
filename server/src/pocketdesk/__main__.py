@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import ctypes
 import logging
 import sys
@@ -15,6 +16,12 @@ from pocketdesk.input.hotkeys import PynputHotkeyListener
 from pocketdesk.ui.tray import Tray, TrayActions
 
 LOGGER = logging.getLogger("pocketdesk")
+
+
+async def _monitor_desktop(server: PocketDeskServer) -> None:
+    while True:
+        await server.ws_server.refresh_desktop()
+        await asyncio.sleep(2.0)
 
 
 async def run(settings: Settings) -> None:
@@ -36,6 +43,7 @@ async def run(settings: Settings) -> None:
     server.set_notifier(tray.notify)
     server.set_file_notifier(tray.notify_file)
     tray.start()
+    desktop_task = asyncio.create_task(_monitor_desktop(server))
     hotkey: PynputHotkeyListener | None = None
     try:
         hotkey = PynputHotkeyListener(settings.panic_hotkey, server.request_panic)
@@ -47,6 +55,9 @@ async def run(settings: Settings) -> None:
     except asyncio.CancelledError:
         pass
     finally:
+        desktop_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await desktop_task
         if hotkey is not None:
             hotkey.stop()
         tray.stop()
