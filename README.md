@@ -80,10 +80,16 @@ See `docs/ARCHITECTURE.md`. Documentation lives in `docs/`.
 |---|---|
 | `AGENTS.md` | Rules for the coding agent |
 | `docs/ARCHITECTURE.md` | Components, stack, folders, configuration |
-| `docs/PROTOCOL.md` | Wire protocol — **source of truth** |
-| `docs/SECURITY.md` | Threat model and mandatory requirements |
+| `docs/ARCHITECTURE-REMOTE.md` | Next-phase design: modular architecture, internet transport, attended/unattended access, migration, acceptance criteria |
+| `docs/AUDIT.md` | Repository audit: reusable parts, weaknesses, risks and open questions |
+| `docs/PROTOCOL.md` | Wire protocol v1 — **source of truth** for LAN |
+| `docs/PROTOCOL-V2.md` | Draft v2 protocol: device keys, sessions, permissions, relay |
+| `docs/SECURITY.md` | v1 mandatory security requirements |
+| `docs/THREAT-MODEL.md` | Threats and mandatory tests for internet, relay and unattended access |
 | `docs/FEATURES.md` | Feature specs + acceptance criteria |
-| `docs/ROADMAP.md` | Milestones and task checklist |
+| `docs/ROADMAP.md` | v1 milestones and task checklist |
+| `docs/ROADMAP-REMOTE.md` | Next-phase phased roadmap (R0–R11) |
+| `docs/adr/` | Architecture decision records for the next phase (0001–0008) |
 | `docs/TESTING.md` | Test strategy and manual checklist |
 | `docs/QA-BUG-TRACKER.md` | QA bug log, severity/status rules and M8 QA checklist |
 | `docs/M8-PLAN.md` | Milestone 8 design input (F8–F10 precision control) |

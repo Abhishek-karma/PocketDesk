@@ -1,0 +1,134 @@
+# Next-phase roadmap — LAN + internet remote access
+
+Work top to bottom. Do not start a milestone until the previous milestone's
+exit criteria pass. Tick a box in the same commit as the work. Update
+`docs/PROTOCOL-V2.md` or `docs/PROTOCOL.md` before code when a wire message
+changes. Every milestone must keep the current LAN v1 path working.
+
+Design inputs: `docs/AUDIT.md`, `docs/ARCHITECTURE-REMOTE.md`,
+`docs/PROTOCOL-V2.md`, `docs/THREAT-MODEL.md`, `docs/adr/`.
+
+## Milestone R0 — Baseline guards (no behaviour change)
+- [ ] Add a Flutter CI job (`flutter analyze`, `flutter test`) and a Windows job (`pytest` on Windows, at least protocol/auth/WS/files).
+- [ ] Add `node --check` already present; keep web asset whitelist in sync.
+- [ ] Tag a v1 regression checklist/run: pair (QR + manual), hello/caps, ping, touchpad/keyboard, screen start/frame/ack/stop, file upload + checksum, revoke, panic, close codes.
+- [ ] Remove unused `pyautogui` dependency only after confirming nothing imports it; record the result.
+**Exit:** CI runs both clients; v1 regression suite is green and documented.
+
+## Milestone R1 — Behaviour-neutral server split
+- [ ] Split `transport/ws_server.py` into transport, session, input, screen and file handlers with no wire/logic change.
+- [ ] Introduce a `Session` object holding per-connection auth, permissions placeholder, screen state, file state and held input.
+- [ ] Split `protocol/messages.py` only if needed to stay under the 400-line rule; add golden tests first.
+**Exit:** all existing server tests pass unchanged; no protocol diff; file sizes under limit.
+
+## Milestone R2 — Device records and migration
+- [ ] Replace the token-only store with a device record: `device_id`, name, token hash (legacy marker), public key (nullable), permissions, trust state (`trusted_attended` for migrated LAN devices), created/last-seen.
+- [ ] Read existing `tokens.json` and migrate atomically and idempotently; keep v1 token auth working.
+- [ ] Add tests for migration, rollback (old file still readable), revoke and throttled last-seen writes.
+**Exit:** existing paired phones still connect with v1; store migration is tested; no secrets in logs.
+
+## Milestone R3 — Permissions, controller role, input arbiter
+- [ ] Enforce per-device permissions in dispatch; default least privilege (`system` off, `unattended` off).
+- [ ] Add single-controller rule behind a flag (default off for LAN v1), `control_request`/`control_granted`/`control_denied`.
+- [ ] Add `InputArbiter`: session ownership, global held-state, release-all on session close/revoke/pause/agent error; flush release on client disconnect.
+- [ ] Fix Flutter touchpad stale `_down` on connection loss; test it.
+**Exit:** permission denial tests, controller conflict test, release-on-drop test pass; v1 LAN behaviour unchanged with flag off.
+
+## Milestone R4 — Windows service + interactive agent
+- [ ] Service owns settings, device records, policy, LAN listener and (later) relay links; runs in background session.
+- [ ] Interactive agent owns screen capture, encoding, injectors, tray and panic hotkey; connects to service over ACL-restricted named pipe with session handles.
+- [ ] Agent reports "no active desktop" when no user is logged in or the desktop is locked/secure; service omits screen/mouse/keyboard/media/system caps and rejects those requests with `not_available`. Other permitted features remain subject to policy.
+- [ ] Installer: optional service install/uninstall with admin; portable single-process mode remains.
+- [ ] Kill-agent test: service closes sessions and releases remote grants; held input released.
+**Exit:** unattended PC starts service before login; agent works after login; current LAN flow passes with portable mode and service mode.
+
+## Milestone R5 — Device keys and v2 handshake
+- [ ] Phone generates device key pair at pairing; private key in secure storage/Keystore; public key sent in `pair_request`.
+- [ ] Evaluate crypto/key-storage dependencies before adoption (vetted library, no custom cryptography); record the choice.
+- [ ] Server identity key with stable fingerprint; QR includes it; Flutter pins it. Host identity verification is independent of the relay: the phone verifies the pinned key and server signature itself (relay match/token never counts); a pin change closes **4426**.
+- [ ] Implement `challenge` / `hello_v2` with nonce, signature check, expiry, replay rejection, `v = 2`, and the legacy token path on LAN only. Derive the transport profile from the server listener/relay tunnel; reject v1 `hello` and legacy tokens on internet profiles with **4403**; make v2 clients require `v = 2`/`device_key` and never fall back. A legacy token used through `hello_v2` gets the approved least-privilege v2 permission set (ADR-0005), not full v1 capabilities; v1 `hello` keeps v1 behaviour.
+- [ ] Session grants (`pending`/`active`, `expires_at`, `idle_timeout_s`, reconnect/resume grace window); unattended sessions enforce absolute expiry (default 7 days) and idle timeout (default 900 s, limits cannot be disabled) and require fresh auth on reconnect. Implement the exact activity list in `PROTOCOL-V2.md` §4.1.1: only accepted input, screen-control, file-transfer chunks and control requests reset idle; `ping`/`pong`, `screen_ack`, server pushes and rejected messages do not.
+- [ ] Update `PROTOCOL-V2.md` with signature test vectors; add tests for bad signature, replayed nonce, revoked key, version mismatch, legacy token, legacy-token v2 least privilege, legacy/v1 rejected on relay, relay swap/wrong host key rejected independent of relay, and no silent client downgrade.
+**Exit:** security tests in `THREAT-MODEL.md` §6 items 1 and 2 pass; v1 clients still connect on LAN.
+
+## Milestone R6 — Rendezvous + byte relay
+Relay/TLS is the only internet path for v2.0. Direct connection is optional and gated by R8.
+- [ ] Write a short rendezvous/relay API spec (registration, signed tokens, matching, limits) before code.
+- [ ] Build a self-hostable rendezvous + relay service in Python/aiohttp (or approved equivalent): PC registers outbound, phone connects outbound, opaque byte forwarding only, kill switch.
+- [ ] PC and phone connect to the relay with TLS kept end-to-end; the relay never terminates TLS, holds no endpoint private key or identity key, and does not parse frames or versions; no public inbound port on the PC. Internet profiles accept v2 device-key auth only.
+- [ ] Enforce protocol frame limits, per-session byte rate, idle timeouts, max relays, no payload logs; layered pairing/approval rate limits key on route id/device id and per PC globally; host identity verification uses the pinned PC key independent of the relay.
+- [ ] Tests: relay session works from a second network; relay logs, bytes and memory show no plaintext marker; relay swap/fake identity rejected by host pin; v1/legacy rejected over relay; oversize/abuse rejected; relay down leaves LAN working.
+**Exit:** attended internet control, screen (JPEG) and file upload work through the relay; threat-model items 13–17 pass.
+
+## Milestone R7 — Attended and unattended access UX
+- [ ] Internet pairing code (approved rules: 6 digits, 120 s TTL default/max, single use, 5-attempt burn, one code per flow, layered per-flow/per-route-device/global rate limits, 5-minute lockout) over the end-to-end channel; multi-pairing store with existing lockout counters.
+- [ ] Session approval (`approve_request`/`session_approved` with the same code rules and pending-session timeout; tray prompt is a later enhancement) for attended-only/internet attended devices.
+- [ ] Unattended session policy: active-desktop refusal, no lock-screen control, idle/absolute limits not extended by heartbeats, approved 900 s passive-viewer timeout, exact idle activity list, and live close when unattended is turned off.
+- [ ] PC **Devices** UI: trust state, per-device permissions, unattended toggle (confirmed), last seen, revoke.
+- [ ] Audit log (local, no secrets) for pairing, approval, permission changes, revoke, session start/end, file saved.
+- [ ] Revoke live device within 2 s; "Revoke all" works; lost-phone flow verified.
+- [ ] Flutter UI for trust, approval code, and permission-denied states.
+**Exit:** attended and unattended flows pass threat-model items 3–12; unattended is off by default.
+
+## Milestone R8 — Direct connection evaluation (optional; requires ADR)
+- [ ] Write an ADR that chooses the traversal method (for example TCP hole punching or a UDP transport) and security gate before code. Use no permanent public listener or firewall rule; relay stays the fallback.
+- [ ] Prototype candidate exchange through the rendezvous; allow only a temporary NAT mapping from outbound traffic; fall back to relay on timeout.
+- [ ] Keep the same TLS/session protocol on all paths with v2 device-key auth only (no v1/legacy fallback); classify transport in the session record; measure direct vs relay latency and reliability in `docs/PERF.md`.
+**Exit:** ADR approved; direct path works on common home NATs if adopted, with automatic fallback and no security regression. If not reliable, keep relay as the only internet path.
+
+## Milestone R9 — Screen media evaluation (WebRTC/H.264)
+- [ ] Prototype H.264/VP8 encode in the agent (hardware first, software fallback) and WebRTC transport (if approved dependencies are acceptable).
+- [ ] Benchmark against JPEG-over-TLS on CPU, bandwidth, latency, recovery on loss, and relay cost.
+- [ ] Adopt only if it meets the internet targets in `ARCHITECTURE-REMOTE.md` §8 and an ADR records the decision and dependencies.
+- [ ] Keep JPEG stream as fallback and for LAN.
+**Exit:** decision recorded with data; no LAN regression; human approval for any new dependency.
+
+## Milestone R10 — File transfer hardening
+- [ ] Credit-based flow control (`file_credit` or agreed mechanism), larger off-loop writes, client backpressure in Flutter.
+- [ ] Per-PC concurrency, per-device/total quota, free-disk floor; early rejection at `file_begin`.
+- [ ] Resume design (v2.1 candidate) only after MVP works.
+- [ ] PC → phone remains out of scope until storage UX is designed.
+**Exit:** 500 MB upload over relay is hash-verified with bounded memory and CPU target; quota tests pass.
+
+## Milestone R11 — Performance, soak and release gates
+- [ ] Update `docs/PERF.md` with LAN and internet relay measurements (and direct only if R8 is adopted) for the target table in `ARCHITECTURE-REMOTE.md` §8.
+- [ ] 30-minute stream soak and 8-hour unattended soak with idle expiry/reconnect cycles; record memory/CPU and failures.
+- [ ] Android release signing, physical-device QA (camera QR, background, orientation, wake lock) and Windows 10/11 clean-machine install/uninstall.
+- [ ] Threat-model review sign-off; residual risks documented in `THREAT-MODEL.md`.
+**Exit:** measurable acceptance criteria are met or explicitly waived with recorded reasons.
+
+## Later / backlog
+Clipboard sync (security review first) · PC → phone transfer · audio streaming ·
+macOS/Linux agent · multi-user PC accounts · cloud account sync (only if the
+PC-local trust store is not enough) · WebP frame type (only if measured useful)
+· password/PIN protected unattended override · better metadata protection for
+relay.
+
+## Decisions
+
+See `docs/AUDIT.md` §5. The human approved these design decisions (recorded in
+ADRs 0001–0008, all accepted):
+
+- End-to-end encrypted relay architecture (relay cannot decrypt; ACK 0003).
+- Exact idle-activity rules (ACK 0005, `PROTOCOL-V2.md` §4.1.1).
+- 120 s single-use pairing codes, 5 attempts, 5-minute lockout; layered rate
+  limits so one source cannot exhaust the global limit (ACK 0004).
+- Least-privilege v2 permissions for legacy v2 tokens; v1 `hello` unchanged.
+- 900 s passive-viewer timeout for v2.0 (ACK 0005).
+- Host identity verification independent of the relay (ACK 0003/0004).
+- Evaluate crypto dependencies before adoption; never implement custom
+  cryptography.
+- Direct connectivity deferred to R8; WebRTC/H.264 deferred to R9.
+- Device-only trust, unattended policy (7-day absolute/900 s idle limits),
+  6-digit code first, JPEG over TLS for v2.0, optional service install, v1/v2
+  coexistence.
+
+Still needing explicit approval (no decision is made here):
+
+- Relay/rendezvous hosting provider, domain, owner and bandwidth budget
+  before R6. No provider, domain or spending budget is selected in these docs.
+- The chosen crypto/key-storage dependency for device keys, after evaluation
+  (and later WebRTC/TURN dependencies in R9).
+- R8 direct-connection ADR and R9 WebRTC/H.264 + TURN decision and costs.
+- Signature encoding/test vectors and the rendezvous/relay wire API spec
+  (`PROTOCOL-V2.md` §10).

@@ -1,5 +1,9 @@
 # Wire Protocol — v1
 
+> v1 is the current LAN protocol and stays additive-only. The draft next
+> version (device keys, sessions, permissions, relay transport) is in
+> [`PROTOCOL-V2.md`](PROTOCOL-V2.md).
+
 **Source of truth.** The server (`server/src/pocketdesk/protocol/messages.py`, `codec.py`) and every client must match this file exactly.
 
 > v1 has not been released. Corrections made before Milestone 1 is ticked are editorial and keep `v = 1`. After release, follow §9 Versioning.

@@ -2,6 +2,9 @@
 
 PocketDesk can type, click, and read the screen of a PC. Treat it as remote-access software. **Every item here is mandatory and must be verified before its milestone is ticked.**
 
+> These are the v1 LAN requirements. Internet access, relay and unattended
+> mode add threats that are covered in [`THREAT-MODEL.md`](THREAT-MODEL.md).
+
 ## Threat model
 | Threat | Mitigation |
 |---|---|

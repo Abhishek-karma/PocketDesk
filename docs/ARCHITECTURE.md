@@ -1,5 +1,10 @@
 # Architecture
 
+> This document describes the current v1 LAN implementation. For the target
+> LAN + internet architecture, module boundaries, migration plan and
+> acceptance criteria, see [`ARCHITECTURE-REMOTE.md`](ARCHITECTURE-REMOTE.md).
+> For the audit behind it, see [`AUDIT.md`](AUDIT.md).
+
 ## Components
 1. **Server (PC)** — Python. One TLS port serves the web client, pairing endpoint and WebSocket; authenticates clients, injects input, captures the screen, and shows the QR in the tray/console.
 2. **Client (phone)** — Phase A: web client (HTML/JS) served by the server. Phase B: Flutter app (Android + iOS) implementing the same protocol with strict fingerprint pinning and secure token storage.

@@ -1,5 +1,9 @@
 # Roadmap & Task Checklist
 
+> This file tracks the v1 LAN milestones (0–8). The next phase (internet,
+> device keys, sessions, service/agent split, relay) has its own roadmap in
+> [`ROADMAP-REMOTE.md`](ROADMAP-REMOTE.md).
+
 Work top to bottom. Tick a box **in the same commit** as the work. Do not start a milestone until the previous one's **Done when** passes. Docs (`PROTOCOL.md`, `SECURITY.md`) are updated before code when behaviour changes.
 
 ## Milestone 0 — Project setup

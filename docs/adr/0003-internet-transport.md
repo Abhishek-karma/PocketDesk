@@ -1,0 +1,95 @@
+# ADR-0003 — Internet transport: rendezvous + opaque byte relay first; WebRTC later for screen
+
+- Status: accepted
+- Date: 2026-12-21
+- Related: `docs/ARCHITECTURE-REMOTE.md` §4, `docs/PROTOCOL-V2.md` §2.1, `docs/AUDIT.md` §5
+
+## Context
+
+The current server refuses non-private source IPs and advertises only LAN
+addresses. Certificates are tied to LAN IPs and regenerate on DHCP change.
+There is no rendezvous, relay, STUN/TURN or WebRTC code.
+
+Internet access needs: address discovery, NAT traversal, and efficient data
+transport. Options evaluated:
+
+1. Manual port forwarding / VPN — works for experts, not a consumer feature,
+   and exposes the listener publicly.
+2. Rendezvous + byte relay — both sides connect outbound; relay forwards
+   opaque TLS bytes; reuses the existing protocol; works through restrictive
+   NAT.
+3. Direct connection after rendezvous — lower latency, no relay bandwidth,
+   but needs traversal logic and fallback.
+4. WebRTC (ICE + DTLS-SRTP + DataChannel) — best for lossy real-time video,
+   but a heavy dependency on the Python PC side and Android side, plus TURN
+   operations.
+
+## Decision
+
+- Ship **rendezvous + byte relay** as the first internet path for control,
+  input, files and the existing JPEG screen stream. TLS stays end-to-end
+  between phone and PC; the relay never terminates TLS and cannot read
+  payload. On this path both PC and phone connect outbound; the PC has no
+  public inbound listener or firewall rule.
+- Relay cryptographic boundary (mandatory):
+  - The TLS 1.2+ (prefer 1.3) session is established directly between phone
+    and PC through the relay tunnel. Only the endpoints hold the TLS keys,
+    the server identity key and device keys.
+  - The relay holds no certificate private key, server identity key, device
+    public/private key, pairing code or session key. It does not accept a TLS
+    handshake for the session and does not parse application frames or
+    protocol versions.
+  - The relay copies the TLS byte stream unchanged. Modification or injection
+    fails TLS integrity checks. The relay sees only routing ids, relay tokens,
+    timing, byte counts and TLS record sizes.
+  - Host identity verification is independent of the relay. The phone pins
+    the server identity key (fingerprint delivered out of band, for example by
+    the pairing QR or code screen) and checks a server signature in the v2
+    handshake. A relay match, a relay token or a relay-supplied identity is
+    never proof of the host identity. A changed or missing identity fails
+    closed (close **4426** on a pin change).
+  - The relay cannot change the protocol version or auth method because it
+    cannot read or alter the encrypted stream. Internet profiles still require
+    v2 device-key auth (`docs/adr/0004-device-identity-and-sessions.md`).
+  - A mandatory test sends a known plaintext marker through a control, screen
+    and file session and checks that relay logs, captured relay traffic and
+    relay process memory do not contain it.
+- Treat **direct connection** as an optional post-MVP upgrade (R8), not a
+  requirement for the first internet release. Before coding it, a separate ADR
+  must choose the NAT traversal method (for example TCP hole punching or a UDP
+  transport). A direct path may create a temporary NAT mapping from outbound
+  traffic, but it must not add a permanent public inbound listener or firewall
+  rule. The session protocol, TLS authentication and server-side trust checks
+  stay identical, and the relay remains the automatic fallback.
+- Evaluate **WebRTC/H.264** for screen media only after measuring JPEG-over-TLS
+  cost and loss behaviour on real networks. Adopt it only with an approval for
+  new dependencies (`aiortc`, Flutter WebRTC plugin, TURN) and an ADR update.
+- The relay is self-hostable and has a kill switch; it authenticates routing
+  with signed short-lived tokens but never grants device trust.
+- Cryptographic dependencies are evaluated before adoption: record the
+  candidate library, maturity, maintenance, licence, audit status and native
+  footprint in an ADR or the R5/R6 notes before adding it. Never implement
+  custom cryptography (no custom cipher, signature scheme, key exchange or
+  TLS). Reuse the platform TLS stack and vetted libraries only. This applies
+  to device keys, server identity keys, key storage, relay tokens and any
+  future WebRTC/TURN work.
+- The relay host, domain, owner and bandwidth budget are not selected by this
+  ADR. They need a human decision before R6; do not pick a provider or budget
+  on the user's behalf.
+
+## Consequences
+
+- A new hosted/self-hosted component is required. Hosting provider, domain,
+  ownership and bandwidth budget need a human decision before R6; none is
+  chosen here.
+- Relay adds latency and bandwidth cost when direct is unavailable. Metadata
+  (timing, byte counts) is visible to the relay.
+- Control and file features do not wait for video codecs. Screen quality over
+  internet may stay limited until the WebRTC decision.
+- Direct connection is gated by its own ADR; if it cannot work reliably and
+  securely on common networks, the relay remains the only internet path.
+- The relay must enforce the same frame/session limits to avoid abuse. It
+  cannot be used to read payload, terminate TLS or downgrade the protocol.
+- Rate limits for pairing and approval on the relay path cannot rely on the
+  phone's source IP alone (it is the relay egress IP); they must key on the
+  relay route id and device id as well (`docs/PROTOCOL-V2.md` §5.1).
