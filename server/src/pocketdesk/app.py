@@ -83,6 +83,11 @@ class PocketDeskServer:
         self.agent_connected = False
         self.agent_session = None
         self.agent_ipc_token: str | None = None
+        from pocketdesk.identity import ServerIdentity
+
+        self.server_identity = ServerIdentity.load_or_create(
+            settings.config_dir / "server_identity.key"
+        )
         self.clock: Clock = clock or SystemClock()
         if injectors is not None:
             self.injectors = injectors
@@ -144,6 +149,7 @@ class PocketDeskServer:
             idle_timeout=idle_timeout,
             single_controller=settings.single_controller,
             desktop_available=not self.service_mode,
+            server_identity=self.server_identity,
         )
         self.app = create_app(
             HttpContext(
@@ -152,6 +158,7 @@ class PocketDeskServer:
                 self.ws_server,
                 self.web_dir,
                 is_paused=lambda: self.paused,
+                server_identity=self.server_identity,
             )
         )
         # Access logs would contain the QR landing URL with the pairing code.

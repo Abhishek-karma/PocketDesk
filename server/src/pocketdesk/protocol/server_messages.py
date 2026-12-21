@@ -13,6 +13,8 @@ class HelloOk(_Model):
     server: str
     os: Literal["windows", "macos", "linux"]
     caps: list[str]
+    server_key: str | None = None
+    fingerprint: str | None = None
 
 
 class Pong(_Model):

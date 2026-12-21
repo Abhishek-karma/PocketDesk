@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import logging
 import platform
 from collections.abc import Callable
@@ -15,8 +16,10 @@ from pocketdesk.auth.tokens import TokenStore
 from pocketdesk.clock import Clock
 from pocketdesk.desktop import active_desktop_available
 from pocketdesk.files.transfer import FileTransferService
+from pocketdesk.identity import ServerIdentity
 from pocketdesk.input.coalesce import MoveAccumulator
 from pocketdesk.network import is_lan_address
+from pocketdesk.protocol.client_messages import HelloV2
 from pocketdesk.protocol.codec import FILE_CHUNK, MAX_BINARY_FRAME, SCREEN_FRAME
 from pocketdesk.protocol.messages import (
     PROTOCOL_VERSION,
@@ -106,6 +109,7 @@ class WebSocketServer:
         idle_timeout: float = 15.0,
         single_controller: bool = False,
         desktop_available: bool | None = None,
+        server_identity: ServerIdentity | None = None,
     ) -> None:
         self.settings = settings
         self.tokens = tokens
@@ -118,10 +122,12 @@ class WebSocketServer:
         self.hello_timeout = hello_timeout
         self.idle_timeout = idle_timeout
         self._single_controller = bool(single_controller)
+        self._used_nonces: set[str] = set()
         if desktop_available is None:
             self._desktop_available = active_desktop_available()
         else:
             self._desktop_available = bool(desktop_available)
+        self.server_identity = server_identity
         self.paused = False
         self.on_first_connection: Callable[[str], None] | None = None
         self._registry = SessionRegistry(clock)
@@ -312,22 +318,23 @@ class WebSocketServer:
                         continue
 
                     if not session.authenticated:
+                        digest = None
                         if isinstance(parsed, Hello):
                             digest = await self._hello(session, parsed)
-                            if digest is not None:
-                                session.authenticated = True
-                                hello_handle.cancel()
-                                # The idle timeout applies to authenticated
-                                # sockets; start it after hello completes.
-                                idle_handle.cancel()
-                                idle_handle = loop.call_later(
-                                    self.idle_timeout,
-                                    lambda: asyncio.create_task(self._close(ws, 4000)),
-                                )
-                                self._registry.connect(digest, ws)
-                                if self.paused:
-                                    await self._close(ws, 1001)
-                                    break
+                        elif isinstance(parsed, HelloV2):
+                            digest = await self._hello_v2(session, parsed)
+                        if digest is not None:
+                            session.authenticated = True
+                            hello_handle.cancel()
+                            idle_handle.cancel()
+                            idle_handle = loop.call_later(
+                                self.idle_timeout,
+                                lambda: asyncio.create_task(self._close(ws, 4000)),
+                            )
+                            self._registry.connect(digest, ws)
+                            if self.paused:
+                                await self._close(ws, 1001)
+                                break
                         continue
 
                     self._registry.touch(session)
@@ -403,6 +410,72 @@ class WebSocketServer:
 
         return ws
 
+    async def _hello_v2(self, session: Session, hello: HelloV2) -> str | None:
+        ws = session.ws
+        if hello.v != 2:
+            await ws.send_str(encode_message(error("unsupported", "unsupported version")))
+            await self._close(ws, 4402)
+            return None
+        if hello.nonce in self._used_nonces:
+            await ws.send_str(encode_message(error("auth_failed", "replayed nonce")))
+            await self._close(ws, 4401)
+            return None
+
+        record = None
+        legacy = False
+        if hello.token is not None:
+            rec, _ = await asyncio.to_thread(self.tokens.authenticate, hello.token)
+            if rec is not None:
+                record = self.tokens.devices.get(rec.device_id) if hasattr(self.tokens, "devices") else None
+                legacy = True
+        if record is None:
+            record = await asyncio.to_thread(self.tokens.devices.get, hello.device_id)
+
+        if (record is None or record.public_key is None) and not (legacy and record is not None):
+            await ws.send_str(encode_message(error("auth_failed", "unknown device")))
+            await self._close(ws, 4401)
+            return None
+
+        if record.public_key is not None:
+            from pocketdesk.identity import verify_signature
+
+            server_fp = (
+                self.server_identity.fingerprint if self.server_identity is not None else ""
+            )
+            data = f"{hello.device_id}:{hello.nonce}:{server_fp}".encode()
+            if not verify_signature(record.public_key, data, hello.signature):
+                await ws.send_str(encode_message(error("auth_failed", "bad signature")))
+                await self._close(ws, 4401)
+                return None
+
+        self._used_nonces.add(hello.nonce)
+        await ws.send_str(
+            encode_message(
+                HelloOk(
+                    v=2,
+                    server=self.settings.server_name,
+                    os=current_os(),
+                    caps=list(self._capabilities),
+                    server_key=(
+                        base64.b64encode(self.server_identity.public_bytes).decode("ascii")
+                        if self.server_identity is not None
+                        else None
+                    ),
+                    fingerprint=(
+                        self.server_identity.fingerprint if self.server_identity is not None else None
+                    ),
+                )
+            )
+        )
+        session.device_id = record.device_id
+        permissions = record.permissions
+        session.permissions = frozenset(permissions)
+        digest = record.token_hash or record.device_id
+        self._registry.register(session, record.name, digest)
+        self._arbiter.register(session)
+        LOGGER.info("client connected (v2) device=%s ip=%s", record.name, session.peer)
+        return digest
+
     async def _hello(self, session: Session, hello: Hello) -> str | None:
         ws = session.ws
         if hello.v != PROTOCOL_VERSION:
@@ -425,6 +498,14 @@ class WebSocketServer:
                     server=self.settings.server_name,
                     os=current_os(),
                     caps=list(self._capabilities),
+                    server_key=(
+                        base64.b64encode(self.server_identity.public_bytes).decode("ascii")
+                        if self.server_identity is not None
+                        else None
+                    ),
+                    fingerprint=(
+                        self.server_identity.fingerprint if self.server_identity is not None else None
+                    ),
                 )
             )
         )

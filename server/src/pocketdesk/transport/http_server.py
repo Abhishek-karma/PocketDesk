@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -12,6 +13,7 @@ from aiohttp import web
 
 from pocketdesk.auth.pairing import PairingError, PairingManager
 from pocketdesk.auth.tokens import TokenStore
+from pocketdesk.identity import ServerIdentity
 from pocketdesk.protocol.messages import clean_device_name, error
 from pocketdesk.transport.ws_server import WebSocketServer, is_private_ip
 
@@ -26,6 +28,7 @@ class HttpContext:
     ws_server: WebSocketServer
     web_dir: Path
     is_paused: Callable[[], bool]
+    server_identity: ServerIdentity
 
 
 def _error_response(status: int, code: str, msg: str) -> web.Response:
@@ -100,9 +103,20 @@ def create_app(ctx: HttpContext) -> web.Application:
             status = 429 if exc.code == "rate_limited" else 401
             return _error_response(status, exc.code, exc.msg)
 
-        token = await asyncio.to_thread(ctx.tokens.issue, device)
+        public_key = payload.get("public_key")
+        if public_key is not None and not isinstance(public_key, str):
+            return _error_response(400, "bad_message", "invalid public key")
+        token = await asyncio.to_thread(ctx.tokens.issue, device, public_key)
         LOGGER.info("device paired device=%s ip=%s", device, peer)
-        return web.json_response({"token": token})
+        return web.json_response(
+            {
+                "token": token,
+                "server_key": base64.b64encode(
+                    ctx.server_identity.public_bytes
+                ).decode("ascii"),
+                "fingerprint": ctx.server_identity.fingerprint,
+            }
+        )
 
     async def favicon(request: web.Request) -> web.StreamResponse:
         return web.Response(status=204)
