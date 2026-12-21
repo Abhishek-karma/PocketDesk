@@ -15,6 +15,7 @@ from aiohttp import ClientSession, WSMsgType
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from pocketdesk.app import PocketDeskServer
+from pocketdesk.auth.devices import LEGACY_PERMISSIONS
 from pocketdesk.config import Settings
 
 
@@ -516,8 +517,10 @@ async def test_legacy_token_v2_least_privilege(
     )
     reply = await ws.receive_json()
     assert reply["t"] == "hello_ok"
-    # Legacy v2 session can still send basic input.
-    await ws.send_str(json.dumps({"t": "move", "dx": 1, "dy": 1}))
+    sessions = server.ws_server._registry._sessions
+    session = next(iter(sessions.values()))
+    assert session is not None
+    assert set(session.permissions) == set(LEGACY_PERMISSIONS)
     await ws.close()
 
 
