@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import ctypes
+from ctypes import wintypes
 from types import SimpleNamespace
 from typing import Any
 
@@ -144,21 +145,21 @@ def test_tap_abs_without_rect_uses_screen_size() -> None:
 
 class _Ki(ctypes.Structure):
     _fields_ = [
-        ("wVk", ctypes.c_ushort),
-        ("wScan", ctypes.c_ushort),
-        ("dwFlags", ctypes.c_uint),
-        ("time", ctypes.c_uint),
+        ("wVk", wintypes.WORD),
+        ("wScan", wintypes.WORD),
+        ("dwFlags", wintypes.DWORD),
+        ("time", wintypes.DWORD),
         ("dwExtraInfo", ctypes.c_size_t),
     ]
 
 
 class _Mi(ctypes.Structure):
     _fields_ = [
-        ("dx", ctypes.c_long),
-        ("dy", ctypes.c_long),
-        ("mouseData", ctypes.c_uint),
-        ("dwFlags", ctypes.c_uint),
-        ("time", ctypes.c_uint),
+        ("dx", wintypes.LONG),
+        ("dy", wintypes.LONG),
+        ("mouseData", wintypes.DWORD),
+        ("dwFlags", wintypes.DWORD),
+        ("time", wintypes.DWORD),
         ("dwExtraInfo", ctypes.c_size_t),
     ]
 
@@ -168,7 +169,7 @@ class _Union(ctypes.Union):
 
 
 class _Input(ctypes.Structure):
-    _fields_ = [("type", ctypes.c_uint), ("u", _Union)]
+    _fields_ = [("type", wintypes.DWORD), ("u", _Union)]
 
 
 def test_send_units_windows_builds_unicode_events(
