@@ -181,13 +181,31 @@ async def _monitor_desktop(server: PocketDeskServer) -> None:
         await asyncio.sleep(2.0)
 
 
-async def run(settings: Settings, service_mode: bool = False) -> None:
+async def run(
+    settings: Settings,
+    service_mode: bool = False,
+    relay: bool = False,
+    relay_port: int = 8767,
+) -> None:
     """Start the server, tray and panic hotkey until the tray asks to quit."""
     agent_port = 8766 if service_mode else 0
     server = PocketDeskServer(
         settings, service_mode=service_mode, agent_ipc_port=agent_port
     )
     await server.start()
+    relay_runner = None
+    if relay:
+        from aiohttp import web
+
+        from pocketdesk.relay.service import RelayService
+
+        relay_service = RelayService()
+        relay_app = relay_service.app()
+        relay_runner = web.AppRunner(relay_app)
+        await relay_runner.setup()
+        relay_site = web.TCPSite(relay_runner, "0.0.0.0", relay_port)
+        await relay_site.start()
+        LOGGER.info("relay listening on port %d", relay_port)
     actions = TrayActions(
         show_qr=server.display_qr,
         disconnect=server.request_disconnect,
@@ -224,6 +242,8 @@ async def run(settings: Settings, service_mode: bool = False) -> None:
             hotkey.stop()
         if tray is not None:
             tray.stop()
+        if relay_runner is not None:
+            await relay_runner.cleanup()
         await server.stop()
 
 
@@ -266,6 +286,8 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--service", action="store_true")
     parser.add_argument("--agent", action="store_true")
+    parser.add_argument("--relay", action="store_true")
+    parser.add_argument("--relay-port", type=int, default=8767)
     parser.add_argument("--service-host", default="127.0.0.1")
     parser.add_argument("--service-port", type=int, default=8766)
     args, _ = parser.parse_known_args()
@@ -282,16 +304,18 @@ def main() -> None:
         if args.agent:
             token = None
             try:
-                token_path = settings.config_dir / "agent_ipc.token"
+                from pocketdesk.agent_ipc import agent_token_path
+
+                token_path = agent_token_path(settings)
                 if token_path.exists():
                     token = token_path.read_text(encoding="utf-8").strip()
             except OSError:
                 token = None
             asyncio.run(_run_agent(args.service_host, args.service_port, token))
         elif args.service:
-            asyncio.run(run(settings, service_mode=True))
+            asyncio.run(run(settings, service_mode=True, relay=args.relay, relay_port=args.relay_port))
         else:
-            asyncio.run(run(settings))
+            asyncio.run(run(settings, relay=args.relay, relay_port=args.relay_port))
     except KeyboardInterrupt:
         LOGGER.info("PocketDesk stopped")
     except Exception as exc:

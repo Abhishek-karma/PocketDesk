@@ -14,7 +14,7 @@ from pocketdesk.app import _default_web_dir
 from pocketdesk.config import Settings
 
 
-async def _noop(settings: object) -> None:
+async def _noop(settings: object, **kwargs: object) -> None:
     return None
 
 
@@ -60,7 +60,7 @@ def test_windows_version_metadata_tracks_package() -> None:
 def test_startup_error_is_visible(monkeypatch: pytest.MonkeyPatch) -> None:
     errors: list[str] = []
 
-    def fail(settings: object) -> None:
+    def fail(settings: object, **kwargs: object) -> None:
         raise OSError("port already in use")
 
     monkeypatch.setattr("pocketdesk.__main__.run", fail)
