@@ -66,7 +66,8 @@ pocketdesk/
 │       │   └── discovery.py     # mDNS advertise
 │       ├── auth/
 │       │   ├── pairing.py       # code creation, QR payload, lockout
-│       │   ├── tokens.py        # hash store, verify, revoke
+│       │   ├── devices.py       # device records, tokens.json migration, revoke
+│       │   ├── tokens.py        # v1 token API view over the device store
 │       │   └── tls.py           # self-signed cert + fingerprint
 │       ├── protocol/
 │       │   ├── messages.py      # public message model and parser exports

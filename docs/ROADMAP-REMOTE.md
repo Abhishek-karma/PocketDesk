@@ -22,9 +22,9 @@ Design inputs: `docs/AUDIT.md`, `docs/ARCHITECTURE-REMOTE.md`,
 **Exit:** all existing server tests pass unchanged; no protocol diff; file sizes under limit.
 
 ## Milestone R2 — Device records and migration
-- [ ] Replace the token-only store with a device record: `device_id`, name, token hash (legacy marker), public key (nullable), permissions, trust state (`trusted_attended` for migrated LAN devices), created/last-seen.
-- [ ] Read existing `tokens.json` and migrate atomically and idempotently; keep v1 token auth working.
-- [ ] Add tests for migration, rollback (old file still readable), revoke and throttled last-seen writes.
+- [x] Replace the token-only store with a device record: `device_id`, name, token hash (legacy marker), public key (nullable), permissions, trust state (`trusted_attended` for migrated LAN devices), created/last-seen.
+- [x] Read existing `tokens.json` and migrate atomically and idempotently; keep v1 token auth working.
+- [x] Add tests for migration, rollback (old file still readable), revoke and throttled last-seen writes.
 **Exit:** existing paired phones still connect with v1; store migration is tested; no secrets in logs.
 
 ## Milestone R3 — Permissions, controller role, input arbiter
