@@ -317,13 +317,7 @@ class _ScreenScreenState extends State<ScreenScreen> {
     }
     final info = _info;
     final aspect = info != null && info.sh > 0 ? info.sw / info.sh : 16 / 9;
-    final status = _statusMessage.isNotEmpty
-        ? _statusMessage
-        : _active
-            ? (_controlMode
-                ? 'Tap = click · drag = select/move · long-press = right click'
-                : 'View mode: pan/pinch the image only')
-            : 'Screen is not being shared';
+    final status = _statusMessage;
     return PopScope(
       canPop: !_landscape,
       onPopInvokedWithResult: (didPop, result) {
@@ -366,12 +360,14 @@ class _ScreenScreenState extends State<ScreenScreen> {
                   onPointerCancel: _pointer.handleCancel,
                 ),
               ),
-              const SizedBox(height: 4),
-              Text(
-                status,
-                style: Theme.of(context).textTheme.labelSmall,
-                textAlign: TextAlign.center,
-              ),
+              if (status.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(
+                  status,
+                  style: Theme.of(context).textTheme.labelSmall,
+                  textAlign: TextAlign.center,
+                ),
+              ],
               const SizedBox(height: 6),
               ScreenControlBar(
                 canControl: _canControl,

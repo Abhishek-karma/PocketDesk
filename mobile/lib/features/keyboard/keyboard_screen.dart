@@ -19,7 +19,7 @@ class KeyboardScreen extends StatefulWidget {
 }
 
 class _KeyboardScreenState extends State<KeyboardScreen> {
-  static final _specialKeys = <(String, String)>[
+  static final _visibleKeys = <(String, String)>[
     ('Esc', 'esc'),
     ('Tab', 'tab'),
     ('Ctrl', 'ctrl'),
@@ -32,12 +32,15 @@ class _KeyboardScreenState extends State<KeyboardScreen> {
     ('→', 'right'),
     ('Home', 'home'),
     ('End', 'end'),
+    ('Del', 'delete'),
+    ('Caps', 'capslock'),
+  ];
+
+  static final _expandableKeys = <(String, String)>[
     ('PgUp', 'pageup'),
     ('PgDn', 'pagedown'),
     ('Ins', 'insert'),
-    ('Del', 'delete'),
     ('PrtSc', 'printscreen'),
-    ('Caps', 'capslock'),
     for (var index = 1; index <= 12; index += 1)
       ('F$index', 'f$index'),
   ];
@@ -184,6 +187,25 @@ class _KeyboardScreenState extends State<KeyboardScreen> {
     _enqueue({'t': 'hotkey', 'keys': keys});
   }
 
+  Widget _buildKey((String, String) item) {
+    final label = item.$1;
+    final key = item.$2;
+    if (key == 'ctrl' ||
+        key == 'alt' ||
+        key == 'shift' ||
+        key == 'win') {
+      return FilterChip(
+        label: Text(label),
+        selected: _sticky.contains(key),
+        onSelected: (_) => _toggleSticky(key),
+      );
+    }
+    return OutlinedButton(
+      onPressed: _canSend ? () => _sendKey(key) : null,
+      child: Text(label),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final enabled = _canSend;
@@ -200,6 +222,7 @@ class _KeyboardScreenState extends State<KeyboardScreen> {
               prefixIcon: Icon(Icons.keyboard),
             ),
             maxLines: 1,
+            keyboardAppearance: Brightness.dark,
             textInputAction: TextInputAction.send,
             onSubmitted: (_) {
               if (enabled) {
@@ -235,20 +258,24 @@ class _KeyboardScreenState extends State<KeyboardScreen> {
             spacing: 6,
             runSpacing: 6,
             children: [
-              for (final (label, key) in _specialKeys)
-                key == 'ctrl' ||
-                        key == 'alt' ||
-                        key == 'shift' ||
-                        key == 'win'
-                    ? FilterChip(
-                        label: Text(label),
-                        selected: _sticky.contains(key),
-                        onSelected: (_) => _toggleSticky(key),
-                      )
-                    : OutlinedButton(
-                        onPressed: enabled ? () => _sendKey(key) : null,
-                        child: Text(label),
-                      ),
+              for (final item in _visibleKeys) _buildKey(item),
+            ],
+          ),
+          const SizedBox(height: 12),
+          ExpansionTile(
+            title: const Text('More keys'),
+            initiallyExpanded: false,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final item in _expandableKeys) _buildKey(item),
+                  ],
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 12),

@@ -15,11 +15,24 @@ class PairingException implements Exception {
   String toString() => message;
 }
 
+class PairingResult {
+  const PairingResult({
+    required this.token,
+    required this.deviceId,
+    this.serverIdentityFingerprint = '',
+  });
+
+  final String token;
+  final String deviceId;
+  final String serverIdentityFingerprint;
+}
+
 class PairingService {
-  static Future<String> pair({
+  static Future<PairingResult> pair({
     required ServerEndpoint endpoint,
     required String code,
     required String device,
+    String? publicKey,
   }) async {
     final client = pinnedHttpClient(endpoint.fingerprint);
     try {
@@ -28,11 +41,13 @@ class PairingService {
           .postUrl(endpoint.baseUri.replace(path: '/pair'))
           .timeout(limit);
       request.headers.contentType = ContentType.json;
-      request.write(jsonEncode({'code': code, 'device': device}));
+      final body = <String, dynamic>{'code': code, 'device': device};
+      if (publicKey != null) body['public_key'] = publicKey;
+      request.write(jsonEncode(body));
       final response = await request.close().timeout(limit);
-      final body =
+      final responseBody =
           await response.transform(utf8.decoder).join().timeout(limit);
-      final payload = body.isEmpty ? null : jsonDecode(body);
+      final payload = responseBody.isEmpty ? null : jsonDecode(responseBody);
       if (response.statusCode != 200) {
         final map = payload is Map<String, dynamic> ? payload : null;
         throw PairingException(
@@ -47,7 +62,17 @@ class PairingService {
       if (token is! String || token.isEmpty) {
         throw const PairingException('bad_response', 'Missing device token');
       }
-      return token;
+      final deviceId = payload['device_id'] is String
+          ? payload['device_id'] as String
+          : '';
+      final serverIdentityFingerprint = payload['fingerprint'] is String
+          ? payload['fingerprint'] as String
+          : '';
+      return PairingResult(
+        token: token,
+        deviceId: deviceId,
+        serverIdentityFingerprint: serverIdentityFingerprint,
+      );
     } on TimeoutException {
       throw const PairingException('timeout', 'PC did not respond');
     } on HandshakeException {

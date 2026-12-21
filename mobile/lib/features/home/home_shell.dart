@@ -49,7 +49,6 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         client: client,
         available: state.caps.contains('files'),
       ),
-      const SettingsScreen(),
     ];
 
     final statusText = switch (state.status) {
@@ -62,39 +61,64 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       LinkStatus.booting => 'Starting…',
     };
 
+    final scheme = Theme.of(context).colorScheme;
+    final statusColor = switch (state.status) {
+      LinkStatus.connected => scheme.primary,
+      LinkStatus.error || LinkStatus.unpaired => scheme.error,
+      _ => scheme.outline,
+    };
+
     return Scaffold(
       appBar: _screenFullscreen
           ? null
           : AppBar(
-              title: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              toolbarHeight: 48,
+              titleSpacing: 16,
+              title: Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(
-                    state.serverName.isEmpty
-                        ? (state.credentials?.host ?? 'PocketDesk')
-                        : state.serverName,
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  Text(statusText, style: Theme.of(context).textTheme.labelSmall),
-                ],
-              ),
-              actions: [
-                if (state.rttMs != null)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    child: Center(
-                      child: Chip(
-                        visualDensity: VisualDensity.compact,
-                        label: Text('${state.rttMs} ms'),
+                  Tooltip(
+                    message: statusText,
+                    child: Container(
+                      width: 10,
+                      height: 10,
+                      decoration: BoxDecoration(
+                        color: statusColor,
+                        shape: BoxShape.circle,
                       ),
                     ),
                   ),
+                  const SizedBox(width: 8),
+                  Text('Home', style: Theme.of(context).textTheme.titleMedium),
+                  if (state.rttMs != null) ...[
+                    const SizedBox(width: 8),
+                    Chip(
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      label: Text('${state.rttMs} ms'),
+                    ),
+                  ],
+                ],
+              ),
+              actions: [
                 IconButton(
                   tooltip: 'Reconnect',
                   onPressed: state.status == LinkStatus.connected
                       ? null
                       : () => ref.read(connectionProvider.notifier).retry(),
                   icon: const Icon(Icons.refresh),
+                ),
+                IconButton(
+                  tooltip: 'Settings',
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => Scaffold(
+                        appBar: AppBar(title: const Text('Settings')),
+                        body: const SettingsScreen(),
+                      ),
+                    ),
+                  ),
+                  icon: const Icon(Icons.settings_outlined),
                 ),
               ],
             ),
@@ -147,10 +171,6 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                 NavigationDestination(
                   icon: Icon(Icons.upload_file),
                   label: 'Files',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.settings),
-                  label: 'Settings',
                 ),
               ],
             ),

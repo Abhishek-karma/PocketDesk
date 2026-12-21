@@ -50,35 +50,29 @@ class TouchpadScreen extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 8),
-            Row(
-              children: [
-                for (final button in const ['left', 'middle', 'right'])
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                      child: FilledButton.tonal(
-                        onPressed: () {
-                          client?.send({
-                            't': 'click',
-                            'b': button,
-                            'n': 1,
-                          });
-                          _buzz(settings);
-                        },
-                        child: Text(
-                          button[0].toUpperCase() + button.substring(1),
-                        ),
-                      ),
-                    ),
-                  ),
+            SegmentedButton<String>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(
+                  value: 'left',
+                  label: Text('Left', maxLines: 1, softWrap: false),
+                ),
+                ButtonSegment(
+                  value: 'middle',
+                  label: Text('Middle', maxLines: 1, softWrap: false),
+                ),
+                ButtonSegment(
+                  value: 'right',
+                  label: Text('Right', maxLines: 1, softWrap: false),
+                ),
               ],
-            ),
-            const SizedBox(height: 6),
-            Text(
-              'Drag to move · tap to click · two fingers to scroll/pinch · '
-              'drag right rail to scroll',
-              style: Theme.of(context).textTheme.labelSmall,
-              textAlign: TextAlign.center,
+              selected: const <String>{},
+              emptySelectionAllowed: true,
+              onSelectionChanged: (selection) {
+                final button = selection.single;
+                client?.send({'t': 'click', 'b': button, 'n': 1});
+                _buzz(settings);
+              },
             ),
           ],
         ),

@@ -114,15 +114,19 @@ class _FilesScreenState extends State<FilesScreen> {
           Padding(
             padding: const EdgeInsets.all(12),
             child: Row(
+              mainAxisAlignment: MainAxisAlignment.end,
               children: [
-                OutlinedButton.icon(
-                  onPressed: _uploading ? null : _pick,
-                  icon: const Icon(Icons.attach_file),
-                  label: const Text('Choose files'),
-                ),
-                const SizedBox(width: 12),
+                if (_tasks.isNotEmpty) ...[
+                  OutlinedButton.icon(
+                    onPressed: _uploading ? null : _pick,
+                    icon: const Icon(Icons.attach_file),
+                    label: const Text('Choose files'),
+                  ),
+                  const SizedBox(width: 12),
+                ],
                 FilledButton.icon(
-                  onPressed: _uploading ||
+                  onPressed: _tasks.isEmpty ||
+                          _uploading ||
                           widget.client == null ||
                           _tasks.every((task) => task.status == 'Saved')
                       ? null
@@ -135,8 +139,21 @@ class _FilesScreenState extends State<FilesScreen> {
           ),
           Expanded(
             child: _tasks.isEmpty
-                ? const Center(
-                    child: Text('Choose one or more files to send to the PC.'),
+                ? Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text(
+                          'Choose one or more files to send to the PC.',
+                        ),
+                        const SizedBox(height: 12),
+                        OutlinedButton.icon(
+                          onPressed: _uploading ? null : _pick,
+                          icon: const Icon(Icons.attach_file),
+                          label: const Text('Choose files'),
+                        ),
+                      ],
+                    ),
                   )
                 : ListView.builder(
                     padding: const EdgeInsets.symmetric(horizontal: 12),

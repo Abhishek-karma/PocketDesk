@@ -101,17 +101,21 @@ class ConnectionController extends Notifier<ConnectionState> {
       error: null,
     );
     try {
-      final token = await PairingService.pair(
+      final publicKey = await ref.read(deviceKeyProvider).publicKeyBase64();
+      final result = await PairingService.pair(
         endpoint: endpoint,
         code: code,
         device: deviceName,
+        publicKey: publicKey,
       );
       final credentials = DeviceCredentials(
         host: endpoint.host,
         port: endpoint.port,
         fingerprint: endpoint.fingerprint,
-        token: token,
+        token: result.token,
         deviceName: deviceName,
+        deviceId: result.deviceId,
+        serverIdentityFingerprint: result.serverIdentityFingerprint,
       );
       await ref.read(secureStoreProvider).saveCredentials(credentials);
       if (_disposed) return;
@@ -140,6 +144,7 @@ class ConnectionController extends Notifier<ConnectionState> {
     late final DeskClient client;
     client = DeskClient(
       credentials: credentials,
+      deviceKey: ref.read(deviceKeyProvider),
       onStatus: (status) {
         if (_disposed || !identical(_client, client)) return;
         state = state.copyWith(status: status);

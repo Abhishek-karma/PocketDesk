@@ -14,6 +14,8 @@ class MediaScreen extends StatefulWidget {
 
 class _MediaScreenState extends State<MediaScreen> {
   bool _presenting = false;
+  double _volume = 0.5;
+  double? _volumeDragStart;
 
   void _media(String action) {
     widget.client?.send({'t': 'media', 'a': action});
@@ -30,6 +32,32 @@ class _MediaScreenState extends State<MediaScreen> {
     });
   }
 
+  Future<void> _confirmSystem(String action) async {
+    final locking = action == 'lock';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(locking ? 'Lock PC?' : 'Sleep PC?'),
+        content: Text(
+          locking ? 'Lock this PC now?' : 'Put this PC to sleep now?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text(locking ? 'Lock' : 'Sleep'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && mounted) {
+      widget.client?.send({'t': 'system', 'a': action});
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final hasMedia = widget.caps.contains('media');
@@ -37,14 +65,6 @@ class _MediaScreenState extends State<MediaScreen> {
     if (!hasMedia && !hasSystem) {
       return const Center(child: Text('Media controls are unavailable.'));
     }
-    final actions = <(String, String, IconData)>[
-      ('playpause', 'Play/Pause', Icons.play_circle_outline),
-      ('prev', 'Previous', Icons.skip_previous),
-      ('next', 'Next', Icons.skip_next),
-      ('volup', 'Volume +', Icons.volume_up),
-      ('voldown', 'Volume −', Icons.volume_down),
-      ('mute', 'Mute', Icons.volume_off),
-    ];
     return SafeArea(
       child: ListView(
         padding: const EdgeInsets.all(16),
@@ -52,31 +72,46 @@ class _MediaScreenState extends State<MediaScreen> {
           if (hasMedia) ...[
             Text('Media', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 8),
-            GridView.count(
-              crossAxisCount: 3,
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              mainAxisSpacing: 8,
-              crossAxisSpacing: 8,
+            Row(
               children: [
-                for (final (action, label, icon) in actions)
-                  FilledButton.tonal(
+                Expanded(
+                  child: Slider(
+                    value: _volume,
+                    divisions: 10,
+                    onChangeStart: (value) => _volumeDragStart = value,
+                    onChanged: (value) => setState(() => _volume = value),
+                    onChangeEnd: (value) {
+                      final start = _volumeDragStart ?? value;
+                      _volumeDragStart = null;
+                      if (value > start) {
+                        _media('volup');
+                      } else if (value < start) {
+                        _media('voldown');
+                      }
+                    },
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Mute',
+                  onPressed: () => _media('mute'),
+                  icon: const Icon(Icons.volume_off),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              children: [
+                for (final (action, label, icon) in const [
+                  ('playpause', 'Play/Pause', Icons.play_circle_outline),
+                  ('prev', 'Previous', Icons.skip_previous),
+                  ('next', 'Next', Icons.skip_next),
+                ])
+                  IconButton(
+                    tooltip: label,
+                    visualDensity: VisualDensity.compact,
                     onPressed: () => _media(action),
-                    style: FilledButton.styleFrom(
-                      padding: const EdgeInsets.all(8),
-                    ),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(icon),
-                        const SizedBox(height: 4),
-                        Text(
-                          label,
-                          textAlign: TextAlign.center,
-                          style: Theme.of(context).textTheme.labelMedium,
-                        ),
-                      ],
-                    ),
+                    icon: Icon(icon),
                   ),
               ],
             ),
@@ -117,18 +152,12 @@ class _MediaScreenState extends State<MediaScreen> {
               spacing: 8,
               children: [
                 FilledButton.tonalIcon(
-                  onPressed: () => widget.client?.send({
-                    't': 'system',
-                    'a': 'lock',
-                  }),
+                  onPressed: () => _confirmSystem('lock'),
                   icon: const Icon(Icons.lock),
                   label: const Text('Lock PC'),
                 ),
                 FilledButton.tonalIcon(
-                  onPressed: () => widget.client?.send({
-                    't': 'system',
-                    'a': 'sleep',
-                  }),
+                  onPressed: () => _confirmSystem('sleep'),
                   icon: const Icon(Icons.bedtime),
                   label: const Text('Sleep PC'),
                 ),

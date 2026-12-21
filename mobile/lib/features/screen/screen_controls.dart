@@ -50,60 +50,82 @@ class ScreenToolbar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final info = this.info;
-    return Wrap(
-      spacing: 6,
-      runSpacing: 4,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        FilledButton.icon(
-          onPressed: canStart ? onToggleShare : null,
-          icon: Icon(active ? Icons.stop : Icons.play_arrow, size: 18),
-          label: Text(active ? 'Stop' : 'Share screen'),
-        ),
-        if (info != null && info.monitors > 1)
-          DropdownButton<int>(
-            value: monitor,
-            items: [
-              for (var index = 1; index <= info.monitors; index += 1)
-                DropdownMenuItem(value: index, child: Text('M$index')),
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          FilledButton.icon(
+            style: FilledButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              minimumSize: const Size(0, 36),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            onPressed: canStart ? onToggleShare : null,
+            icon: Icon(active ? Icons.stop : Icons.play_arrow, size: 18),
+            label: Text(active ? 'Stop' : 'Share screen'),
+          ),
+          if (info != null && info.monitors > 1) ...[
+            const SizedBox(width: 6),
+            DropdownButton<int>(
+              value: monitor,
+              items: [
+                for (var index = 1; index <= info.monitors; index += 1)
+                  DropdownMenuItem(value: index, child: Text('M$index')),
+              ],
+              onChanged: (value) {
+                if (value != null) onMonitorChanged(value);
+              },
+            ),
+          ],
+          const SizedBox(width: 6),
+          SegmentedButton<bool>(
+            showSelectedIcon: false,
+            style: ButtonStyle(
+              visualDensity: VisualDensity.compact,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              padding: WidgetStateProperty.all(
+                const EdgeInsets.symmetric(horizontal: 10),
+              ),
+            ),
+            segments: const [
+              ButtonSegment(value: true, label: Text('Control')),
+              ButtonSegment(value: false, label: Text('View')),
             ],
-            onChanged: (value) {
-              if (value != null) onMonitorChanged(value);
-            },
+            selected: {controlMode},
+            onSelectionChanged: (selection) => onModeChanged(selection.first),
           ),
-        ChoiceChip(
-          label: const Text('Control'),
-          selected: controlMode,
-          onSelected: (_) => onModeChanged(true),
-        ),
-        ChoiceChip(
-          label: const Text('View'),
-          selected: !controlMode,
-          onSelected: (_) => onModeChanged(false),
-        ),
-        IconButton(
-          tooltip: landscape ? 'Portrait' : 'Rotate to landscape',
-          onPressed: active ? onToggleLandscape : null,
-          icon: Icon(
-            landscape ? Icons.screen_lock_portrait : Icons.screen_rotation,
+          const SizedBox(width: 2),
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            tooltip: landscape ? 'Portrait' : 'Rotate to landscape',
+            onPressed: active ? onToggleLandscape : null,
+            icon: Icon(
+              landscape
+                  ? Icons.screen_lock_portrait
+                  : Icons.screen_rotation,
+            ),
           ),
-        ),
-        IconButton(
-          tooltip: 'Reset zoom',
-          onPressed: onResetZoom,
-          icon: const Icon(Icons.fit_screen),
-        ),
-        FilterChip(
-          label: const Text('Keys'),
-          selected: showKeys,
-          onSelected: onShowKeysChanged,
-        ),
-        if (info != null)
-          Text(
-            '${info.mw}×${info.mh}',
-            style: Theme.of(context).textTheme.labelSmall,
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            tooltip: 'Reset zoom',
+            onPressed: onResetZoom,
+            icon: const Icon(Icons.fit_screen),
           ),
-      ],
+          FilterChip(
+            label: const Text('Keys'),
+            selected: showKeys,
+            onSelected: onShowKeysChanged,
+          ),
+          if (info != null) ...[
+            const SizedBox(width: 6),
+            Text(
+              '${info.mw}×${info.mh}',
+              style: Theme.of(context).textTheme.labelSmall,
+            ),
+          ],
+        ],
+      ),
     );
   }
 }
@@ -142,16 +164,23 @@ class ScreenControlBar extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.spaceEvenly,
           children: [
             for (final (label, button) in const [
-              ('Left', 'left'),
-              ('Middle', 'middle'),
-              ('Right', 'right'),
+              ('L', 'left'),
+              ('M', 'middle'),
+              ('R', 'right'),
             ])
               Expanded(
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 3),
                   child: FilledButton.tonal(
+                    style: FilledButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 10,
+                      ),
+                    ),
                     onPressed: canControl ? () => onClick(button) : null,
-                    child: Text(label),
+                    child: Text(label, maxLines: 1, softWrap: false),
                   ),
                 ),
               ),
@@ -174,6 +203,7 @@ class ScreenControlBar extends StatelessWidget {
             focusNode: textFocus,
             enabled: canControl,
             maxLines: 1,
+            keyboardAppearance: Brightness.dark,
             textInputAction: TextInputAction.send,
             onSubmitted: (_) {
               if (canControl) onSubmitted();

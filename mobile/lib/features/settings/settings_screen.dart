@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -66,27 +67,28 @@ class SettingsScreen extends ConsumerWidget {
           Text('Appearance', style: Theme.of(context).textTheme.titleMedium),
           ListTile(
             title: const Text('Theme'),
-            trailing: DropdownButton<AppThemeMode>(
-              value: settings.theme,
-              onChanged: (value) {
-                if (value != null) {
-                  controller.replace(settings.copyWith(theme: value));
-                }
-              },
-              items: const [
-                DropdownMenuItem(
+            subtitle: SegmentedButton<AppThemeMode>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(
                   value: AppThemeMode.system,
-                  child: Text('System'),
+                  label: Text('System'),
                 ),
-                DropdownMenuItem(
+                ButtonSegment(
                   value: AppThemeMode.light,
-                  child: Text('Light'),
+                  label: Text('Light'),
                 ),
-                DropdownMenuItem(
+                ButtonSegment(
                   value: AppThemeMode.dark,
-                  child: Text('Dark'),
+                  label: Text('Dark'),
                 ),
               ],
+              selected: {settings.theme},
+              onSelectionChanged: (selection) {
+                controller.replace(
+                  settings.copyWith(theme: selection.first),
+                );
+              },
             ),
           ),
           const Divider(height: 32),
@@ -98,12 +100,37 @@ class SettingsScreen extends ConsumerWidget {
             ),
             ListTile(
               title: const Text('Certificate fingerprint'),
-              subtitle: SelectableText(
-                credentials.fingerprint,
-                style: const TextStyle(
-                  fontFamily: 'monospace',
-                  fontSize: 11,
-                ),
+              subtitle: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      credentials.fingerprint,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 11,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Copy fingerprint',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () async {
+                      await Clipboard.setData(
+                        ClipboardData(text: credentials.fingerprint),
+                      );
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Certificate fingerprint copied'),
+                          duration: Duration(seconds: 2),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.content_copy),
+                  ),
+                ],
               ),
             ),
             ListTile(

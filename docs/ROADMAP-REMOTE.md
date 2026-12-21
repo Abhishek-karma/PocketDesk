@@ -43,8 +43,8 @@ Design inputs: `docs/AUDIT.md`, `docs/ARCHITECTURE-REMOTE.md`,
 **Exit:** unattended PC starts service before login; agent works after login; current LAN flow passes with portable mode and service mode.
 
 ## Milestone R5 — Device keys and v2 handshake
-- [ ] Phone generates device key pair at pairing; private key in secure storage/Keystore; public key sent in `pair_request`.
-- [ ] Evaluate crypto/key-storage dependencies before adoption (vetted library, no custom cryptography); record the choice.
+- [x] Phone generates device key pair at pairing; private key in secure storage/Keystore; public key sent in `pair_request`.
+- [x] Evaluate crypto/key-storage dependencies before adoption (vetted library, no custom cryptography); record the choice.
 - [ ] Server identity key with stable fingerprint; QR includes it; Flutter pins it. Host identity verification is independent of the relay: the phone verifies the pinned key and server signature itself (relay match/token never counts); a pin change closes **4426**.
 - [ ] Implement `challenge` / `hello_v2` with nonce, signature check, expiry, replay rejection, `v = 2`, and the legacy token path on LAN only. Derive the transport profile from the server listener/relay tunnel; reject v1 `hello` and legacy tokens on internet profiles with **4403**; make v2 clients require `v = 2`/`device_key` and never fall back. A legacy token used through `hello_v2` gets the approved least-privilege v2 permission set (ADR-0005), not full v1 capabilities; v1 `hello` keeps v1 behaviour.
 - [ ] Session grants (`pending`/`active`, `expires_at`, `idle_timeout_s`, reconnect/resume grace window); unattended sessions enforce absolute expiry (default 7 days) and idle timeout (default 900 s, limits cannot be disabled) and require fresh auth on reconnect. Implement the exact activity list in `PROTOCOL-V2.md` §4.1.1: only accepted input, screen-control, file-transfer chunks and control requests reset idle; `ping`/`pong`, `screen_ack`, server pushes and rejected messages do not.

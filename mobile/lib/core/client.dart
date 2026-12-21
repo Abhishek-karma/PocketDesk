@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import 'package:web_socket_channel/io.dart';
 
+import 'device_key.dart';
 import 'models.dart';
 import 'pinning.dart';
 import 'protocol.dart';
@@ -13,6 +14,7 @@ import 'protocol.dart';
 class DeskClient {
   DeskClient({
     required this.credentials,
+    this.deviceKey,
     required this.onStatus,
     required this.onHello,
     required this.onCaps,
@@ -23,6 +25,7 @@ class DeskClient {
   });
 
   final DeviceCredentials credentials;
+  final DeviceKeyService? deviceKey;
   final void Function(LinkStatus status) onStatus;
   final void Function(String server, List<String> caps) onHello;
   final void Function(List<String> caps) onCaps;
@@ -97,12 +100,30 @@ class DeskClient {
         onDone: _onDone,
         cancelOnError: false,
       );
-      _sendRaw({
-        't': 'hello',
-        'v': 1,
-        'token': credentials.token,
-        'device': credentials.deviceName,
-      });
+      if (credentials.deviceId.isNotEmpty &&
+          credentials.serverIdentityFingerprint.isNotEmpty &&
+          deviceKey != null) {
+        final nonce = DateTime.now().microsecondsSinceEpoch.toString();
+        final timestamp = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+        final signature = await deviceKey!.signBase64(
+          '${credentials.deviceId}:$nonce:${credentials.serverIdentityFingerprint}',
+        );
+        _sendRaw({
+          't': 'hello_v2',
+          'v': 2,
+          'device_id': credentials.deviceId,
+          'nonce': nonce,
+          'signature': signature,
+          'timestamp': timestamp,
+        });
+      } else {
+        _sendRaw({
+          't': 'hello',
+          'v': 1,
+          'token': credentials.token,
+          'device': credentials.deviceName,
+        });
+      }
       _handshakeTimer = Timer(const Duration(seconds: 8), () {
         if (!_ready) _socket?.close();
       });

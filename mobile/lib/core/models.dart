@@ -71,6 +71,8 @@ class DeviceCredentials {
     required this.token,
     required this.deviceName,
     this.serverName = '',
+    this.deviceId = '',
+    this.serverIdentityFingerprint = '',
   });
 
   final String host;
@@ -79,6 +81,8 @@ class DeviceCredentials {
   final String token;
   final String deviceName;
   final String serverName;
+  final String deviceId;
+  final String serverIdentityFingerprint;
 
   ServerEndpoint get endpoint =>
       ServerEndpoint(host: host, port: port, fingerprint: fingerprint);
@@ -90,6 +94,8 @@ class DeviceCredentials {
         'token': token,
         'device': deviceName,
         'server': serverName,
+        'device_id': deviceId,
+        'server_identity_fp': serverIdentityFingerprint,
       };
 
   static DeviceCredentials? fromJsonString(String? raw) {
@@ -102,6 +108,8 @@ class DeviceCredentials {
       final fingerprint = map['fingerprint'];
       final token = map['token'];
       final device = map['device'];
+      final deviceId = map['device_id'];
+      final serverIdentityFingerprint = map['server_identity_fp'];
       if (host is! String ||
           port is! int ||
           fingerprint is! String ||
@@ -116,19 +124,31 @@ class DeviceCredentials {
         token: token,
         deviceName: device,
         serverName: map['server'] is String ? map['server'] as String : '',
+        deviceId: deviceId is String ? deviceId : '',
+        serverIdentityFingerprint: serverIdentityFingerprint is String
+            ? serverIdentityFingerprint
+            : '',
       );
     } on FormatException {
       return null;
     }
   }
 
-  DeviceCredentials copyWith({String? serverName}) => DeviceCredentials(
+  DeviceCredentials copyWith({
+    String? serverName,
+    String? deviceId,
+    String? serverIdentityFingerprint,
+  }) =>
+      DeviceCredentials(
         host: host,
         port: port,
         fingerprint: fingerprint,
         token: token,
         deviceName: deviceName,
         serverName: serverName ?? this.serverName,
+        deviceId: deviceId ?? this.deviceId,
+        serverIdentityFingerprint:
+            serverIdentityFingerprint ?? this.serverIdentityFingerprint,
       );
 }
 

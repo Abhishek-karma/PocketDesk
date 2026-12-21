@@ -38,11 +38,12 @@ Future<void> main(List<String> arguments) async {
     stdout.writeln('wrong-pin rejected: ${error.code}');
   }
 
-  final token = await PairingService.pair(
+  final result = await PairingService.pair(
     endpoint: payload.endpoint,
     code: payload.code,
     device: 'Dart smoke',
   );
+  final token = result.token;
   stdout.writeln('paired');
 
   final connected = Completer<void>();

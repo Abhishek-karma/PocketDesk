@@ -43,6 +43,7 @@ dependencies:
   shared_preferences: ^2.5.6
   crypto: ^3.0.8
   nsd: ^5.0.1
+  cryptography: ^2.9.0
 
 dev_dependencies:
   flutter_test:
