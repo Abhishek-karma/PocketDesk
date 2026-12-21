@@ -73,6 +73,26 @@ if TYPE_CHECKING:
 
 LOGGER = logging.getLogger("pocketdesk.transport.ws")
 
+_IDLE_ACTIVITY = frozenset(
+    {
+        "move",
+        "click",
+        "down",
+        "up",
+        "scroll",
+        "zoom",
+        "tap_abs",
+        "pointer_abs",
+        "text",
+        "key",
+        "screen_start",
+        "screen_stop",
+        "file_begin",
+        "file_end",
+        "control_request",
+    }
+)
+
 __all__ = [
     "ClientInfo",
     "WebSocketServer",
@@ -319,12 +339,6 @@ class WebSocketServer:
 
         try:
             async for msg in ws:
-                idle_handle.cancel()
-                idle_handle = loop.call_later(
-                    self.idle_timeout,
-                    lambda: asyncio.create_task(self._close(ws, 4000)),
-                )
-
                 if msg.type is WSMsgType.TEXT:
                     try:
                         text_bytes = len(msg.data.encode("utf-8"))
@@ -354,7 +368,7 @@ class WebSocketServer:
                             hello_handle.cancel()
                             idle_handle.cancel()
                             idle_handle = loop.call_later(
-                                self.idle_timeout,
+                                session.idle_timeout_s,
                                 lambda: asyncio.create_task(self._close(ws, 4000)),
                             )
                             self._registry.connect(digest, ws)
@@ -390,6 +404,14 @@ class WebSocketServer:
                         continue
                     try:
                         await self._dispatch(session, parsed)
+                        if message_type in _IDLE_ACTIVITY:
+                            idle_handle.cancel()
+                            idle_handle = loop.call_later(
+                                session.idle_timeout_s,
+                                lambda: asyncio.create_task(
+                                    self._close(ws, 4000)
+                                ),
+                            )
                     except Exception:
                         LOGGER.exception("input injection failed")
                         if not ws.closed:
@@ -422,6 +444,11 @@ class WebSocketServer:
                             )
                             continue
                         self._registry.touch(session)
+                        idle_handle.cancel()
+                        idle_handle = loop.call_later(
+                            session.idle_timeout_s,
+                            lambda: asyncio.create_task(self._close(ws, 4000)),
+                        )
                         await self._files.handle_chunk(session, msg.data)
                     else:
                         await ws.send_str(
@@ -586,6 +613,7 @@ class WebSocketServer:
         )
         session.device_id = record.device_id
         session.permissions = frozenset(record.permissions)
+        session.idle_timeout_s = self.idle_timeout
         self._registry.register(session, record.device, record.hash)
         self._arbiter.register(session)
         LOGGER.info("client connected device=%s ip=%s", record.device, session.peer)
