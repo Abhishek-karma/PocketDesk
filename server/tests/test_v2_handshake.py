@@ -6,11 +6,12 @@ import asyncio
 import base64
 import json
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import aiohttp
 import pytest
-from aiohttp import ClientSession
+from aiohttp import ClientSession, WSMsgType
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from pocketdesk.app import PocketDeskServer
@@ -489,5 +490,81 @@ async def test_legacy_token_rejected_on_internet_profile(
             reply = await ws.receive_json()
             assert reply.get("code") == "forbidden"
             await ws.close()
+    finally:
+        await server.stop()
+
+
+async def test_legacy_token_v2_least_privilege(
+    client: ClientSession, server: PocketDeskServer
+) -> None:
+    store = server.tokens.devices
+    token = store.issue_token("LegacyLeast")
+    ws = await client.ws_connect(url(server, "/ws"), ssl=False)
+    await ws.receive_json()  # challenge
+    await ws.send_str(
+        json.dumps(
+            {
+                "t": "hello_v2",
+                "v": 2,
+                "device_id": "",
+                "nonce": "legacy-nonce",
+                "signature": "",
+                "token": token,
+                "timestamp": int(time.time()),
+            }
+        )
+    )
+    reply = await ws.receive_json()
+    assert reply["t"] == "hello_ok"
+    # Legacy v2 session can still send basic input.
+    await ws.send_str(json.dumps({"t": "move", "dx": 1, "dy": 1}))
+    await ws.close()
+
+
+async def test_rejected_message_does_not_reset_idle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(PocketDeskServer, "show_qr", lambda self: None)
+    from pocketdesk.transport.discovery import Discovery
+
+    monkeypatch.setattr(Discovery, "start", lambda self: None)
+    settings = Settings(
+        config_dir=tmp_path,
+        port=0,
+        server_name="TEST-PC",
+        pairing_global_rate_per_min=1000,
+    )
+    from pocketdesk.input.base import Injectors
+
+    server = PocketDeskServer(
+        settings,
+        web_dir=Path(__file__).parents[1] / "web",
+        injectors=Injectors(),
+        screen_source=None,
+        idle_timeout=0.05,
+    )
+    await server.start()
+    try:
+        async with ClientSession() as client:
+            token = await asyncio.to_thread(server.tokens.issue, "RejectedDevice")
+            record = server.tokens.lookup(token)
+            if record is not None:
+                server.tokens.devices._devices[record.device_id] = replace(
+                    server.tokens.devices._devices[record.device_id],
+                    permissions=(),
+                )
+            ws = await client.ws_connect(url(server, "/ws"), ssl=False)
+            await ws.receive_json()  # challenge
+            await ws.send_str(
+                json.dumps({"t": "hello", "v": 1, "token": token, "device": "RejectedDevice"})
+            )
+            reply = await ws.receive_json()
+            assert reply["t"] == "hello_ok"
+            await ws.send_str(json.dumps({"t": "move", "dx": 1, "dy": 1}))
+            rejected = await ws.receive_json()
+            assert rejected.get("code") == "forbidden"
+            message = await asyncio.wait_for(ws.receive(), timeout=5.0)
+            assert message.type is WSMsgType.CLOSE
+            assert message.data == 4000
     finally:
         await server.stop()
