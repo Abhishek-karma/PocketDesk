@@ -499,6 +499,12 @@ class WebSocketServer:
 
         record = None
         legacy = False
+        if hello.token is not None and self.settings.transport_profile == "internet":
+            await ws.send_str(
+                encode_message(error("forbidden", "legacy not allowed on internet"))
+            )
+            await self._close(ws, 4403)
+            return None
         if hello.token is not None:
             rec, _ = await asyncio.to_thread(self.tokens.authenticate, hello.token)
             if rec is not None:
@@ -510,6 +516,13 @@ class WebSocketServer:
         if (record is None or record.public_key is None) and not (legacy and record is not None):
             await ws.send_str(encode_message(error("auth_failed", "unknown device")))
             await self._close(ws, 4401)
+            return None
+        # Internet profiles reject legacy tokens.
+        if legacy and self.settings.transport_profile == "internet":
+            await ws.send_str(
+                encode_message(error("forbidden", "legacy not allowed on internet"))
+            )
+            await self._close(ws, 4403)
             return None
         # No downgrade: a device with a key cannot authenticate with a legacy token.
         if legacy and record is not None and record.public_key is not None:
@@ -580,6 +593,12 @@ class WebSocketServer:
 
     async def _hello(self, session: Session, hello: Hello) -> str | None:
         ws = session.ws
+        if self.settings.transport_profile == "internet":
+            await ws.send_str(
+                encode_message(error("forbidden", "v1 not allowed on internet"))
+            )
+            await self._close(ws, 4403)
+            return None
         if hello.v != PROTOCOL_VERSION:
             await ws.send_str(
                 encode_message(error("unsupported", "unsupported version"))

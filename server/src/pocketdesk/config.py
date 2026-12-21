@@ -56,6 +56,7 @@ class Settings:
     panic_hotkey: str = "ctrl+alt+shift+p"
     screen_capture_cursor: bool = True
     log_level: str = "INFO"
+    transport_profile: str = "lan"
 
     def __post_init__(self) -> None:
         if not 0 <= self.port <= 65535:  # 0 = ephemeral port for tests
@@ -76,6 +77,8 @@ class Settings:
             raise ValueError("ip_lockout_minutes must be non-negative")
         if self.pairing_global_rate_per_min < 1:
             raise ValueError("pairing_global_rate_per_min must be at least 1")
+        if self.transport_profile not in {"lan", "internet"}:
+            raise ValueError("transport_profile must be lan or internet")
         try:
             bind = ipaddress.ip_address(self.bind_address)
         except ValueError as exc:

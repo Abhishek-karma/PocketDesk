@@ -410,3 +410,84 @@ async def test_resume_session_grace_accepted(
     reply2 = await ws2.receive_json()
     assert reply2["t"] == "hello_ok"
     await ws2.close()
+
+
+async def test_v1_hello_rejected_on_internet_profile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(PocketDeskServer, "show_qr", lambda self: None)
+    from pocketdesk.transport.discovery import Discovery
+
+    monkeypatch.setattr(Discovery, "start", lambda self: None)
+    settings = Settings(
+        config_dir=tmp_path,
+        port=0,
+        server_name="TEST-PC",
+        transport_profile="internet",
+        pairing_global_rate_per_min=1000,
+    )
+    from pocketdesk.input.base import Injectors
+
+    server = PocketDeskServer(
+        settings,
+        web_dir=Path(__file__).parents[1] / "web",
+        injectors=Injectors(),
+        screen_source=None,
+    )
+    await server.start()
+    try:
+        async with ClientSession() as client:
+            ws = await client.ws_connect(url(server, "/ws"), ssl=False)
+            await ws.receive_json()  # challenge
+            await ws.send_str(json.dumps({"t": "hello", "v": 1, "token": "x", "device": "d"}))
+            reply = await ws.receive_json()
+            assert reply.get("code") == "forbidden"
+            await ws.close()
+    finally:
+        await server.stop()
+
+
+async def test_legacy_token_rejected_on_internet_profile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(PocketDeskServer, "show_qr", lambda self: None)
+    from pocketdesk.transport.discovery import Discovery
+
+    monkeypatch.setattr(Discovery, "start", lambda self: None)
+    settings = Settings(
+        config_dir=tmp_path,
+        port=0,
+        server_name="TEST-PC",
+        transport_profile="internet",
+        pairing_global_rate_per_min=1000,
+    )
+    from pocketdesk.input.base import Injectors
+
+    server = PocketDeskServer(
+        settings,
+        web_dir=Path(__file__).parents[1] / "web",
+        injectors=Injectors(),
+        screen_source=None,
+    )
+    await server.start()
+    try:
+        async with ClientSession() as client:
+            ws = await client.ws_connect(url(server, "/ws"), ssl=False)
+            await ws.receive_json()  # challenge
+            await ws.send_str(
+                json.dumps(
+                    {
+                        "t": "hello_v2",
+                        "v": 2,
+                        "device_id": "",
+                        "nonce": "n",
+                        "signature": "",
+                        "token": "legacy-token",
+                    }
+                )
+            )
+            reply = await ws.receive_json()
+            assert reply.get("code") == "forbidden"
+            await ws.close()
+    finally:
+        await server.stop()
