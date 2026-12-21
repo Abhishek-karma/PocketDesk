@@ -491,3 +491,16 @@ Add:
    R6; not selected in these docs).
 7. Direct-path traversal method and deployment gate (separate ADR before R8).
 8. WebRTC/H.264/TURN decision and dependency approval (R9).
+
+## 11. Signature test vectors (R5)
+
+Example signing input (domain-separated, UTF-8):
+
+```
+d_example:example-nonce:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+```
+
+The device signs this exact byte string with its Ed25519 private key. The
+server recomputes the same string using the pinned server fingerprint and
+verifies the signature. A mismatch, a reused nonce, a revoked device key or a
+wrong server fingerprint fails with `auth_failed` and close **4401**.

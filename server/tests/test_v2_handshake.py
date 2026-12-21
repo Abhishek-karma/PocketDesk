@@ -201,3 +201,66 @@ async def test_hello_v2_revoked_key_rejected(
     reply = await ws.receive_json()
     assert reply.get("code") == "auth_failed"
     await ws.close()
+
+
+async def test_hello_v2_legacy_token_least_privilege(
+    client: ClientSession, server: PocketDeskServer
+) -> None:
+    store = server.tokens.devices
+    token = store.issue_token("LegacyLeast")
+    record = next(iter(store._devices.values()))
+    assert set(record.permissions) == {
+        "input.pointer",
+        "input.keyboard",
+        "input.media",
+        "screen.view",
+        "files.upload",
+    }
+    ws = await client.ws_connect(url(server, "/ws"), ssl=False)
+    await ws.send_str(
+        json.dumps(
+            {
+                "t": "hello_v2",
+                "v": 2,
+                "device_id": "",
+                "nonce": "least-nonce",
+                "signature": "",
+                "token": token,
+            }
+        )
+    )
+    reply = await ws.receive_json()
+    assert reply["t"] == "hello_ok"
+    await ws.close()
+
+
+async def test_hello_v2_wrong_server_key_rejected(
+    client: ClientSession, server: PocketDeskServer
+) -> None:
+    store = server.tokens.devices
+    private_key = Ed25519PrivateKey.generate()
+    public_b64 = base64.b64encode(
+        private_key.public_key().public_bytes_raw()
+    ).decode()
+    store.issue_token("WrongHost", public_key=public_b64)
+    record = next(iter(store._devices.values()))
+    nonce = "wrong-host-nonce"
+    # Sign over a different fingerprint than the server's.
+    data = f"{record.device_id}:{nonce}:wrong-fingerprint".encode()
+    sig = base64.b64encode(private_key.sign(data)).decode()
+    ws = await client.ws_connect(url(server, "/ws"), ssl=False)
+    await ws.send_str(
+        json.dumps(
+            {
+                "t": "hello_v2",
+                "v": 2,
+                "device_id": record.device_id,
+                "nonce": nonce,
+                "signature": sig,
+                "timestamp": int(time.time()),
+            }
+        )
+    )
+    reply = await ws.receive_json()
+    assert reply.get("code") == "auth_failed"
+    await ws.close()
