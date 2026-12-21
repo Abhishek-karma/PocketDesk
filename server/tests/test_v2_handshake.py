@@ -327,3 +327,31 @@ async def test_challenge_advertises_v2_device_key(
     assert challenge["v"] == 2
     assert "device_key" in challenge["methods"]
     await ws.close()
+
+
+async def test_no_downgrade_device_with_key_rejects_legacy_token(
+    client: ClientSession, server: PocketDeskServer
+) -> None:
+    store = server.tokens.devices
+    private_key = Ed25519PrivateKey.generate()
+    public_b64 = base64.b64encode(
+        private_key.public_key().public_bytes_raw()
+    ).decode()
+    token = store.issue_token("NoDowngrade", public_key=public_b64)
+    ws = await client.ws_connect(url(server, "/ws"), ssl=False)
+    await ws.receive_json()  # challenge
+    await ws.send_str(
+        json.dumps(
+            {
+                "t": "hello_v2",
+                "v": 2,
+                "device_id": "",
+                "nonce": "nd-nonce",
+                "signature": "",
+                "token": token,
+            }
+        )
+    )
+    reply = await ws.receive_json()
+    assert reply.get("code") == "forbidden"
+    await ws.close()

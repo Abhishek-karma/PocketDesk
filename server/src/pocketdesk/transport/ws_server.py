@@ -132,6 +132,7 @@ class WebSocketServer:
         self.idle_timeout = idle_timeout
         self._single_controller = bool(single_controller)
         self._used_nonces: set[str] = set()
+        self._recent_drops: dict[str, float] = {}
         if desktop_available is None:
             self._desktop_available = active_desktop_available()
         else:
@@ -433,6 +434,8 @@ class WebSocketServer:
             hello_handle.cancel()
             idle_handle.cancel()
             self._arbiter.unregister(session)
+            if session.session_id:
+                self._recent_drops[session.session_id] = self.clock.now()
             self._registry.remove(session)
             await self._screen.cleanup(session)
             await self._files.cleanup(session)
@@ -447,6 +450,14 @@ class WebSocketServer:
             await ws.send_str(encode_message(error("unsupported", "unsupported version")))
             await self._close(ws, 4402)
             return None
+        if hello.resume_session:
+            dropped = self._recent_drops.get(hello.resume_session)
+            if dropped is None or self.clock.now() - dropped > 120:
+                await ws.send_str(
+                    encode_message(error("auth_failed", "resume expired"))
+                )
+                await self._close(ws, 4401)
+                return None
         if hello.nonce in self._used_nonces:
             await ws.send_str(encode_message(error("auth_failed", "replayed nonce")))
             await self._close(ws, 4401)
@@ -472,6 +483,11 @@ class WebSocketServer:
         if (record is None or record.public_key is None) and not (legacy and record is not None):
             await ws.send_str(encode_message(error("auth_failed", "unknown device")))
             await self._close(ws, 4401)
+            return None
+        # No downgrade: a device with a key cannot authenticate with a legacy token.
+        if legacy and record is not None and record.public_key is not None:
+            await ws.send_str(encode_message(error("forbidden", "device key required")))
+            await self._close(ws, 4403)
             return None
 
         if record.public_key is not None:
@@ -529,7 +545,8 @@ class WebSocketServer:
         if session.pending_approval:
             loop = asyncio.get_event_loop()
             session.approval_handle = loop.call_later(
-                120.0, lambda: asyncio.create_task(self._close(ws, 4401))
+                float(self.settings.pairing_code_ttl_s),
+                lambda: asyncio.create_task(self._close(ws, 4401)),
             )
         LOGGER.info("client connected (v2) device=%s ip=%s", record.name, session.peer)
         return digest

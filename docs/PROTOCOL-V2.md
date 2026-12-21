@@ -1,10 +1,10 @@
 # PocketDesk wire protocol — v2 draft
 
-Status: **R5 in progress**. Device keys, server identity keys, `hello_v2`,
-session grants, replay/expiry handling and the idle-activity list are being
-implemented. `docs/PROTOCOL.md` (v1) remains the source of truth for LAN v1
-and is frozen for breaking changes. Update this file before code for any wire
-change, following `AGENTS.md`.
+Status: **R5 largely implemented**. Device keys, server identity keys,
+`challenge`/`hello_v2`, session grants, pending approval, replay/expiry
+handling and the idle-activity list are implemented. `docs/PROTOCOL.md` (v1)
+remains the source of truth for LAN v1 and is frozen for breaking changes.
+Update this file before code for any wire change, following `AGENTS.md`.
 
 ## 1. Goals and compatibility
 

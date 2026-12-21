@@ -50,6 +50,7 @@ class HelloV2(_Model):
     signature: str = Field(min_length=0, max_length=256)
     token: str | None = None
     timestamp: int | None = None
+    resume_session: str | None = None
 
 
 class ControlRequest(_Model):
