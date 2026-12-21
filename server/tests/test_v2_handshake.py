@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import time
 from pathlib import Path
 
+import aiohttp
 import pytest
 from aiohttp import ClientSession
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -271,4 +273,57 @@ async def test_hello_v2_wrong_server_key_rejected(
     )
     reply = await ws.receive_json()
     assert reply.get("code") == "auth_failed"
+    await ws.close()
+
+
+async def test_pending_approval_timeout_closes(
+    client: ClientSession, server: PocketDeskServer
+) -> None:
+    object.__setattr__(server.settings, "pairing_code_ttl_s", 1)
+    store = server.tokens.devices
+    private_key = Ed25519PrivateKey.generate()
+    public_b64 = base64.b64encode(
+        private_key.public_key().public_bytes_raw()
+    ).decode()
+    store.issue_token("PendingPhone", public_key=public_b64)
+    record = next(iter(store._devices.values()))
+    from dataclasses import replace
+
+    from pocketdesk.auth.devices import TRUST_ATTENDED_ONLY
+
+    store._devices[record.device_id] = replace(
+        record, trust=TRUST_ATTENDED_ONLY
+    )
+    nonce = "pending-nonce"
+    data = f"{record.device_id}:{nonce}:{server.server_identity.fingerprint}".encode()
+    sig = base64.b64encode(private_key.sign(data)).decode()
+    ws = await client.ws_connect(url(server, "/ws"), ssl=False)
+    await ws.receive_json()  # challenge
+    await ws.send_str(
+        json.dumps(
+            {
+                "t": "hello_v2",
+                "v": 2,
+                "device_id": record.device_id,
+                "nonce": nonce,
+                "signature": sig,
+                "timestamp": int(time.time()),
+            }
+        )
+    )
+    reply = await ws.receive_json()
+    assert reply["t"] == "hello_ok"
+    msg = await asyncio.wait_for(ws.receive(), timeout=5.0)
+    assert msg.type == aiohttp.WSMsgType.CLOSE
+    assert msg.data == 4401
+
+
+async def test_challenge_advertises_v2_device_key(
+    client: ClientSession, server: PocketDeskServer
+) -> None:
+    ws = await client.ws_connect(url(server, "/ws"), ssl=False)
+    challenge = await ws.receive_json()
+    assert challenge["t"] == "challenge"
+    assert challenge["v"] == 2
+    assert "device_key" in challenge["methods"]
     await ws.close()
