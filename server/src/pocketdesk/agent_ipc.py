@@ -93,10 +93,13 @@ class AgentSession:
 
 
 class AgentIPCServer:
-    def __init__(self, server: Any, host: str = "127.0.0.1", port: int = 8766) -> None:
+    def __init__(
+        self, server: Any, host: str = "127.0.0.1", port: int = 8766, token: str | None = None
+    ) -> None:
         self.server = server
         self.host = host
         self.port = port
+        self.token = token
         self._site: asyncio.AbstractServer | None = None
         self.session: AgentSession | None = None
 
@@ -114,6 +117,19 @@ class AgentIPCServer:
             self.session = None
 
     async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            first = await asyncio.wait_for(reader.readline(), timeout=5.0)
+        except TimeoutError:
+            first = b""
+        try:
+            hello = json.loads(first.decode("utf-8")) if first else {}
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            hello = {}
+        if hello.get("t") != "hello" or (self.token is not None and hello.get("token") != self.token):
+            writer.close()
+            with contextlib.suppress(Exception):
+                await writer.wait_closed()
+            return
         session = AgentSession(self.server, reader, writer)
         self.session = session
         self.server.agent_session = session

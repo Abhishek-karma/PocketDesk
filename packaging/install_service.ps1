@@ -14,8 +14,8 @@ if (-not (Test-Path $Python)) {
     throw "Python not found at $Python"
 }
 
-$binPath = "`"$Python`" -m pocketdesk.windows_service"
-sc.exe create PocketDesk binPath= $binPath start= auto
+& $Python -m pocketdesk.windows_service install
+sc.exe config PocketDesk start= auto
 sc.exe description PocketDesk "PocketDesk unattended access service."
 sc.exe start PocketDesk
 Write-Host "PocketDesk service installed and started."

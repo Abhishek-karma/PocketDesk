@@ -18,7 +18,7 @@ from pocketdesk.ui.tray import Tray, TrayActions
 LOGGER = logging.getLogger("pocketdesk")
 
 
-async def _run_agent(host: str, port: int) -> None:
+async def _run_agent(host: str, port: int, token: str | None = None) -> None:
     import base64
     import json
     import uuid
@@ -130,7 +130,12 @@ async def _run_agent(host: str, port: int) -> None:
         raise ValueError(f"unknown method: {method}")
 
     reader, writer = await asyncio.open_connection(host, port)
-    writer.write(b'{"t":"hello"}\n')
+    import json as _json
+
+    hello = {"t": "hello"}
+    if token is not None:
+        hello["token"] = token
+    writer.write((_json.dumps(hello) + "\n").encode("utf-8"))
     await writer.drain()
 
     async def send_heartbeat() -> None:
@@ -275,7 +280,14 @@ def main() -> None:
     LOGGER.info("PocketDesk %s starting on port %d", __version__, settings.port)
     try:
         if args.agent:
-            asyncio.run(_run_agent(args.service_host, args.service_port))
+            token = None
+            try:
+                token_path = settings.config_dir / "agent_ipc.token"
+                if token_path.exists():
+                    token = token_path.read_text(encoding="utf-8").strip()
+            except OSError:
+                token = None
+            asyncio.run(_run_agent(args.service_host, args.service_port, token))
         elif args.service:
             asyncio.run(run(settings, service_mode=True))
         else:

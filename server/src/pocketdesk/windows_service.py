@@ -18,13 +18,13 @@ except ImportError:  # pragma: no cover - non-Windows hosts
     _HAS_PYWIN32 = False
 
 
-def run_service_mode() -> None:
+async def run_service_mode() -> None:
     from pocketdesk.__main__ import run
     from pocketdesk.config import load_settings, setup_logging
 
     settings = load_settings()
     setup_logging(settings.log_level, None)
-    asyncio.run(run(settings, service_mode=True))
+    await run(settings, service_mode=True)
 
 
 if _HAS_PYWIN32:  # pragma: no cover - Windows-only
@@ -44,10 +44,25 @@ if _HAS_PYWIN32:  # pragma: no cover - Windows-only
             win32event.SetEvent(self._stop_event)
 
         def SvcDoRun(self) -> None:
+            async def _runner() -> None:
+                await run_service_mode()
+
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            task = loop.create_task(_runner())
+
+            async def _wait_stop() -> None:
+                await loop.run_in_executor(
+                    None, win32event.WaitForSingleObject, self._stop_event, win32event.INFINITE
+                )
+                task.cancel()
+
             try:
-                run_service_mode()
+                loop.run_until_complete(asyncio.gather(task, _wait_stop(), return_exceptions=True))
             except Exception:
                 LOGGER.exception("PocketDesk service failed")
+            finally:
+                loop.close()
 
 
 def main() -> None:

@@ -82,6 +82,7 @@ class PocketDeskServer:
         self.agent_ipc_port = int(agent_ipc_port)
         self.agent_connected = False
         self.agent_session = None
+        self.agent_ipc_token: str | None = None
         self.clock: Clock = clock or SystemClock()
         if injectors is not None:
             self.injectors = injectors
@@ -347,9 +348,25 @@ class PocketDeskServer:
         self.ws_server.attach_loop(self._loop)
         self._agent_ipc: AgentIPCServer | None = None
         if self.service_mode and self.agent_ipc_port > 0:
+            import os
+            import secrets
+
+            token_path = self.settings.config_dir / "agent_ipc.token"
+            if token_path.exists():
+                self.agent_ipc_token = token_path.read_text(encoding="utf-8").strip()
+            else:
+                self.agent_ipc_token = secrets.token_urlsafe(32)
+                self.settings.config_dir.mkdir(parents=True, exist_ok=True)
+                token_path.write_text(self.agent_ipc_token, encoding="utf-8")
+                try:
+                    os.chmod(token_path, 0o600)
+                except OSError:
+                    pass
             from pocketdesk.agent_ipc import AgentIPCServer
 
-            self._agent_ipc = AgentIPCServer(self, port=self.agent_ipc_port)
+            self._agent_ipc = AgentIPCServer(
+                self, token=self.agent_ipc_token, port=self.agent_ipc_port
+            )
             await self._agent_ipc.start()
         self._stop_event.clear()
         await self.runner.setup()
