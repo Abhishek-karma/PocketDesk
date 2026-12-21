@@ -20,6 +20,17 @@ class Pong(_Model):
     n: int
 
 
+class ControlGranted(_Model):
+    t: Literal["control_granted"] = "control_granted"
+    session: str
+
+
+class ControlDenied(_Model):
+    t: Literal["control_denied"] = "control_denied"
+    code: str = "controller_busy"
+    holder: str
+
+
 class Caps(_Model):
     t: Literal["caps"] = "caps"
     caps: list[str]

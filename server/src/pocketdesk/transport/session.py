@@ -51,13 +51,15 @@ class Session:
     limiter: RateLimiter
     files: FileState
     device: str = ""
+    device_id: str = ""
     digest: str = ""
     authenticated: bool = False
     streaming: bool = False
     last_activity: float = 0.0
     presenting: bool = False
-    # Placeholder for the per-device permission set added in R3.
+    # Per-device permission set enforced in dispatch (R3).
     permissions: frozenset[str] | None = None
+    is_controller: bool = True
     held_buttons: set[str] = field(default_factory=set)
     held_keys: set[str] = field(default_factory=set)
     screen: ScreenState = field(default_factory=ScreenState)

@@ -29,7 +29,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     final client = state.client;
     final connected = state.status == LinkStatus.connected;
     final pages = <Widget>[
-      TouchpadScreen(client: client, settings: settings),
+      TouchpadScreen(client: client, settings: settings, connected: connected),
       KeyboardScreen(client: client, connected: connected),
       ScreenScreen(
         client: client,

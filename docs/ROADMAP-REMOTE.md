@@ -28,10 +28,10 @@ Design inputs: `docs/AUDIT.md`, `docs/ARCHITECTURE-REMOTE.md`,
 **Exit:** existing paired phones still connect with v1; store migration is tested; no secrets in logs.
 
 ## Milestone R3 — Permissions, controller role, input arbiter
-- [ ] Enforce per-device permissions in dispatch; default least privilege (`system` off, `unattended` off).
-- [ ] Add single-controller rule behind a flag (default off for LAN v1), `control_request`/`control_granted`/`control_denied`.
-- [ ] Add `InputArbiter`: session ownership, global held-state, release-all on session close/revoke/pause/agent error; flush release on client disconnect.
-- [ ] Fix Flutter touchpad stale `_down` on connection loss; test it.
+- [x] Enforce per-device permissions in dispatch; default least privilege (`system` off, `unattended` off).
+- [x] Add single-controller rule behind a flag (default off for LAN v1), `control_request`/`control_granted`/`control_denied`.
+- [x] Add `InputArbiter`: session ownership, global held-state, release-all on session close/revoke/pause/agent error; flush release on client disconnect.
+- [x] Fix Flutter touchpad stale `_down` on connection loss; test it.
 **Exit:** permission denial tests, controller conflict test, release-on-drop test pass; v1 LAN behaviour unchanged with flag off.
 
 ## Milestone R4 — Windows service + interactive agent

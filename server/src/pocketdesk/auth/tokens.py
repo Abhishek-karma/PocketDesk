@@ -19,6 +19,8 @@ class TokenRecord:
     created: float
     last_seen: float
     first_used: bool = False
+    device_id: str = ""
+    permissions: tuple[str, ...] = ()
 
 
 def _view(record: DeviceRecord) -> TokenRecord:
@@ -28,6 +30,8 @@ def _view(record: DeviceRecord) -> TokenRecord:
         created=record.created,
         last_seen=record.last_seen,
         first_used=record.first_used,
+        device_id=record.device_id,
+        permissions=record.permissions,
     )
 
 

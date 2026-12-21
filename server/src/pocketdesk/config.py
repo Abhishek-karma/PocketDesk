@@ -51,6 +51,7 @@ class Settings:
     max_file_size_bytes: int = 2 * 1024**3
     allow_executables: bool = False
     allow_system_actions: bool = False
+    single_controller: bool = False
     max_concurrent_transfers: int = 2
     panic_hotkey: str = "ctrl+alt+shift+p"
     screen_capture_cursor: bool = True

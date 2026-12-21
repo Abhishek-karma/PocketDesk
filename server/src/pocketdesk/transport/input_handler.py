@@ -174,13 +174,15 @@ class InputHandler:
             session.moves.flush()
         except Exception:
             LOGGER.exception("mouse move injection failed")
-        for button in session.held_buttons:
+        for button in list(session.held_buttons):
             try:
                 self._injectors.mouse.up(button)
             except Exception:
                 LOGGER.exception("mouse release failed")
-        for key in session.held_keys:
+        session.held_buttons.clear()
+        for key in list(session.held_keys):
             try:
                 self._injectors.keyboard.key(key, "up")
             except Exception:
                 LOGGER.exception("key release failed")
+        session.held_keys.clear()

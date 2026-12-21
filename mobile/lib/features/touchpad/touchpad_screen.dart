@@ -13,10 +13,12 @@ class TouchpadScreen extends StatelessWidget {
     super.key,
     required this.client,
     required this.settings,
+    this.connected = true,
   });
 
   final DeskClient? client;
   final AppSettings settings;
+  final bool connected;
 
   @override
   Widget build(BuildContext context) {
@@ -32,6 +34,7 @@ class TouchpadScreen extends StatelessWidget {
                     child: _TouchpadSurface(
                       client: client,
                       settings: settings,
+                      connected: connected,
                     ),
                   ),
                   Positioned(
@@ -88,10 +91,12 @@ class _TouchpadSurface extends StatefulWidget {
   const _TouchpadSurface({
     required this.client,
     required this.settings,
+    this.connected = true,
   });
 
   final DeskClient? client;
   final AppSettings settings;
+  final bool connected;
 
   @override
   State<_TouchpadSurface> createState() => _TouchpadSurfaceState();
@@ -117,6 +122,23 @@ class _TouchpadSurfaceState extends State<_TouchpadSurface> {
     _holdTimer?.cancel();
     if (_down) widget.client?.send({'t': 'up', 'b': 'left'});
     super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(covariant _TouchpadSurface oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.connected != widget.connected) {
+      if (!widget.connected && _down) {
+        widget.client?.send({'t': 'up', 'b': 'left'});
+        _down = false;
+      }
+      if (!widget.connected) {
+        _holdTimer?.cancel();
+        _pointers.clear();
+        _mode = 0;
+        _moved = false;
+      }
+    }
   }
 
   void _sendMove(double dx, double dy) {

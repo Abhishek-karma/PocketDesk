@@ -20,6 +20,7 @@ from pocketdesk.protocol.codec import FILE_CHUNK, MAX_BINARY_FRAME, SCREEN_FRAME
 from pocketdesk.protocol.messages import (
     PROTOCOL_VERSION,
     Caps,
+    ControlRequest,
     FileBegin,
     FileCancel,
     FileEnd,
@@ -35,7 +36,9 @@ from pocketdesk.protocol.messages import (
     error,
     parse_client_message,
 )
+from pocketdesk.protocol.server_messages import ControlDenied, ControlGranted
 from pocketdesk.transport.file_handler import FileHandler
+from pocketdesk.transport.input_arbiter import InputArbiter
 from pocketdesk.transport.input_handler import InputHandler
 from pocketdesk.transport.rate_limit import RateLimiter
 from pocketdesk.transport.screen_handler import (
@@ -100,6 +103,7 @@ class WebSocketServer:
         received_dir: Path | None = None,
         hello_timeout: float = 5.0,
         idle_timeout: float = 15.0,
+        single_controller: bool = False,
     ) -> None:
         self.settings = settings
         self.tokens = tokens
@@ -111,9 +115,11 @@ class WebSocketServer:
         self.on_file_received: Callable[[str, int], None] | None = None
         self.hello_timeout = hello_timeout
         self.idle_timeout = idle_timeout
+        self._single_controller = bool(single_controller)
         self.paused = False
         self.on_first_connection: Callable[[str], None] | None = None
         self._registry = SessionRegistry(clock)
+        self._arbiter = InputArbiter(injectors, single_controller=self._single_controller)
         self._loop: asyncio.AbstractEventLoop | None = None
         self._screen = ScreenHandler(
             settings, screen_source, injectors.mouse, self._set_streaming
@@ -130,6 +136,17 @@ class WebSocketServer:
     @property
     def capabilities(self) -> tuple[str, ...]:
         return tuple(self._capabilities)
+
+    @property
+    def single_controller(self) -> bool:
+        return self._single_controller
+
+    @single_controller.setter
+    def single_controller(self, value: bool) -> None:
+        self._single_controller = bool(value)
+        arbiter = getattr(self, "_arbiter", None)
+        if arbiter is not None:
+            arbiter.single_controller = bool(value)
 
     def attach_loop(self, loop: asyncio.AbstractEventLoop) -> None:
         self._loop = loop
@@ -323,6 +340,11 @@ class WebSocketServer:
                             )
                         )
                     elif frame_type == FILE_CHUNK:
+                        if "files.upload" not in self._session_permissions(session):
+                            await ws.send_str(
+                                encode_message(error("forbidden", "permission denied"))
+                            )
+                            continue
                         await self._files.handle_chunk(session, msg.data)
                     else:
                         await ws.send_str(
@@ -334,10 +356,12 @@ class WebSocketServer:
         finally:
             hello_handle.cancel()
             idle_handle.cancel()
+            self._arbiter.unregister(session)
             self._registry.remove(session)
             await self._screen.cleanup(session)
             await self._files.cleanup(session)
             await self._input.cleanup(session)
+            self._arbiter.release(session)
 
         return ws
 
@@ -366,7 +390,10 @@ class WebSocketServer:
                 )
             )
         )
+        session.device_id = record.device_id
+        session.permissions = frozenset(record.permissions)
         self._registry.register(session, record.device, record.hash)
+        self._arbiter.register(session)
         LOGGER.info("client connected device=%s ip=%s", record.device, session.peer)
         if first_use and self.on_first_connection is not None:
             try:
@@ -376,6 +403,24 @@ class WebSocketServer:
         return record.hash
 
     async def _dispatch(self, session: Session, message: BaseModel) -> None:
+        if isinstance(message, ControlRequest):
+            await self._control_request(session)
+            return
+        # Enforce per-device permissions before any feature handling.
+        required = self._required_permission(message)
+        if required is not None:
+            current = self._session_permissions(session)
+            if required not in current:
+                await session.ws.send_str(
+                    encode_message(error("forbidden", "permission denied"))
+                )
+                return
+        # Single-controller gate for input messages (flag on only).
+        if self.single_controller and not session.is_controller and self._is_input_message(message):
+            await session.ws.send_str(
+                encode_message(error("controller_busy", "another session owns input"))
+            )
+            return
         if not isinstance(message, Move):
             session.moves.flush()
         if isinstance(message, ScreenStart):
@@ -394,3 +439,110 @@ class WebSocketServer:
             await self._files.cancel(session, message)
         else:
             await self._input.dispatch(session, message)
+
+    async def _control_request(self, session: Session) -> None:
+        ws = session.ws
+        granted, holder = self._arbiter.request_control(session)
+        if granted:
+            session.is_controller = True
+            await ws.send_str(
+                encode_message(ControlGranted(session=session.digest or session.device))
+            )
+        else:
+            await ws.send_str(
+                encode_message(
+                    ControlDenied(code="controller_busy", holder=holder or "")
+                )
+            )
+
+    def _session_permissions(self, session: Session) -> frozenset[str]:
+        record = None
+        if session.device_id:
+            record = self.tokens.devices.get(session.device_id)
+        if record is None and session.digest:
+            record = self.tokens.devices.get_by_token_hash(session.digest)
+        if record is not None:
+            return frozenset(record.permissions)
+        if session.permissions is not None:
+            return session.permissions
+        return frozenset()
+
+    @staticmethod
+    def _is_input_message(message: BaseModel) -> bool:
+        from pocketdesk.protocol.messages import (
+            Click,
+            Down,
+            Hotkey,
+            Key,
+            Media,
+            Move,
+            PointerAbs,
+            Present,
+            Scroll,
+            System,
+            TapAbs,
+            Text,
+            Up,
+            Zoom,
+        )
+
+        return isinstance(
+            message,
+            (
+                Move,
+                Click,
+                Down,
+                Up,
+                Scroll,
+                Zoom,
+                TapAbs,
+                PointerAbs,
+                Text,
+                Key,
+                Hotkey,
+                Media,
+                Present,
+                System,
+            ),
+        )
+
+    @staticmethod
+    def _required_permission(message: BaseModel) -> str | None:
+        from pocketdesk.protocol.messages import (
+            Click,
+            Down,
+            FileBegin,
+            FileCancel,
+            FileEnd,
+            Hotkey,
+            Key,
+            Media,
+            Move,
+            PointerAbs,
+            Present,
+            ScreenAck,
+            ScreenStart,
+            ScreenStop,
+            ScreenUpdate,
+            Scroll,
+            System,
+            TapAbs,
+            Text,
+            Up,
+            Zoom,
+        )
+
+        if isinstance(message, (Move, Click, Down, Up, Scroll, Zoom, TapAbs, PointerAbs)):
+            return "input.pointer"
+        if isinstance(message, (Text, Key, Hotkey)):
+            return "input.keyboard"
+        if isinstance(message, (Media, Present)):
+            return "input.media"
+        # ``system`` is gated by the server capability/cap flag (v1 behaviour);
+        # the per-device ``input.system`` permission is a v2 concern.
+        if isinstance(message, (ScreenStart, ScreenUpdate, ScreenStop, ScreenAck)):
+            return "screen.view"
+        if isinstance(message, (FileBegin, FileEnd, FileCancel)):
+            return "files.upload"
+        # Binary file chunks are handled separately; permission checked at begin.
+        return None

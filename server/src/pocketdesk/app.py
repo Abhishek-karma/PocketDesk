@@ -109,6 +109,7 @@ class PocketDeskServer:
             received_dir=self.received_dir,
             hello_timeout=hello_timeout,
             idle_timeout=idle_timeout,
+            single_controller=settings.single_controller,
         )
         self.app = create_app(
             HttpContext(

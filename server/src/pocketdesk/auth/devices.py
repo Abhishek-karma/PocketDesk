@@ -265,6 +265,26 @@ class DeviceStore:
         with self._lock:
             return self._devices.get(device_id)
 
+    def get_by_token_hash(self, digest: str) -> DeviceRecord | None:
+        with self._lock:
+            device_id = self._by_token_hash.get(digest)
+            return self._devices.get(device_id) if device_id is not None else None
+
+    def set_permissions(
+        self, device_id: str, permissions: tuple[str, ...] | list[str]
+    ) -> bool:
+        with self._lock:
+            record = self._devices.get(device_id)
+            if record is None:
+                return False
+            updated = replace(record, permissions=tuple(permissions))
+            self._devices[device_id] = updated
+            self._save()
+            return True
+
+    update_permissions = set_permissions
+    set_device_permissions = set_permissions
+
     def revoke(self, device_id: str) -> bool:
         """Revoke one device by id, remove its token and notify the revoke hook."""
         with self._lock:
