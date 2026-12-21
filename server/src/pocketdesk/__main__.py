@@ -18,15 +18,35 @@ from pocketdesk.ui.tray import Tray, TrayActions
 LOGGER = logging.getLogger("pocketdesk")
 
 
+async def _run_agent(host: str, port: int) -> None:
+
+    _reader, writer = await asyncio.open_connection(host, port)
+    writer.write(b'{"t":"hello"}\n')
+    await writer.drain()
+    try:
+        while True:
+            writer.write(b'{"t":"heartbeat"}\n')
+            await writer.drain()
+            await asyncio.sleep(2.0)
+    finally:
+        writer.close()
+        with contextlib.suppress(Exception):
+            await writer.wait_closed()
+
+
 async def _monitor_desktop(server: PocketDeskServer) -> None:
     while True:
-        await server.ws_server.refresh_desktop()
+        if not getattr(server, "service_mode", False):
+            await server.ws_server.refresh_desktop()
         await asyncio.sleep(2.0)
 
 
-async def run(settings: Settings) -> None:
+async def run(settings: Settings, service_mode: bool = False) -> None:
     """Start the server, tray and panic hotkey until the tray asks to quit."""
-    server = PocketDeskServer(settings)
+    agent_port = 8766 if service_mode else 0
+    server = PocketDeskServer(
+        settings, service_mode=service_mode, agent_ipc_port=agent_port
+    )
     await server.start()
     actions = TrayActions(
         show_qr=server.display_qr,
@@ -39,17 +59,19 @@ async def run(settings: Settings) -> None:
         panic=server.request_panic,
         quit=server.request_stop,
     )
-    tray = Tray(server.snapshot, actions, settings.panic_hotkey)
-    server.set_notifier(tray.notify)
-    server.set_file_notifier(tray.notify_file)
-    tray.start()
     desktop_task = asyncio.create_task(_monitor_desktop(server))
-    hotkey: PynputHotkeyListener | None = None
-    try:
-        hotkey = PynputHotkeyListener(settings.panic_hotkey, server.request_panic)
-        hotkey.start()
-    except Exception:
-        LOGGER.exception("could not register the panic hotkey")
+    tray = None
+    hotkey = None
+    if not service_mode:
+        tray = Tray(server.snapshot, actions, settings.panic_hotkey)
+        server.set_notifier(tray.notify)
+        server.set_file_notifier(tray.notify_file)
+        tray.start()
+        try:
+            hotkey = PynputHotkeyListener(settings.panic_hotkey, server.request_panic)
+            hotkey.start()
+        except Exception:
+            LOGGER.exception("could not register the panic hotkey")
     try:
         await server.wait()
     except asyncio.CancelledError:
@@ -60,7 +82,8 @@ async def run(settings: Settings) -> None:
             await desktop_task
         if hotkey is not None:
             hotkey.stop()
-        tray.stop()
+        if tray is not None:
+            tray.stop()
         await server.stop()
 
 
@@ -98,6 +121,14 @@ def _show_startup_error(message: str) -> None:
 
 
 def main() -> None:
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--service", action="store_true")
+    parser.add_argument("--agent", action="store_true")
+    parser.add_argument("--service-host", default="127.0.0.1")
+    parser.add_argument("--service-port", type=int, default=8766)
+    args, _ = parser.parse_known_args()
     _enable_dpi_awareness()
     try:
         settings = load_settings()
@@ -108,7 +139,12 @@ def main() -> None:
     setup_logging(settings.log_level, log_file)
     LOGGER.info("PocketDesk %s starting on port %d", __version__, settings.port)
     try:
-        asyncio.run(run(settings))
+        if args.agent:
+            asyncio.run(_run_agent(args.service_host, args.service_port))
+        elif args.service:
+            asyncio.run(run(settings, service_mode=True))
+        else:
+            asyncio.run(run(settings))
     except KeyboardInterrupt:
         LOGGER.info("PocketDesk stopped")
     except Exception as exc:

@@ -105,6 +105,7 @@ class WebSocketServer:
         hello_timeout: float = 5.0,
         idle_timeout: float = 15.0,
         single_controller: bool = False,
+        desktop_available: bool | None = None,
     ) -> None:
         self.settings = settings
         self.tokens = tokens
@@ -117,7 +118,10 @@ class WebSocketServer:
         self.hello_timeout = hello_timeout
         self.idle_timeout = idle_timeout
         self._single_controller = bool(single_controller)
-        self._desktop_available = active_desktop_available()
+        if desktop_available is None:
+            self._desktop_available = active_desktop_available()
+        else:
+            self._desktop_available = bool(desktop_available)
         self.paused = False
         self.on_first_connection: Callable[[str], None] | None = None
         self._registry = SessionRegistry(clock)

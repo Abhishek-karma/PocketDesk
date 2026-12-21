@@ -72,15 +72,25 @@ class PocketDeskServer:
         idle_timeout: float = 15.0,
         screen_source: ScreenSource | None | object = _UNSET,
         received_dir: Path | None = None,
+        service_mode: bool = False,
+        agent_ipc_port: int = 0,
     ) -> None:
         self.settings = settings
         self.allow_system_actions = settings.allow_system_actions
         self.paused = False
+        self.service_mode = bool(service_mode)
+        self.agent_ipc_port = int(agent_ipc_port)
+        self.agent_connected = False
         self.clock: Clock = clock or SystemClock()
-        self.injectors = injectors if injectors is not None else build_injectors()
+        if injectors is not None:
+            self.injectors = injectors
+        elif self.service_mode:
+            self.injectors = self._build_noop_injectors()
+        else:
+            self.injectors = build_injectors()
         self.screen_source: ScreenSource | None
         if screen_source is _UNSET:
-            self.screen_source = build_screen_source()
+            self.screen_source = None if self.service_mode else build_screen_source()
         else:
             self.screen_source = cast(ScreenSource | None, screen_source)
         self.web_dir = web_dir or _default_web_dir()
@@ -96,7 +106,7 @@ class PocketDeskServer:
 
         from pocketdesk.desktop import active_desktop_available
 
-        desktop_available = active_desktop_available()
+        desktop_available = (not self.service_mode) and active_desktop_available()
         caps: list[str] = []
         if desktop_available:
             caps.extend(BASE_CAPS)
@@ -124,6 +134,7 @@ class PocketDeskServer:
             hello_timeout=hello_timeout,
             idle_timeout=idle_timeout,
             single_controller=settings.single_controller,
+            desktop_available=not self.service_mode,
         )
         self.app = create_app(
             HttpContext(
@@ -227,6 +238,40 @@ class PocketDeskServer:
         self.ws_server.paused = False
         LOGGER.info("server resumed")
 
+    async def register_agent(self) -> None:
+        """Mark an interactive agent as connected and enable desktop caps."""
+        if self.agent_connected:
+            return
+        self.agent_connected = True
+        self.ws_server._desktop_available = True
+        # Rebuild caps for an available desktop.
+        new_caps: list[str] = ["mouse", "keyboard", "media"]
+        if self.ws_server.screen_source is not None:
+            new_caps.append("screen")
+        if self.allow_system_actions:
+            new_caps.append("system")
+        new_caps.append("files")
+        seen: set[str] = set()
+        deduped: list[str] = []
+        for cap in new_caps:
+            if cap not in seen:
+                seen.add(cap)
+                deduped.append(cap)
+        self.ws_server._capabilities = deduped
+        await self.ws_server.broadcast_caps()
+        LOGGER.info("interactive agent connected")
+
+    async def unregister_agent(self) -> None:
+        """Handle agent loss: disable desktop caps and close sessions."""
+        if not self.agent_connected and not self.service_mode:
+            return
+        self.agent_connected = False
+        self.ws_server._desktop_available = False
+        self.ws_server._capabilities = ["files"]
+        await self.ws_server.broadcast_caps()
+        await self.ws_server.disconnect_all(4401)
+        LOGGER.warning("interactive agent lost; closed all sessions")
+
     async def panic(self) -> None:
         LOGGER.warning("panic: disconnecting all clients and pausing")
         await self.pause()
@@ -292,6 +337,12 @@ class PocketDeskServer:
             )
         self._loop = asyncio.get_running_loop()
         self.ws_server.attach_loop(self._loop)
+        self._agent_ipc: AgentIPCServer | None = None
+        if self.service_mode and self.agent_ipc_port > 0:
+            from pocketdesk.agent_ipc import AgentIPCServer
+
+            self._agent_ipc = AgentIPCServer(self, port=self.agent_ipc_port)
+            await self._agent_ipc.start()
         self._stop_event.clear()
         await self.runner.setup()
         self.site = web.TCPSite(
@@ -312,7 +363,61 @@ class PocketDeskServer:
         LOGGER.info("server listening port=%d", self.port)
         self.show_qr()
 
+    @staticmethod
+    def _build_noop_injectors() -> Injectors:
+        class _Mouse:
+            def move(self, dx: int, dy: int) -> None:
+                return None
+
+            def click(self, button: str, count: int = 1) -> None:
+                return None
+
+            def down(self, button: str) -> None:
+                return None
+
+            def up(self, button: str) -> None:
+                return None
+
+            def scroll(self, dx: int, dy: int) -> None:
+                return None
+
+            def zoom(self, d: int) -> None:
+                return None
+
+            def tap_abs(self, *args: object, **kwargs: object) -> None:
+                return None
+
+            def pointer_abs(self, *args: object, **kwargs: object) -> None:
+                return None
+
+        class _Keyboard:
+            def type_text(self, text: str) -> None:
+                return None
+
+            def key(self, key: str, action: str) -> None:
+                return None
+
+            def hotkey(self, keys: list[str]) -> None:
+                return None
+
+        class _Media:
+            def media(self, action: str) -> None:
+                return None
+
+            def present(self, action: str) -> None:
+                return None
+
+            def system(self, action: str) -> None:
+                return None
+
+        return Injectors(
+            mouse=_Mouse(), keyboard=_Keyboard(), media=_Media()
+        )
+
     async def stop(self) -> None:
+        if self._agent_ipc is not None:
+            await self._agent_ipc.stop()
+            self._agent_ipc = None
         self._clear_qr_image()
         if self.discovery is not None:
             await asyncio.to_thread(self.discovery.stop)
