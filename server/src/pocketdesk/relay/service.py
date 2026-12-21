@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import secrets
+import time
 import uuid
 
 from aiohttp import WSMsgType, web
@@ -12,13 +13,29 @@ __all__ = ["RelayService", "create_app"]
 
 
 class RelayService:
-    def __init__(self) -> None:
+    def __init__(self, rate_limit: int = 20) -> None:
         self._pc_sockets: dict[str, web.WebSocketResponse] = {}
         self._pc_events: dict[str, asyncio.Event] = {}
         self._pc_tokens: dict[str, str] = {}  # token -> route_id
         self._sessions: dict[str, str] = {}  # session_token -> route_id
+        self._rate_limit = rate_limit
+        self._rate_hits: dict[str, list[float]] = {}
+
+    def _allow(self, key: str) -> bool:
+        now = time.monotonic()
+        window = 60.0
+        hits = [h for h in self._rate_hits.get(key, []) if now - h < window]
+        if len(hits) >= self._rate_limit:
+            self._rate_hits[key] = hits
+            return False
+        hits.append(now)
+        self._rate_hits[key] = hits
+        return True
 
     async def register(self, request: web.Request) -> web.Response:
+        peer = request.remote or "unknown"
+        if not self._allow(f"register:{peer}"):
+            return web.json_response({"error": "rate_limited"}, status=429)
         try:
             await request.json()
         except (ValueError, TypeError, web.HTTPException):
@@ -37,6 +54,9 @@ class RelayService:
         )
 
     async def match(self, request: web.Request) -> web.Response:
+        peer = request.remote or "unknown"
+        if not self._allow(f"match:{peer}"):
+            return web.json_response({"error": "rate_limited"}, status=429)
         try:
             payload = await request.json()
         except (ValueError, TypeError, web.HTTPException):

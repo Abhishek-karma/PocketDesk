@@ -217,7 +217,7 @@ class DeviceStore:
             device_id = secrets.token_hex(DEVICE_ID_BYTES)
         return device_id
 
-    def issue_token(self, name: str) -> str:
+    def issue_token(self, name: str, public_key: str | None = None) -> str:
         """Create a legacy-token device record and return the plaintext once."""
         token = secrets.token_urlsafe(32)
         with self._lock:
@@ -226,7 +226,7 @@ class DeviceStore:
                 device_id=self._new_device_id(),
                 name=name,
                 token_hash=token_hash(token),
-                public_key=None,
+                public_key=public_key,
                 permissions=LEGACY_PERMISSIONS,
                 trust=TRUST_TRUSTED_ATTENDED,
                 created=now,

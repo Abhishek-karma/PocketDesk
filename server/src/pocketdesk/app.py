@@ -150,6 +150,7 @@ class PocketDeskServer:
             single_controller=settings.single_controller,
             desktop_available=not self.service_mode,
             server_identity=self.server_identity,
+            pairing=self.pairing,
         )
         self.app = create_app(
             HttpContext(

@@ -64,9 +64,9 @@ class TokenStore:
         """The underlying device record store."""
         return self._store
 
-    def issue(self, device: str) -> str:
+    def issue(self, device: str, public_key: str | None = None) -> str:
         """Issue a new 256-bit token; return the plaintext once."""
-        return self._store.issue_token(device)
+        return self._store.issue_token(device, public_key=public_key)
 
     def lookup(self, token: str) -> TokenRecord | None:
         """Return a record without updating its last-seen time."""
