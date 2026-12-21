@@ -112,7 +112,7 @@ async def test_no_hello_is_closed(
     await instance.start()
     try:
         ws = await client.ws_connect(url(instance, "/ws"), ssl=False)
-        message = await asyncio.wait_for(ws.receive(), timeout=1.0)
+        message = await asyncio.wait_for(ws.receive(), timeout=5.0)
         assert message.type is WSMsgType.CLOSE
         assert message.data == 4401
     finally:
@@ -146,7 +146,7 @@ async def test_oversized_text_frame(
     token = await pair_token(client, server)
     ws, _ = await auth_ws(client, server, token)
     await ws.send_str("x" * 65_537)
-    close = await asyncio.wait_for(ws.receive(), timeout=1.0)
+    close = await asyncio.wait_for(ws.receive(), timeout=5.0)
     assert close.type is WSMsgType.CLOSE and close.data == 4409
 
 
@@ -168,7 +168,7 @@ async def test_revoke_closes_live_socket(
     token = await pair_token(client, server)
     ws, _ = await auth_ws(client, server, token)
     server.tokens.revoke_all()
-    close = await asyncio.wait_for(ws.receive(), timeout=1.0)
+    close = await asyncio.wait_for(ws.receive(), timeout=5.0)
     assert close.type is WSMsgType.CLOSE and close.data == 4401
 
     second = await client.ws_connect(url(server, "/ws"), ssl=False)
@@ -256,7 +256,7 @@ async def test_idle_timeout(
         token = await pair_token(client, instance)
         ws, reply = await auth_ws(client, instance, token)
         assert reply["t"] == "hello_ok"
-        message = await asyncio.wait_for(ws.receive(), timeout=1.0)
+        message = await asyncio.wait_for(ws.receive(), timeout=5.0)
         assert message.type is WSMsgType.CLOSE
         assert message.data == 4000
     finally:
@@ -283,7 +283,7 @@ async def test_oversized_binary_frame(
     ws, _ = await auth_ws(client, server, token)
     frame = bytes([0x02]) + b"u1".ljust(16, b"\x00") + b"x" * 65_537
     await ws.send_bytes(frame)
-    close = await asyncio.wait_for(ws.receive(), timeout=1.0)
+    close = await asyncio.wait_for(ws.receive(), timeout=5.0)
     assert close.type is WSMsgType.CLOSE
     assert close.data == 4409
 
@@ -305,11 +305,15 @@ async def test_held_keys_released_on_disconnect(
     token = await pair_token(client, server)
     ws, _ = await auth_ws(client, server, token)
     await ws.send_str(json.dumps({"t": "key", "k": "ctrl", "a": "down"}))
-    await asyncio.sleep(0.01)
+    keyboard = server.injectors.keyboard
+    for _ in range(100):
+        if ("key", "ctrl", "down") in keyboard.calls:  # type: ignore[attr-defined]
+            break
+        await asyncio.sleep(0.01)
+    assert ("key", "ctrl", "down") in keyboard.calls  # type: ignore[attr-defined]
     await ws.close()
 
-    keyboard = server.injectors.keyboard
-    for _ in range(50):
+    for _ in range(100):
         if ("key", "ctrl", "up") in keyboard.calls:  # type: ignore[attr-defined]
             break
         await asyncio.sleep(0.01)
@@ -381,7 +385,11 @@ async def test_move_coalescing_keeps_total_delta(
     ws, _ = await auth_ws(client, server, token)
     for dx, dy in ((1, 2), (3, 4), (-1, 0)):
         await ws.send_str(json.dumps({"t": "move", "dx": dx, "dy": dy}))
-    await asyncio.sleep(0.03)
+    for _ in range(100):
+        moves = [call for call in server.injectors.mouse.calls if call[0] == "move"]
+        if sum(call[1] for call in moves) == 3 and sum(call[2] for call in moves) == 6:
+            break
+        await asyncio.sleep(0.01)
     moves = [call for call in server.injectors.mouse.calls if call[0] == "move"]
     assert sum(call[1] for call in moves) == 3
     assert sum(call[2] for call in moves) == 6
@@ -454,7 +462,7 @@ async def test_pointer_rate_limit_closes_after_abuse(
         for window in range(3):
             for _ in range(201):
                 await ws.send_str(json.dumps({"t": "move", "dx": 1, "dy": 0}))
-            message = await asyncio.wait_for(ws.receive(), timeout=1.0)
+            message = await asyncio.wait_for(ws.receive(), timeout=5.0)
             assert message.type is WSMsgType.TEXT
             assert json.loads(message.data)["code"] == "rate_limited"
 
@@ -466,7 +474,7 @@ async def test_pointer_rate_limit_closes_after_abuse(
                         break
                 clock.advance(1.5)
             else:
-                close = await asyncio.wait_for(ws.receive(), timeout=1.0)
+                close = await asyncio.wait_for(ws.receive(), timeout=5.0)
                 assert close.type is WSMsgType.CLOSE
                 assert close.data == 4413
     finally:

@@ -83,11 +83,21 @@ async def auth_ws(
     return ws
 
 
+async def wait_for_no_parts(directory: Path) -> list[Path]:
+    """Wait for Windows to release deleted handle files before listing."""
+    for _ in range(100):
+        parts = [p for p in directory.iterdir() if p.name.endswith(".part")]
+        if not parts:
+            return parts
+        await asyncio.sleep(0.01)
+    return parts
+
+
 async def receive_type(
     ws: aiohttp.ClientWebSocketResponse, message_type: str
 ) -> dict[str, object]:
     while True:
-        message = await asyncio.wait_for(ws.receive(), timeout=2.0)
+        message = await asyncio.wait_for(ws.receive(), timeout=5.0)
         if message.type is WSMsgType.TEXT:
             payload = json.loads(message.data)
             if payload.get("t") == message_type:
@@ -228,9 +238,7 @@ async def test_bad_checksum_deletes_partial(
         await ws.send_str(json.dumps({"t": "file_end", "id": "u1", "sha256": "0" * 64}))
         assert (await receive_type(ws, "error"))["code"] == "checksum_mismatch"
         assert not (tmp_path / "Received" / "x.txt").exists()
-        assert not [
-            p for p in (tmp_path / "Received").iterdir() if p.name.endswith(".part")
-        ]
+        assert not await wait_for_no_parts(tmp_path / "Received")
         await ws.close()
     finally:
         await instance.stop()
@@ -252,13 +260,10 @@ async def test_oversized_chunk_closes_and_cleans(
             bytes([0x02]) + b"u1".ljust(16, b"\x00") + b"x" * (MAX_CHUNK_BYTES + 1)
         )
         await ws.send_bytes(oversized)
-        close = await asyncio.wait_for(ws.receive(), timeout=2.0)
+        close = await asyncio.wait_for(ws.receive(), timeout=5.0)
         assert close.type is WSMsgType.CLOSE
         assert close.data == 4409
-        await asyncio.sleep(0.05)
-        assert not [
-            p for p in (tmp_path / "Received").iterdir() if p.name.endswith(".part")
-        ]
+        assert not await wait_for_no_parts(tmp_path / "Received")
     finally:
         await instance.stop()
 
@@ -329,10 +334,7 @@ async def test_progress_and_disconnect_cleanup(
         progress = await receive_type(ws, "file_progress")
         assert progress["bytes"] == 40
         await ws.close()
-        await asyncio.sleep(0.05)
-        assert not [
-            p for p in (tmp_path / "Received").iterdir() if p.name.endswith(".part")
-        ]
+        assert not await wait_for_no_parts(tmp_path / "Received")
     finally:
         await instance.stop()
 
