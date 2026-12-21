@@ -60,6 +60,11 @@ class Session:
     # Per-device permission set enforced in dispatch (R3).
     permissions: frozenset[str] | None = None
     is_controller: bool = True
+    # v2 session grant metadata (R5).
+    session_id: str = ""
+    granted_at: float = 0.0
+    expires_at: float = 0.0
+    idle_timeout_s: float = 900.0
     held_buttons: set[str] = field(default_factory=set)
     held_keys: set[str] = field(default_factory=set)
     screen: ScreenState = field(default_factory=ScreenState)

@@ -420,6 +420,13 @@ class WebSocketServer:
             await ws.send_str(encode_message(error("auth_failed", "replayed nonce")))
             await self._close(ws, 4401)
             return None
+        if hello.timestamp is not None:
+            import time
+
+            if abs(time.time() - float(hello.timestamp)) > 300:
+                await ws.send_str(encode_message(error("auth_failed", "timestamp skew")))
+                await self._close(ws, 4401)
+                return None
 
         record = None
         legacy = False
@@ -470,6 +477,20 @@ class WebSocketServer:
         session.device_id = record.device_id
         permissions = record.permissions
         session.permissions = frozenset(permissions)
+        import secrets
+        import time
+
+        session.session_id = secrets.token_hex(16)
+        session.granted_at = time.time()
+        session.expires_at = session.granted_at + 7 * 24 * 3600
+        session.idle_timeout_s = 900.0
+        import secrets
+        import time
+
+        session.session_id = secrets.token_hex(16)
+        session.granted_at = time.time()
+        session.expires_at = session.granted_at + 7 * 24 * 3600
+        session.idle_timeout_s = 900.0
         digest = record.token_hash or record.device_id
         self._registry.register(session, record.name, digest)
         self._arbiter.register(session)

@@ -44,6 +44,7 @@ class HelloV2(_Model):
     nonce: str = Field(min_length=1, max_length=128)
     signature: str = Field(min_length=1, max_length=256)
     token: str | None = None
+    timestamp: int | None = None
 
 
 class ControlRequest(_Model):
