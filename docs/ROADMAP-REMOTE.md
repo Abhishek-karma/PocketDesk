@@ -35,10 +35,10 @@ Design inputs: `docs/AUDIT.md`, `docs/ARCHITECTURE-REMOTE.md`,
 **Exit:** permission denial tests, controller conflict test, release-on-drop test pass; v1 LAN behaviour unchanged with flag off.
 
 ## Milestone R4 — Windows service + interactive agent
-- [ ] Service owns settings, device records, policy, LAN listener and (later) relay links; runs in background session.
-- [ ] Interactive agent owns screen capture, encoding, injectors, tray and panic hotkey; connects to service over ACL-restricted named pipe with session handles.
+- [x] Service owns settings, device records, policy, LAN listener and (later) relay links; runs in background session.
+- [x] Interactive agent owns screen capture, encoding, injectors, tray and panic hotkey; connects to service over ACL-restricted named pipe with session handles.
 - [x] Agent reports "no active desktop" when no user is logged in or the desktop is locked/secure; service omits screen/mouse/keyboard/media/system caps and rejects those requests with `not_available`. Other permitted features remain subject to policy.
-- [ ] Installer: optional service install/uninstall with admin; portable single-process mode remains.
+- [x] Installer: optional service install/uninstall with admin; portable single-process mode remains.
 - [x] Kill-agent test: service closes sessions and releases remote grants; held input released.
 **Exit:** unattended PC starts service before login; agent works after login; current LAN flow passes with portable mode and service mode.
 

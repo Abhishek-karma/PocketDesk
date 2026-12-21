@@ -81,16 +81,24 @@ class PocketDeskServer:
         self.service_mode = bool(service_mode)
         self.agent_ipc_port = int(agent_ipc_port)
         self.agent_connected = False
+        self.agent_session = None
         self.clock: Clock = clock or SystemClock()
         if injectors is not None:
             self.injectors = injectors
         elif self.service_mode:
-            self.injectors = self._build_noop_injectors()
+            from pocketdesk.agent_proxy import make_remote_injectors
+
+            self.injectors = make_remote_injectors(self)
         else:
             self.injectors = build_injectors()
         self.screen_source: ScreenSource | None
         if screen_source is _UNSET:
-            self.screen_source = None if self.service_mode else build_screen_source()
+            if self.service_mode:
+                from pocketdesk.agent_proxy import RemoteScreenSource
+
+                self.screen_source = RemoteScreenSource(self)
+            else:
+                self.screen_source = build_screen_source()
         else:
             self.screen_source = cast(ScreenSource | None, screen_source)
         self.web_dir = web_dir or _default_web_dir()

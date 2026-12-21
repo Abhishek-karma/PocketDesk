@@ -71,6 +71,7 @@ class ScreenStreamer:
         self._good_since: float | None = None
         self._resend_info = True
         self._force_next = False
+        self._grab_monitor = settings.monitor
         self._idle = IdleTracker()
         self._task: asyncio.Task[None] | None = None
         self._active = False
@@ -222,6 +223,7 @@ class ScreenStreamer:
             while self._active:
                 started = self._clock()
                 try:
+                    self._grab_monitor = self._settings.monitor
                     raw = await self._grab()
                     self._monitors = raw.monitors
                     signature = await self._run_blocking(frame_signature, raw)
@@ -230,7 +232,7 @@ class ScreenStreamer:
                     self._force_next = False
                     if decision != SKIP or force:
                         frame = await self._encode_fitting(raw)
-                        if self._resend_info:
+                        if self._resend_info and self._grab_monitor == self._settings.monitor:
                             await self._emit_info(frame)
                         sequence = self._sequence
                         self._sequence = (self._sequence + 1) & 0xFFFFFFFF
