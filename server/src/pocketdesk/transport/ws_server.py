@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Literal
 from aiohttp import WSMsgType, web
 from pydantic import BaseModel
 
-from pocketdesk.auth.devices import TRUST_ATTENDED_ONLY
+from pocketdesk.auth.devices import LEGACY_PERMISSIONS, TRUST_ATTENDED_ONLY
 from pocketdesk.auth.pairing import PairingError
 from pocketdesk.auth.tokens import TokenStore
 from pocketdesk.clock import Clock
@@ -402,9 +402,10 @@ class WebSocketServer:
                                 )
                             )
                         continue
+                    before_activity = session.last_activity
                     try:
                         await self._dispatch(session, parsed)
-                        if message_type in _IDLE_ACTIVITY:
+                        if session.last_activity > before_activity:
                             idle_handle.cancel()
                             idle_handle = loop.call_later(
                                 session.idle_timeout_s,
@@ -562,7 +563,7 @@ class WebSocketServer:
             )
         )
         session.device_id = record.device_id
-        permissions = record.permissions
+        permissions = LEGACY_PERMISSIONS if legacy else record.permissions
         session.permissions = frozenset(permissions)
         session.pending_approval = record.trust == TRUST_ATTENDED_ONLY
         import secrets
