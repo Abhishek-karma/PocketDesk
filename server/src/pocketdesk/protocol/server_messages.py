@@ -1,0 +1,61 @@
+"""Pydantic models for server-to-client v1 messages."""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pocketdesk.protocol.base import _Model
+
+
+class HelloOk(_Model):
+    t: Literal["hello_ok"] = "hello_ok"
+    v: int
+    server: str
+    os: Literal["windows", "macos", "linux"]
+    caps: list[str]
+
+
+class Pong(_Model):
+    t: Literal["pong"] = "pong"
+    n: int
+
+
+class Caps(_Model):
+    t: Literal["caps"] = "caps"
+    caps: list[str]
+
+
+class Error(_Model):
+    t: Literal["error"] = "error"
+    code: str
+    msg: str
+    id: str | None = None
+
+
+class ScreenInfo(_Model):
+    t: Literal["screen_info"] = "screen_info"
+    w: int
+    h: int
+    sw: int
+    sh: int
+    mx: int
+    my: int
+    mw: int
+    mh: int
+    monitors: int
+
+
+class FileOk(_Model):
+    t: Literal["file_ok"] = "file_ok"
+    id: str
+    size: int
+
+
+class FileProgress(_Model):
+    t: Literal["file_progress"] = "file_progress"
+    id: str
+    bytes: int
+
+
+def error(code: str, msg: str, transfer_id: str | None = None) -> Error:
+    return Error(code=code, msg=msg, id=transfer_id)

@@ -1,0 +1,93 @@
+"""File upload handlers for one session."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from typing import TYPE_CHECKING
+
+from pocketdesk.files.transfer import TransferError
+from pocketdesk.protocol.codec import CodecError, decode_file_chunk
+from pocketdesk.protocol.messages import (
+    FileBegin,
+    FileCancel,
+    FileEnd,
+    FileOk,
+    FileProgress,
+    encode_message,
+    error,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from pocketdesk.transport.session import Session
+
+LOGGER = logging.getLogger("pocketdesk.transport.ws")
+
+
+class FileHandler:
+    """Handles file_begin/end/cancel and binary chunks for one session."""
+
+    def __init__(self, notify_received: Callable[[str, int], None]) -> None:
+        self._notify_received = notify_received
+
+    async def begin(self, session: Session, message: FileBegin) -> None:
+        try:
+            await asyncio.to_thread(
+                session.files.service.begin, message.id, message.name, message.size
+            )
+        except TransferError as exc:
+            await session.ws.send_str(
+                encode_message(error(exc.code, exc.msg, message.id))
+            )
+
+    async def end(self, session: Session, message: FileEnd) -> None:
+        state = session.files
+        try:
+            name, size = await asyncio.to_thread(
+                state.service.end, message.id, message.sha256
+            )
+        except TransferError as exc:
+            state.last_progress.pop(message.id, None)
+            await session.ws.send_str(
+                encode_message(error(exc.code, exc.msg, message.id))
+            )
+            return
+        state.last_progress.pop(message.id, None)
+        await session.ws.send_str(encode_message(FileOk(id=message.id, size=size)))
+        self._notify_received(name, size)
+
+    async def cancel(self, session: Session, message: FileCancel) -> None:
+        session.files.last_progress.pop(message.id, None)
+        try:
+            await asyncio.to_thread(session.files.service.cancel, message.id)
+        except TransferError as exc:
+            await session.ws.send_str(
+                encode_message(error(exc.code, exc.msg, message.id))
+            )
+
+    async def handle_chunk(self, session: Session, data: bytes) -> None:
+        ws = session.ws
+        try:
+            chunk = decode_file_chunk(data)
+        except CodecError:
+            await ws.send_str(
+                encode_message(error("bad_message", "invalid file chunk"))
+            )
+            return
+        try:
+            received = await asyncio.to_thread(
+                session.files.service.chunk, chunk.id, chunk.data
+            )
+        except TransferError as exc:
+            await ws.send_str(encode_message(error(exc.code, exc.msg, chunk.id)))
+            return
+        now = session.clock.now()
+        last = session.files.last_progress.get(chunk.id)
+        if last is None or now - last >= 0.5:
+            session.files.last_progress[chunk.id] = now
+            await ws.send_str(encode_message(FileProgress(id=chunk.id, bytes=received)))
+
+    async def cleanup(self, session: Session) -> None:
+        await asyncio.to_thread(session.files.service.cleanup_all)

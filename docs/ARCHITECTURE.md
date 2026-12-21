@@ -56,7 +56,11 @@ pocketdesk/
 │       ├── app.py               # wires everything together
 │       ├── fs_security.py       # owner-only file permissions (0600 / Windows ACL)
 │       ├── transport/
-│       │   ├── ws_server.py     # aiohttp WSS handler, message routing
+│       │   ├── ws_server.py     # aiohttp WSS handler, auth gate and routing
+│       │   ├── session.py       # per-connection session and live registry
+│       │   ├── input_handler.py # pointer, keyboard, media and system input
+│       │   ├── screen_handler.py # screen stream lifecycle and pointer mapping
+│       │   ├── file_handler.py  # file upload and binary chunk handling
 │       │   ├── http_server.py   # web client + POST /pair
 │       │   ├── rate_limit.py    # per-bucket token buckets
 │       │   └── discovery.py     # mDNS advertise
@@ -65,7 +69,10 @@ pocketdesk/
 │       │   ├── tokens.py        # hash store, verify, revoke
 │       │   └── tls.py           # self-signed cert + fingerprint
 │       ├── protocol/
-│       │   ├── messages.py      # pydantic models for every message
+│       │   ├── messages.py      # public message model and parser exports
+│       │   ├── base.py          # constants and shared validation helpers
+│       │   ├── client_messages.py # client-to-server models and parser
+│       │   ├── server_messages.py # server-to-client models
 │       │   └── codec.py         # parse/serialize, binary frame header
 │       ├── input/
 │       │   ├── base.py          # injector interfaces + fakes for tests
@@ -77,7 +84,9 @@ pocketdesk/
 │       │   └── hotkeys.py       # panic global hotkey
 │       ├── screen/
 │       │   ├── capture.py
-│       │   ├── cursor.py        # Windows cursor capture + compositing
+│       │   ├── cursor.py        # Windows cursor capture + secure desktop
+│       │   ├── cursor_types.py  # cursor image and snapshot types
+│       │   ├── cursor_render.py # cursor compositing and cropping
 │       │   ├── idle.py          # static-frame skip + idle cadence
 │       │   └── streamer.py      # frame loop, adaptive quality
 │       ├── files/

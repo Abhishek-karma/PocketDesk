@@ -1,0 +1,186 @@
+"""Input, media and system message handlers for one session."""
+
+from __future__ import annotations
+
+import logging
+from typing import TYPE_CHECKING
+
+from pydantic import BaseModel
+
+from pocketdesk.protocol.messages import (
+    Click,
+    Down,
+    Hotkey,
+    Key,
+    Media,
+    Move,
+    Ping,
+    PointerAbs,
+    Pong,
+    Present,
+    Scroll,
+    System,
+    TapAbs,
+    Text,
+    Up,
+    Zoom,
+    encode_message,
+    error,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from pocketdesk.input.base import Injectors
+    from pocketdesk.transport.screen_handler import ScreenHandler
+    from pocketdesk.transport.session import Session
+
+LOGGER = logging.getLogger("pocketdesk.transport.ws")
+
+
+class InputHandler:
+    """Dispatches pointer, keyboard, media and system messages."""
+
+    def __init__(
+        self,
+        injectors: Injectors,
+        capabilities: Callable[[], tuple[str, ...]],
+        screen: ScreenHandler,
+        set_presenting: Callable[[Session, bool], None],
+    ) -> None:
+        self._injectors = injectors
+        self._capabilities = capabilities
+        self._screen = screen
+        self._set_presenting_callback = set_presenting
+
+    async def dispatch(self, session: Session, message: BaseModel) -> None:
+        ws = session.ws
+        mouse = self._injectors.mouse
+        keyboard = self._injectors.keyboard
+        media = self._injectors.media
+
+        if isinstance(message, Ping):
+            await ws.send_str(encode_message(Pong(n=message.n)))
+        elif isinstance(message, Move):
+            session.moves.add(message.dx, message.dy)
+        elif isinstance(message, Click):
+            mouse.click(message.b, message.n)
+        elif isinstance(message, Down):
+            mouse.down(message.b)
+            session.held_buttons.add(message.b)
+        elif isinstance(message, Up):
+            mouse.up(message.b)
+            session.held_buttons.discard(message.b)
+        elif isinstance(message, Scroll):
+            mouse.scroll(message.dx, message.dy)
+        elif isinstance(message, Zoom):
+            mouse.zoom(message.d)
+        elif isinstance(message, TapAbs):
+            rect = self._screen.active_rect(session)
+            if rect is not None:
+                mouse.tap_abs(message.x, message.y, message.b, rect)
+            else:
+                await ws.send_str(
+                    encode_message(error("forbidden", "screen view is not active"))
+                )
+        elif isinstance(message, PointerAbs):
+            await self._pointer_abs(session, message)
+        elif isinstance(message, Text):
+            keyboard.type_text(message.s)
+        elif isinstance(message, Key):
+            keyboard.key(message.k, message.a)
+            if message.a == "down":
+                session.held_keys.add(message.k)
+            elif message.a == "up":
+                session.held_keys.discard(message.k)
+        elif isinstance(message, Hotkey):
+            keyboard.hotkey(message.keys)
+        elif isinstance(message, Media):
+            if "media" not in self._capabilities():
+                await ws.send_str(
+                    encode_message(error("forbidden", "media controls are disabled"))
+                )
+            else:
+                media.media(message.a)
+        elif isinstance(message, Present):
+            if "media" not in self._capabilities():
+                await ws.send_str(
+                    encode_message(error("forbidden", "media controls are disabled"))
+                )
+            else:
+                media.present(message.a)
+                if message.a == "start":
+                    self._set_presenting(session, True)
+                elif message.a == "end":
+                    self._set_presenting(session, False)
+        elif isinstance(message, System):
+            if "system" not in self._capabilities():
+                await ws.send_str(
+                    encode_message(error("forbidden", "system actions are disabled"))
+                )
+            else:
+                media.system(message.a)
+        else:
+            await ws.send_str(
+                encode_message(error("not_available", "feature not ready"))
+            )
+
+    def _set_presenting(self, session: Session, value: bool) -> None:
+        self._set_presenting_callback(session, value)
+
+    async def _pointer_abs(self, session: Session, message: PointerAbs) -> None:
+        ws = session.ws
+        state = session.screen
+        rect = self._screen.active_rect(session)
+        if rect is None:
+            await ws.send_str(
+                encode_message(error("forbidden", "screen view is not active"))
+            )
+            return
+        mouse = self._injectors.mouse
+        if message.a == "down":
+            if message.b is None:
+                await ws.send_str(
+                    encode_message(error("bad_message", "down requires a button"))
+                )
+                return
+            if state.held_pointer is not None:
+                await ws.send_str(
+                    encode_message(error("bad_message", "a button is already held"))
+                )
+                return
+            mouse.pointer_abs("down", message.x, message.y, message.b, rect)
+            state.held_pointer = message.b
+        elif message.a == "move":
+            if state.held_pointer is None:
+                await ws.send_str(
+                    encode_message(error("bad_message", "move without a held button"))
+                )
+                return
+            mouse.pointer_abs("move", message.x, message.y, state.held_pointer, rect)
+        else:
+            if state.held_pointer is None:
+                await ws.send_str(
+                    encode_message(error("bad_message", "up without a held button"))
+                )
+                return
+            button = state.held_pointer
+            mouse.pointer_abs("up", message.x, message.y, button, rect)
+            state.held_pointer = None
+
+    async def cleanup(self, session: Session) -> None:
+        """Flush moves and release every held button and key."""
+        try:
+            session.moves.flush()
+        except Exception:
+            LOGGER.exception("mouse move injection failed")
+        for button in session.held_buttons:
+            try:
+                self._injectors.mouse.up(button)
+            except Exception:
+                LOGGER.exception("mouse release failed")
+        for key in session.held_keys:
+            try:
+                self._injectors.keyboard.key(key, "up")
+            except Exception:
+                LOGGER.exception("key release failed")

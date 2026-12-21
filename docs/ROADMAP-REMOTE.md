@@ -11,14 +11,14 @@ Design inputs: `docs/AUDIT.md`, `docs/ARCHITECTURE-REMOTE.md`,
 ## Milestone R0 — Baseline guards (no behaviour change)
 - [x] Add a Flutter CI job (`flutter analyze`, `flutter test`) and a Windows job (`pytest` on Windows, at least protocol/auth/WS/files).
 - [x] Add `node --check` already present; keep web asset whitelist in sync. (All 7 web JS files are checked and match the `http_server.py` whitelist plus `style.css`.)
-- [x] Tag a v1 regression checklist/run: pair (QR + manual), hello/caps, ping, touchpad/keyboard, screen start/frame/ack/stop, file upload + checksum, revoke, panic, close codes. (`docs/V1-REGRESSION.md`; manual run still to record before R1.)
+- [x] Tag a v1 regression checklist/run: pair (QR + manual), hello/caps, ping, touchpad/keyboard, screen start/frame/ack/stop, file upload + checksum, revoke, panic, close codes. (`docs/V1-REGRESSION.md`; the manual Windows/Android run is waived by the user on 2026-12-21 for now and stays required before release.)
 - [x] Remove unused `pyautogui` dependency only after confirming nothing imports it; record the result. (Confirmed no source or test imports it; removed from `server/pyproject.toml` and the `docs/ARCHITECTURE.md` fallback note.)
 **Exit:** CI runs both clients; v1 regression suite is green and documented.
 
 ## Milestone R1 — Behaviour-neutral server split
-- [ ] Split `transport/ws_server.py` into transport, session, input, screen and file handlers with no wire/logic change.
-- [ ] Introduce a `Session` object holding per-connection auth, permissions placeholder, screen state, file state and held input.
-- [ ] Split `protocol/messages.py` only if needed to stay under the 400-line rule; add golden tests first.
+- [x] Split `transport/ws_server.py` into transport, session, input, screen and file handlers with no wire/logic change.
+- [x] Introduce a `Session` object holding per-connection auth, permissions placeholder, screen state, file state and held input.
+- [x] Split `protocol/messages.py` only if needed to stay under the 400-line rule; add golden tests first.
 **Exit:** all existing server tests pass unchanged; no protocol diff; file sizes under limit.
 
 ## Milestone R2 — Device records and migration

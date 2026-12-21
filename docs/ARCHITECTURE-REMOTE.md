@@ -88,8 +88,9 @@ subject to policy. It never unlocks or controls the lock screen.
 | `files` | Transfer sessions, sanitizer, hashing, quotas, flow control | Choose final path outside `Received/` |
 | `policy` | Evaluate device permission + attended/unattended rules per request | Be spread across handlers |
 
-The current `transport/ws_server.py` is 835 lines and mixes these concerns.
-A behaviour-neutral split is a prerequisite for the new features
+The R1 behaviour-neutral split divided the old `transport/ws_server.py` into
+`session.py`, `input_handler.py`, `screen_handler.py`, `file_handler.py` and
+the transport router in `ws_server.py`. New features build on those modules
 (`docs/AUDIT.md` §3.2).
 
 ## 3. Identity, authentication, sessions

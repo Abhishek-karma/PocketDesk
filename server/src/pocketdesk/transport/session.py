@@ -1,0 +1,134 @@
+"""Per-connection session state for one WebSocket client."""
+
+from __future__ import annotations
+
+import threading
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from aiohttp import web
+
+    from pocketdesk.clock import Clock
+    from pocketdesk.files.transfer import FileTransferService
+    from pocketdesk.input.coalesce import MoveAccumulator
+    from pocketdesk.screen.streamer import ScreenStreamer
+    from pocketdesk.transport.rate_limit import RateLimiter
+
+
+@dataclass
+class ScreenState:
+    streamer: ScreenStreamer | None = None
+    held_pointer: str | None = None
+    # Per-connection screen rect for tap_abs/pointer_abs mapping.
+    # Set when screen streaming starts and cleared on stop.
+    screen_rect: tuple[int, int, int, int] | None = None
+
+
+@dataclass(frozen=True)
+class ClientInfo:
+    device: str
+    digest: str
+    streaming: bool
+    last_activity: float
+    presenting: bool = False
+
+
+@dataclass
+class FileState:
+    service: FileTransferService
+    last_progress: dict[str, float] = field(default_factory=dict)
+
+
+@dataclass
+class Session:
+    """All mutable state owned by one WebSocket connection."""
+
+    ws: web.WebSocketResponse
+    peer: str
+    clock: Clock
+    moves: MoveAccumulator
+    limiter: RateLimiter
+    files: FileState
+    device: str = ""
+    digest: str = ""
+    authenticated: bool = False
+    streaming: bool = False
+    last_activity: float = 0.0
+    presenting: bool = False
+    # Placeholder for the per-device permission set added in R3.
+    permissions: frozenset[str] | None = None
+    held_buttons: set[str] = field(default_factory=set)
+    held_keys: set[str] = field(default_factory=set)
+    screen: ScreenState = field(default_factory=ScreenState)
+
+
+class SessionRegistry:
+    """Thread-safe registry of live sessions and authenticated sockets."""
+
+    def __init__(self, clock: Clock) -> None:
+        self._clock = clock
+        self._connections: dict[str, set[web.WebSocketResponse]] = {}
+        self._sessions: dict[web.WebSocketResponse, Session] = {}
+        self._lock = threading.Lock()
+
+    def register(self, session: Session, device: str, digest: str) -> None:
+        with self._lock:
+            session.device = device
+            session.digest = digest
+            session.last_activity = self._clock.now()
+            self._sessions[session.ws] = session
+
+    def connect(self, digest: str, ws: web.WebSocketResponse) -> None:
+        with self._lock:
+            self._connections.setdefault(digest, set()).add(ws)
+
+    def touch(self, session: Session) -> None:
+        with self._lock:
+            session.last_activity = self._clock.now()
+
+    def set_streaming(self, session: Session, value: bool) -> None:
+        with self._lock:
+            client = self._sessions.get(session.ws)
+            if client is not None:
+                client.streaming = value
+
+    def set_presenting(self, session: Session, value: bool) -> None:
+        with self._lock:
+            client = self._sessions.get(session.ws)
+            if client is not None:
+                client.presenting = value
+
+    def remove(self, session: Session) -> None:
+        with self._lock:
+            if session.digest:
+                self._connections.get(session.digest, set()).discard(session.ws)
+            self._sessions.pop(session.ws, None)
+
+    def sockets(self) -> tuple[web.WebSocketResponse, ...]:
+        with self._lock:
+            return tuple(self._sessions)
+
+    def sockets_for(self, digest: str) -> tuple[web.WebSocketResponse, ...]:
+        with self._lock:
+            return tuple(self._connections.get(digest, ()))
+
+    def client_snapshot(self) -> tuple[ClientInfo, ...]:
+        with self._lock:
+            clients = tuple(self._sessions.values())
+        return tuple(
+            sorted(
+                (
+                    ClientInfo(
+                        device=client.device,
+                        digest=client.digest,
+                        streaming=client.streaming,
+                        last_activity=client.last_activity,
+                        presenting=client.presenting,
+                    )
+                    for client in clients
+                ),
+                key=lambda info: info.last_activity,
+                reverse=True,
+            )
+        )

@@ -91,4 +91,4 @@ Record the date, commit, platform and result for every run:
 |---|---|---|---|---|
 | 2026-12-21 | 6b89d17 + R0 working tree | Linux (Freebuff VM), automated only | Partial pass | `flutter analyze` clean; `flutter test` 20 passed; doc scan clean. Server pytest not run in this VM. |
 | 2026-12-21 | b1c267f | Linux (Freebuff VM), automated only | Pass | `ruff check .` clean; `mypy src` clean (win32 target); server `pytest` 186 passed; `node --check` passed for all 7 web JS files; `flutter analyze` clean; `flutter test` 20 passed. CI run 50756399429: `server`, `server-windows` and `mobile` all succeeded. |
-| 2026-12-21 | b1c267f | Windows PC + Android device, manual checklist | **Not run** | No Windows PC or Android device is available in this VM. Items above stay unchecked until a person runs them on real hardware. |
+| 2026-12-21 | b1c267f | Windows PC + Android device, manual checklist | **Waived for now** | No Windows PC or Android device is available in this VM. The user waived this manual run on 2026-12-21 so R1 can start. Items above stay unchecked and must run before release. |
