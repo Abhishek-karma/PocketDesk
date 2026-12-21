@@ -7,14 +7,12 @@ import json
 import time
 from pathlib import Path
 
-import aiohttp
 import pytest
-from aiohttp import ClientSession, WSMsgType
+from aiohttp import ClientSession
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from pocketdesk.app import PocketDeskServer
 from pocketdesk.config import Settings
-from pocketdesk.identity import ServerIdentity
 
 
 def make_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> PocketDeskServer:
@@ -60,7 +58,7 @@ async def test_hello_v2_bad_signature_rejected(
     client: ClientSession, server: PocketDeskServer
 ) -> None:
     private_key = Ed25519PrivateKey.generate()
-    public_b64 = base64.b64encode(private_key.public_key().public_bytes_raw()).decode()
+    base64.b64encode(private_key.public_key().public_bytes_raw()).decode()
     # Store a device record with this public key via pairing is not done here;
     # instead exercise the unknown-device path.
     ws = await client.ws_connect(url(server, "/ws"), ssl=False)
@@ -87,7 +85,7 @@ async def test_hello_v2_replay_rejected(
     store = server.tokens.devices
     private_key = Ed25519PrivateKey.generate()
     public_b64 = base64.b64encode(private_key.public_key().public_bytes_raw()).decode()
-    token = store.issue_token("Pixel", public_key=public_b64)
+    store.issue_token("Pixel", public_key=public_b64)
     record = next(iter(store._devices.values()))
 
     def sign(nonce: str) -> str:
