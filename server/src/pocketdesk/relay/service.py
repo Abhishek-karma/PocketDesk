@@ -17,23 +17,16 @@ class RelayService:
         self._pc_events: dict[str, asyncio.Event] = {}
         self._pc_tokens: dict[str, str] = {}  # token -> route_id
         self._sessions: dict[str, str] = {}  # session_token -> route_id
-        self._meta: dict[str, dict[str, str]] = {}
 
     async def register(self, request: web.Request) -> web.Response:
         try:
-            payload = await request.json()
+            await request.json()
         except (ValueError, TypeError, web.HTTPException):
             return web.json_response({"error": "bad_json"}, status=400)
-        device_id = str(payload.get("device_id", ""))
-        fingerprint = str(payload.get("fingerprint", ""))
         route_id = uuid.uuid4().hex
         pc_token = secrets.token_urlsafe(32)
         self._pc_tokens[pc_token] = route_id
         self._pc_events[route_id] = asyncio.Event()
-        self._meta[route_id] = {
-            "device_id": device_id,
-            "fingerprint": fingerprint,
-        }
         host = request.host or "127.0.0.1"
         return web.json_response(
             {
