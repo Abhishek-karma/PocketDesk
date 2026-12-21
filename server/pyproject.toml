@@ -52,6 +52,7 @@ src = ["src", "tests"]
 
 [tool.mypy]
 python_version = "3.11"
+platform = "win32"
 strict = true
 files = ["src"]
 
