@@ -9,10 +9,10 @@ Design inputs: `docs/AUDIT.md`, `docs/ARCHITECTURE-REMOTE.md`,
 `docs/PROTOCOL-V2.md`, `docs/THREAT-MODEL.md`, `docs/adr/`.
 
 ## Milestone R0 — Baseline guards (no behaviour change)
-- [ ] Add a Flutter CI job (`flutter analyze`, `flutter test`) and a Windows job (`pytest` on Windows, at least protocol/auth/WS/files).
-- [ ] Add `node --check` already present; keep web asset whitelist in sync.
-- [ ] Tag a v1 regression checklist/run: pair (QR + manual), hello/caps, ping, touchpad/keyboard, screen start/frame/ack/stop, file upload + checksum, revoke, panic, close codes.
-- [ ] Remove unused `pyautogui` dependency only after confirming nothing imports it; record the result.
+- [x] Add a Flutter CI job (`flutter analyze`, `flutter test`) and a Windows job (`pytest` on Windows, at least protocol/auth/WS/files).
+- [x] Add `node --check` already present; keep web asset whitelist in sync. (All 7 web JS files are checked and match the `http_server.py` whitelist plus `style.css`.)
+- [x] Tag a v1 regression checklist/run: pair (QR + manual), hello/caps, ping, touchpad/keyboard, screen start/frame/ack/stop, file upload + checksum, revoke, panic, close codes. (`docs/V1-REGRESSION.md`; manual run still to record before R1.)
+- [x] Remove unused `pyautogui` dependency only after confirming nothing imports it; record the result. (Confirmed no source or test imports it; removed from `server/pyproject.toml` and the `docs/ARCHITECTURE.md` fallback note.)
 **Exit:** CI runs both clients; v1 regression suite is green and documented.
 
 ## Milestone R1 — Behaviour-neutral server split

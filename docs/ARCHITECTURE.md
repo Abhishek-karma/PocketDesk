@@ -14,7 +14,7 @@
 |---|---|
 | Server language | Python 3.11+ |
 | Networking | `aiohttp` for **both** HTTPS (web client + `/pair`) and WSS (`/ws`) on one port; `zeroconf` for mDNS |
-| Input injection | `pynput` for mouse/keyboard (fallback `pyautogui`) |
+| Input injection | `pynput` for mouse/keyboard |
 | Screen capture | `mss` + `Pillow` (JPEG encode) |
 | Models/validation | `pydantic` v2 |
 | TLS | self-signed cert generated with `cryptography`, fingerprint pinned via QR |
