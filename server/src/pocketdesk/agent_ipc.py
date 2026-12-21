@@ -6,6 +6,9 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
+import sys
+from pathlib import Path
 from typing import Any
 
 LOGGER = logging.getLogger("pocketdesk.agent_ipc")
@@ -144,3 +147,12 @@ class AgentIPCServer:
             self.server.agent_session = None
             await self.server.unregister_agent()
             await session.close()
+
+
+def agent_token_path(settings: Any) -> Path:
+    """Return the shared location of the agent IPC token."""
+    if sys.platform == "win32":
+        base = Path(os.environ.get("PROGRAMDATA", r"C:\ProgramData")) / "PocketDesk"
+        base.mkdir(parents=True, exist_ok=True)
+        return base / "agent_ipc.token"
+    return settings.config_dir / "agent_ipc.token"

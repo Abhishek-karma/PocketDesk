@@ -15,7 +15,9 @@ from pocketdesk.app import PocketDeskServer
 from pocketdesk.config import Settings
 
 
-def make_service_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> PocketDeskServer:
+def make_service_server(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, agent_ipc_port: int = 0
+) -> PocketDeskServer:
     monkeypatch.setattr(PocketDeskServer, "show_qr", lambda self: None)
     from pocketdesk.transport.discovery import Discovery
 
@@ -30,6 +32,7 @@ def make_service_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Pock
         settings,
         service_mode=True,
         screen_source=None,
+        agent_ipc_port=agent_ipc_port,
         web_dir=Path(__file__).parents[1] / "web",
     )
 
@@ -120,3 +123,57 @@ async def test_kill_agent_closes_sessions(
     assert server.agent_connected is False
     assert "mouse" not in server.ws_server._capabilities
     assert "files" in server.ws_server._capabilities
+
+
+import contextlib
+
+
+async def test_agent_ipc_rejects_missing_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    instance = make_service_server(tmp_path, monkeypatch, agent_ipc_port=8766)
+    await instance.start()
+    assert instance._agent_ipc is not None
+    port = instance._agent_ipc._site.sockets[0].getsockname()[1]
+    try:
+        _reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        writer.write(b'{"t":"hello"}\n')
+        await writer.drain()
+        await asyncio.sleep(0.2)
+        assert instance.agent_connected is False
+        writer.close()
+        with contextlib.suppress(Exception):
+            await writer.wait_closed()
+    finally:
+        await instance.stop()
+
+
+async def test_agent_ipc_accepts_valid_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    instance = make_service_server(tmp_path, monkeypatch, agent_ipc_port=8766)
+    await instance.start()
+    assert instance._agent_ipc is not None
+    port = instance._agent_ipc._site.sockets[0].getsockname()[1]
+    from pocketdesk.agent_ipc import agent_token_path
+
+    token = agent_token_path(instance.settings).read_text(encoding="utf-8").strip()
+    try:
+        _reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        writer.write((json.dumps({"t": "hello", "token": token}) + "\n").encode())
+        await writer.drain()
+        for _ in range(20):
+            if instance.agent_connected:
+                break
+            await asyncio.sleep(0.05)
+        assert instance.agent_connected is True
+        writer.close()
+        with contextlib.suppress(Exception):
+            await writer.wait_closed()
+        for _ in range(20):
+            if not instance.agent_connected:
+                break
+            await asyncio.sleep(0.05)
+        assert instance.agent_connected is False
+    finally:
+        await instance.stop()

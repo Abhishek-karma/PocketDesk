@@ -351,7 +351,9 @@ class PocketDeskServer:
             import os
             import secrets
 
-            token_path = self.settings.config_dir / "agent_ipc.token"
+            from pocketdesk.agent_ipc import agent_token_path
+
+            token_path = agent_token_path(self.settings)
             if token_path.exists():
                 self.agent_ipc_token = token_path.read_text(encoding="utf-8").strip()
             else:
@@ -387,57 +389,6 @@ class PocketDeskServer:
         await asyncio.to_thread(self.discovery.start)
         LOGGER.info("server listening port=%d", self.port)
         self.show_qr()
-
-    @staticmethod
-    def _build_noop_injectors() -> Injectors:
-        class _Mouse:
-            def move(self, dx: int, dy: int) -> None:
-                return None
-
-            def click(self, button: str, count: int = 1) -> None:
-                return None
-
-            def down(self, button: str) -> None:
-                return None
-
-            def up(self, button: str) -> None:
-                return None
-
-            def scroll(self, dx: int, dy: int) -> None:
-                return None
-
-            def zoom(self, d: int) -> None:
-                return None
-
-            def tap_abs(self, *args: object, **kwargs: object) -> None:
-                return None
-
-            def pointer_abs(self, *args: object, **kwargs: object) -> None:
-                return None
-
-        class _Keyboard:
-            def type_text(self, text: str) -> None:
-                return None
-
-            def key(self, key: str, action: str) -> None:
-                return None
-
-            def hotkey(self, keys: list[str]) -> None:
-                return None
-
-        class _Media:
-            def media(self, action: str) -> None:
-                return None
-
-            def present(self, action: str) -> None:
-                return None
-
-            def system(self, action: str) -> None:
-                return None
-
-        return Injectors(
-            mouse=_Mouse(), keyboard=_Keyboard(), media=_Media()
-        )
 
     async def stop(self) -> None:
         if self._agent_ipc is not None:
