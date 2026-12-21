@@ -35,7 +35,10 @@ _VALID_FRAMES = [
     ('{"t":"media","a":"mute"}', "media"),
     ('{"t":"present","a":"start"}', "present"),
     ('{"t":"system","a":"lock"}', "system"),
-    ('{"t":"screen_start","fps":15,"quality":60,"scale":0.5,"monitor":1}', "screen_start"),
+    (
+        '{"t":"screen_start","fps":15,"quality":60,"scale":0.5,"monitor":1}',
+        "screen_start",
+    ),
     ('{"t":"screen_update","quality":80}', "screen_update"),
     ('{"t":"screen_stop"}', "screen_stop"),
     ('{"t":"screen_ack","seq":42}', "screen_ack"),
@@ -56,12 +59,8 @@ def test_valid_frame_round_trip_is_stable(frame: str, expected_type: str) -> Non
 
 
 def test_pointer_abs_move_omits_null_button() -> None:
-    message = parse_client_message(
-        '{"t":"pointer_abs","a":"move","x":0.5,"y":0.5}'
-    )
-    assert encode_message(message) == (
-        '{"t":"pointer_abs","a":"move","x":0.5,"y":0.5}'
-    )
+    message = parse_client_message('{"t":"pointer_abs","a":"move","x":0.5,"y":0.5}')
+    assert encode_message(message) == ('{"t":"pointer_abs","a":"move","x":0.5,"y":0.5}')
 
 
 @pytest.mark.parametrize(
@@ -100,15 +99,22 @@ def test_server_message_golden_outputs() -> None:
     assert encode_message(Caps(caps=["mouse", "screen"])) == (
         '{"t":"caps","caps":["mouse","screen"]}'
     )
-    assert encode_message(ScreenInfo(w=2, h=3, sw=4, sh=5, mx=6, my=7, mw=8, mh=9, monitors=10)) == (
+    assert encode_message(
+        ScreenInfo(w=2, h=3, sw=4, sh=5, mx=6, my=7, mw=8, mh=9, monitors=10)
+    ) == (
         '{"t":"screen_info","w":2,"h":3,"sw":4,"sh":5,"mx":6,"my":7,'
         '"mw":8,"mh":9,"monitors":10}'
     )
-    assert encode_message(FileOk(id="t1", size=12)) == '{"t":"file_ok","id":"t1","size":12}'
+    assert (
+        encode_message(FileOk(id="t1", size=12))
+        == '{"t":"file_ok","id":"t1","size":12}'
+    )
     assert encode_message(FileProgress(id="t1", bytes=5)) == (
         '{"t":"file_progress","id":"t1","bytes":5}'
     )
     assert encode_message(error("bad_message", "oops", "t1")) == (
         '{"t":"error","code":"bad_message","msg":"oops","id":"t1"}'
     )
-    assert encode_message(Error(code="x", msg="y")) == '{"t":"error","code":"x","msg":"y"}'
+    assert (
+        encode_message(Error(code="x", msg="y")) == '{"t":"error","code":"x","msg":"y"}'
+    )

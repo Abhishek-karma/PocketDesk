@@ -119,7 +119,9 @@ class WebSocketServer:
         self.paused = False
         self.on_first_connection: Callable[[str], None] | None = None
         self._registry = SessionRegistry(clock)
-        self._arbiter = InputArbiter(injectors, single_controller=self._single_controller)
+        self._arbiter = InputArbiter(
+            injectors, single_controller=self._single_controller
+        )
         self._loop: asyncio.AbstractEventLoop | None = None
         self._screen = ScreenHandler(
             settings, screen_source, injectors.mouse, self._set_streaming
@@ -416,7 +418,11 @@ class WebSocketServer:
                 )
                 return
         # Single-controller gate for input messages (flag on only).
-        if self.single_controller and not session.is_controller and self._is_input_message(message):
+        if (
+            self.single_controller
+            and not session.is_controller
+            and self._is_input_message(message)
+        ):
             await session.ws.send_str(
                 encode_message(error("controller_busy", "another session owns input"))
             )
@@ -525,14 +531,15 @@ class WebSocketServer:
             ScreenStop,
             ScreenUpdate,
             Scroll,
-            System,
             TapAbs,
             Text,
             Up,
             Zoom,
         )
 
-        if isinstance(message, (Move, Click, Down, Up, Scroll, Zoom, TapAbs, PointerAbs)):
+        if isinstance(
+            message, (Move, Click, Down, Up, Scroll, Zoom, TapAbs, PointerAbs)
+        ):
             return "input.pointer"
         if isinstance(message, (Text, Key, Hotkey)):
             return "input.keyboard"
