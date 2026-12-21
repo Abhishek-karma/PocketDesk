@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING, Literal
 from aiohttp import WSMsgType, web
 from pydantic import BaseModel
 
+from pocketdesk.auth.devices import TRUST_ATTENDED_ONLY
+from pocketdesk.auth.pairing import PairingError
 from pocketdesk.auth.tokens import TokenStore
 from pocketdesk.clock import Clock
 from pocketdesk.desktop import active_desktop_available
@@ -64,6 +66,7 @@ from pocketdesk.transport.session import (
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from pocketdesk.auth.pairing import PairingManager
     from pocketdesk.config import Settings
     from pocketdesk.input.base import Injectors
     from pocketdesk.screen.capture import ScreenSource
@@ -115,6 +118,7 @@ class WebSocketServer:
         single_controller: bool = False,
         desktop_available: bool | None = None,
         server_identity: ServerIdentity | None = None,
+        pairing: PairingManager | None = None,
     ) -> None:
         self.settings = settings
         self.tokens = tokens
@@ -133,6 +137,7 @@ class WebSocketServer:
         else:
             self._desktop_available = bool(desktop_available)
         self.server_identity = server_identity
+        self.pairing = pairing
         self.paused = False
         self.on_first_connection: Callable[[str], None] | None = None
         self._registry = SessionRegistry(clock)
@@ -503,6 +508,7 @@ class WebSocketServer:
         session.device_id = record.device_id
         permissions = record.permissions
         session.permissions = frozenset(permissions)
+        session.pending_approval = record.trust == TRUST_ATTENDED_ONLY
         import secrets
         import time
 
@@ -520,6 +526,11 @@ class WebSocketServer:
         digest = record.token_hash or record.device_id
         self._registry.register(session, record.name, digest)
         self._arbiter.register(session)
+        if session.pending_approval:
+            loop = asyncio.get_event_loop()
+            session.approval_handle = loop.call_later(
+                120.0, lambda: asyncio.create_task(self._close(ws, 4401))
+            )
         LOGGER.info("client connected (v2) device=%s ip=%s", record.name, session.peer)
         return digest
 
@@ -570,17 +581,34 @@ class WebSocketServer:
 
     async def _dispatch(self, session: Session, message: BaseModel) -> None:
         if isinstance(message, ApproveRequest):
-            if session.pending_approval:
-                session.pending_approval = False
-                await session.ws.send_str(
-                    encode_message(
-                        SessionApproved(session=session.digest or session.device)
-                    )
-                )
-            else:
+            if not session.pending_approval:
                 await session.ws.send_str(
                     encode_message(error("bad_message", "not pending"))
                 )
+                return
+            if self.pairing is None:
+                await session.ws.send_str(
+                    encode_message(error("not_available", "pairing unavailable"))
+                )
+                return
+            try:
+                self.pairing.consume(message.code, session.peer)
+            except PairingError as exc:
+                await session.ws.send_str(
+                    encode_message(error(exc.code, exc.msg))
+                )
+                return
+            if session.approval_handle is not None:
+                cancel = getattr(session.approval_handle, "cancel", None)
+                if callable(cancel):
+                    cancel()
+                session.approval_handle = None
+            session.pending_approval = False
+            await session.ws.send_str(
+                encode_message(
+                    SessionApproved(session=session.digest or session.device)
+                )
+            )
             return
         if isinstance(message, ControlRequest):
             await self._control_request(session)

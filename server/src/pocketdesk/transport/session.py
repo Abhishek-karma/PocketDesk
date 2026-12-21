@@ -61,6 +61,7 @@ class Session:
     permissions: frozenset[str] | None = None
     is_controller: bool = True
     pending_approval: bool = False
+    approval_handle: object | None = None
     # v2 session grant metadata (R5).
     session_id: str = ""
     granted_at: float = 0.0
