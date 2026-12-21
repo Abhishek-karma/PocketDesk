@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Literal
 
+from pydantic import Field
+
 from pocketdesk.protocol.base import _Model
 
 
@@ -13,6 +15,7 @@ class Challenge(_Model):
     nonce: str
     server: str
     identity: str | None = None
+    methods: list[str] = Field(default_factory=lambda: ["device_key", "legacy_token"])
 
 
 class SessionApproved(_Model):

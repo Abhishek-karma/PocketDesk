@@ -117,12 +117,18 @@ class DeskClient {
           'timestamp': timestamp,
         });
       } else {
-        _sendRaw({
-          't': 'hello',
-          'v': 1,
-          'token': credentials.token,
-          'device': credentials.deviceName,
-        });
+        if (credentials.deviceId.isNotEmpty &&
+            credentials.serverIdentityFingerprint.isNotEmpty &&
+            deviceKey != null) {
+          // Wait for the server challenge before sending hello_v2.
+        } else {
+          _sendRaw({
+            't': 'hello',
+            'v': 1,
+            'token': credentials.token,
+            'device': credentials.deviceName,
+          });
+        }
       }
       _handshakeTimer = Timer(const Duration(seconds: 8), () {
         if (!_ready) _socket?.close();
@@ -164,6 +170,25 @@ class DeskClient {
 
   void _handleJson(Map<String, dynamic> message) {
     final type = message['t'];
+    if (type == 'challenge') {
+      final v = message['v'];
+      final methods = message['methods'];
+      final nonce = message['nonce'];
+      if (deviceKey != null &&
+          credentials.deviceId.isNotEmpty &&
+          credentials.serverIdentityFingerprint.isNotEmpty) {
+        if (v != 2 ||
+            (methods is List && !methods.contains('device_key'))) {
+          _manualClose = true;
+          onError('Server does not support v2 device keys.');
+          _socket?.close(4402);
+          return;
+        }
+        if (nonce is! String) return;
+        _sendHelloV2(nonce);
+      }
+      return;
+    }
     if (type == 'hello_ok') {
       final serverFingerprint = message['fingerprint'];
       if (serverFingerprint is String &&
@@ -214,6 +239,21 @@ class DeskClient {
       }
       onError(message['msg'] is String ? message['msg'] as String : code);
     }
+  }
+
+  Future<void> _sendHelloV2(String nonce) async {
+    if (deviceKey == null) return;
+    final signature = await deviceKey!.signBase64(
+      '${credentials.deviceId}:$nonce:${credentials.serverIdentityFingerprint}',
+    );
+    _sendRaw({
+      't': 'hello_v2',
+      'v': 2,
+      'device_id': credentials.deviceId,
+      'nonce': nonce,
+      'signature': signature,
+      'timestamp': DateTime.now().millisecondsSinceEpoch ~/ 1000,
+    });
   }
 
   List<String> _caps(dynamic value) =>
