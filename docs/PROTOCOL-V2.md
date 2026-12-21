@@ -1,8 +1,9 @@
 # PocketDesk wire protocol — v2 draft
 
-Status: **design rules approved; implementation not started**. No v2 code
-exists yet. `docs/PROTOCOL.md` (v1) remains the source of truth for LAN v1 and
-is frozen for breaking changes. Update this file before code for any wire
+Status: **R5 in progress**. Device keys, server identity keys, `hello_v2`,
+session grants, replay/expiry handling and the idle-activity list are being
+implemented. `docs/PROTOCOL.md` (v1) remains the source of truth for LAN v1
+and is frozen for breaking changes. Update this file before code for any wire
 change, following `AGENTS.md`.
 
 ## 1. Goals and compatibility

@@ -127,3 +127,77 @@ async def test_hello_v2_replay_rejected(
     reply2 = await ws2.receive_json()
     assert reply2["code"] == "auth_failed"
     await ws2.close()
+async def test_hello_v2_version_mismatch_rejected(
+    client: ClientSession, server: PocketDeskServer
+) -> None:
+    ws = await client.ws_connect(url(server, "/ws"), ssl=False)
+    await ws.send_str(
+        json.dumps(
+            {
+                "t": "hello_v2",
+                "v": 3,
+                "device_id": "unknown",
+                "nonce": "n",
+                "signature": "",
+            }
+        )
+    )
+    reply = await ws.receive_json()
+    assert reply.get("code") == "unsupported"
+    await ws.close()
+
+
+async def test_hello_v2_legacy_token_accepted_on_lan(
+    client: ClientSession, server: PocketDeskServer
+) -> None:
+    store = server.tokens.devices
+    token = store.issue_token("LegacyPhone")
+    ws = await client.ws_connect(url(server, "/ws"), ssl=False)
+    await ws.send_str(
+        json.dumps(
+            {
+                "t": "hello_v2",
+                "v": 2,
+                "device_id": "",
+                "nonce": "legacy-nonce",
+                "signature": "",
+                "token": token,
+            }
+        )
+    )
+    reply = await ws.receive_json()
+    assert reply["t"] == "hello_ok"
+    assert reply["v"] == 2
+    await ws.close()
+
+
+async def test_hello_v2_revoked_key_rejected(
+    client: ClientSession, server: PocketDeskServer
+) -> None:
+    store = server.tokens.devices
+    private_key = Ed25519PrivateKey.generate()
+    public_b64 = base64.b64encode(
+        private_key.public_key().public_bytes_raw()
+    ).decode()
+    token = store.issue_token("RevokedPhone", public_key=public_b64)
+    record = next(iter(store._devices.values()))
+    server.tokens.revoke(token)
+    nonce = "revoked-nonce"
+    data = f"{record.device_id}:{nonce}:{server.server_identity.fingerprint}".encode()
+    sig = base64.b64encode(private_key.sign(data)).decode()
+    ws = await client.ws_connect(url(server, "/ws"), ssl=False)
+    await ws.send_str(
+        json.dumps(
+            {
+                "t": "hello_v2",
+                "v": 2,
+                "device_id": record.device_id,
+                "nonce": nonce,
+                "signature": sig,
+                "timestamp": int(time.time()),
+            }
+        )
+    )
+    reply = await ws.receive_json()
+    assert reply.get("code") == "auth_failed"
+    await ws.close()

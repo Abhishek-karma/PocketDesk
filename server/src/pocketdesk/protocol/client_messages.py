@@ -39,10 +39,10 @@ class Hello(_Model):
 
 class HelloV2(_Model):
     t: Literal["hello_v2"]
-    v: Literal[2]
-    device_id: str = Field(min_length=1, max_length=64)
+    v: int
+    device_id: str = Field(min_length=0, max_length=64)
     nonce: str = Field(min_length=1, max_length=128)
-    signature: str = Field(min_length=1, max_length=256)
+    signature: str = Field(min_length=0, max_length=256)
     token: str | None = None
     timestamp: int | None = None
 

@@ -165,6 +165,16 @@ class DeskClient {
   void _handleJson(Map<String, dynamic> message) {
     final type = message['t'];
     if (type == 'hello_ok') {
+      final serverFingerprint = message['fingerprint'];
+      if (serverFingerprint is String &&
+          credentials.serverIdentityFingerprint.isNotEmpty &&
+          serverFingerprint.toLowerCase() !=
+              credentials.serverIdentityFingerprint.toLowerCase()) {
+        _manualClose = true;
+        onError('Server identity key changed. Re-pair this device.');
+        _socket?.close(4426);
+        return;
+      }
       _ready = true;
       _handshakeTimer?.cancel();
       _attempt = 0;

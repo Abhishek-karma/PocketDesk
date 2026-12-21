@@ -337,7 +337,12 @@ class WebSocketServer:
                                 break
                         continue
 
-                    self._registry.touch(session)
+                    if session.expires_at > 0 and self.clock.now() > session.expires_at:
+                        await ws.send_str(
+                            encode_message(error("session_expired", "session expired"))
+                        )
+                        await self._close(ws, 4401)
+                        break
                     message_type = str(getattr(parsed, "t", ""))
                     decision = session.limiter.check(message_type)
                     if decision.close:
@@ -390,6 +395,7 @@ class WebSocketServer:
                                 encode_message(error("forbidden", "permission denied"))
                             )
                             continue
+                        self._registry.touch(session)
                         await self._files.handle_chunk(session, msg.data)
                     else:
                         await ws.send_str(
@@ -570,6 +576,31 @@ class WebSocketServer:
                 encode_message(error("controller_busy", "another session owns input"))
             )
             return
+        _IDLE_RESET = {
+            "move",
+            "click",
+            "down",
+            "up",
+            "scroll",
+            "zoom",
+            "tap_abs",
+            "pointer_abs",
+            "text",
+            "key",
+            "hotkey",
+            "media",
+            "present",
+            "system",
+            "screen_start",
+            "screen_update",
+            "screen_stop",
+            "file_begin",
+            "file_end",
+            "file_cancel",
+            "control_request",
+        }
+        if getattr(message, "t", "") in _IDLE_RESET:
+            self._registry.touch(session)
         if not isinstance(message, Move):
             session.moves.flush()
         if isinstance(message, ScreenStart):
