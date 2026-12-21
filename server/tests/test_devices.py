@@ -198,6 +198,7 @@ async def test_migrated_device_connects_with_v1_token(
             ws = await client.ws_connect(
                 f"https://127.0.0.1:{server.port}/ws", ssl=False
             )
+            await ws.receive_json()  # challenge
             with caplog.at_level(logging.INFO):
                 await ws.send_str(
                     json.dumps(

@@ -76,6 +76,7 @@ async def auth_ws(
     client: ClientSession, server: PocketDeskServer, token: str
 ) -> aiohttp.ClientWebSocketResponse:
     ws = await client.ws_connect(url(server, "/ws"), ssl=False)
+    await ws.receive_json()  # challenge
     await ws.send_str(
         json.dumps({"t": "hello", "v": 1, "token": token, "device": "Pixel 8"})
     )

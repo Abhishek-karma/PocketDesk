@@ -62,6 +62,7 @@ async def test_hello_v2_bad_signature_rejected(
     # Store a device record with this public key via pairing is not done here;
     # instead exercise the unknown-device path.
     ws = await client.ws_connect(url(server, "/ws"), ssl=False)
+    await ws.receive_json()  # challenge
     await ws.send_str(
         json.dumps(
             {
@@ -95,6 +96,7 @@ async def test_hello_v2_replay_rejected(
     nonce = "replay-nonce"
     sig = sign(nonce)
     ws1 = await client.ws_connect(url(server, "/ws"), ssl=False)
+    await ws1.receive_json()  # challenge
     await ws1.send_str(
         json.dumps(
             {
@@ -112,6 +114,7 @@ async def test_hello_v2_replay_rejected(
     await ws1.close()
 
     ws2 = await client.ws_connect(url(server, "/ws"), ssl=False)
+    await ws2.receive_json()  # challenge
     await ws2.send_str(
         json.dumps(
             {
@@ -131,6 +134,7 @@ async def test_hello_v2_version_mismatch_rejected(
     client: ClientSession, server: PocketDeskServer
 ) -> None:
     ws = await client.ws_connect(url(server, "/ws"), ssl=False)
+    await ws.receive_json()  # challenge
     await ws.send_str(
         json.dumps(
             {
@@ -153,6 +157,7 @@ async def test_hello_v2_legacy_token_accepted_on_lan(
     store = server.tokens.devices
     token = store.issue_token("LegacyPhone")
     ws = await client.ws_connect(url(server, "/ws"), ssl=False)
+    await ws.receive_json()  # challenge
     await ws.send_str(
         json.dumps(
             {
@@ -186,6 +191,7 @@ async def test_hello_v2_revoked_key_rejected(
     data = f"{record.device_id}:{nonce}:{server.server_identity.fingerprint}".encode()
     sig = base64.b64encode(private_key.sign(data)).decode()
     ws = await client.ws_connect(url(server, "/ws"), ssl=False)
+    await ws.receive_json()  # challenge
     await ws.send_str(
         json.dumps(
             {
@@ -217,6 +223,7 @@ async def test_hello_v2_legacy_token_least_privilege(
         "files.upload",
     }
     ws = await client.ws_connect(url(server, "/ws"), ssl=False)
+    await ws.receive_json()  # challenge
     await ws.send_str(
         json.dumps(
             {
@@ -249,6 +256,7 @@ async def test_hello_v2_wrong_server_key_rejected(
     data = f"{record.device_id}:{nonce}:wrong-fingerprint".encode()
     sig = base64.b64encode(private_key.sign(data)).decode()
     ws = await client.ws_connect(url(server, "/ws"), ssl=False)
+    await ws.receive_json()  # challenge
     await ws.send_str(
         json.dumps(
             {

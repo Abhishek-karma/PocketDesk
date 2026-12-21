@@ -82,6 +82,7 @@ async def auth_ws(
     client: ClientSession, server: PocketDeskServer, token: str, version: int = 1
 ) -> tuple[aiohttp.ClientWebSocketResponse, dict[str, object]]:
     ws = await client.ws_connect(url(server, "/ws"), ssl=False)
+    await ws.receive_json()  # challenge
     await ws.send_str(
         json.dumps({"t": "hello", "v": version, "token": token, "device": "Pixel 8"})
     )
@@ -112,6 +113,7 @@ async def test_no_hello_is_closed(
     await instance.start()
     try:
         ws = await client.ws_connect(url(instance, "/ws"), ssl=False)
+        await ws.receive_json()  # challenge
         message = await asyncio.wait_for(ws.receive(), timeout=5.0)
         assert message.type is WSMsgType.CLOSE
         assert message.data == 4401
@@ -122,6 +124,7 @@ async def test_no_hello_is_closed(
 async def test_wrong_token(client: ClientSession, server: PocketDeskServer) -> None:
     await pair_token(client, server)
     ws = await client.ws_connect(url(server, "/ws"), ssl=False)
+    await ws.receive_json()  # challenge
     await ws.send_str(
         json.dumps({"t": "hello", "v": 1, "token": "wrong-token", "device": "Phone"})
     )
@@ -172,6 +175,7 @@ async def test_revoke_closes_live_socket(
     assert close.type is WSMsgType.CLOSE and close.data == 4401
 
     second = await client.ws_connect(url(server, "/ws"), ssl=False)
+    await second.receive_json()  # challenge
     await second.send_str(
         json.dumps({"t": "hello", "v": 1, "token": token, "device": "Phone"})
     )
