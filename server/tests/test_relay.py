@@ -127,3 +127,4 @@ async def test_concurrent_sessions(relay_base) -> None:
         await pc2.close()
         await phone1.close()
         await phone2.close()
+
