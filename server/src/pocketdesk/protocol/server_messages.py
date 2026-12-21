@@ -7,6 +7,19 @@ from typing import Literal
 from pocketdesk.protocol.base import _Model
 
 
+class Challenge(_Model):
+    t: Literal["challenge"] = "challenge"
+    v: int = 2
+    nonce: str
+    server: str
+    identity: str | None = None
+
+
+class SessionApproved(_Model):
+    t: Literal["session_approved"] = "session_approved"
+    session: str
+
+
 class HelloOk(_Model):
     t: Literal["hello_ok"] = "hello_ok"
     v: int

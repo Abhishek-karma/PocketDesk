@@ -19,7 +19,7 @@ from pocketdesk.files.transfer import FileTransferService
 from pocketdesk.identity import ServerIdentity
 from pocketdesk.input.coalesce import MoveAccumulator
 from pocketdesk.network import is_lan_address
-from pocketdesk.protocol.client_messages import HelloV2
+from pocketdesk.protocol.client_messages import ApproveRequest, HelloV2
 from pocketdesk.protocol.codec import FILE_CHUNK, MAX_BINARY_FRAME, SCREEN_FRAME
 from pocketdesk.protocol.messages import (
     PROTOCOL_VERSION,
@@ -40,7 +40,12 @@ from pocketdesk.protocol.messages import (
     error,
     parse_client_message,
 )
-from pocketdesk.protocol.server_messages import ControlDenied, ControlGranted
+from pocketdesk.protocol.server_messages import (
+    Challenge,
+    ControlDenied,
+    ControlGranted,
+    SessionApproved,
+)
 from pocketdesk.transport.file_handler import FileHandler
 from pocketdesk.transport.input_arbiter import InputArbiter
 from pocketdesk.transport.input_handler import InputHandler
@@ -285,6 +290,21 @@ class WebSocketServer:
         hello_handle = loop.call_later(
             self.hello_timeout,
             lambda: asyncio.create_task(self._close(ws, 4401)),
+        )
+        import secrets
+
+        await ws.send_str(
+            encode_message(
+                Challenge(
+                    nonce=secrets.token_urlsafe(32),
+                    server=self.settings.server_name,
+                    identity=(
+                        self.server_identity.fingerprint
+                        if self.server_identity is not None
+                        else None
+                    ),
+                )
+            )
         )
         idle_handle = loop.call_later(
             self.idle_timeout,
@@ -549,6 +569,19 @@ class WebSocketServer:
         return record.hash
 
     async def _dispatch(self, session: Session, message: BaseModel) -> None:
+        if isinstance(message, ApproveRequest):
+            if session.pending_approval:
+                session.pending_approval = False
+                await session.ws.send_str(
+                    encode_message(
+                        SessionApproved(session=session.digest or session.device)
+                    )
+                )
+            else:
+                await session.ws.send_str(
+                    encode_message(error("bad_message", "not pending"))
+                )
+            return
         if isinstance(message, ControlRequest):
             await self._control_request(session)
             return
@@ -598,6 +631,7 @@ class WebSocketServer:
             "file_end",
             "file_cancel",
             "control_request",
+            "approve_request",
         }
         if getattr(message, "t", "") in _IDLE_RESET:
             self._registry.touch(session)

@@ -37,6 +37,11 @@ class Hello(_Model):
         return clean_device_name(value)
 
 
+class ApproveRequest(_Model):
+    t: Literal["approve_request"]
+    code: str = Field(min_length=6, max_length=6)
+
+
 class HelloV2(_Model):
     t: Literal["hello_v2"]
     v: int
@@ -219,6 +224,7 @@ class FileCancel(_Model):
 
 CLIENT_MODELS = (
     Hello,
+    ApproveRequest,
     HelloV2,
     ControlRequest,
     Ping,
@@ -247,6 +253,7 @@ CLIENT_MODELS = (
 MESSAGE_TYPES: frozenset[str] = frozenset(
     {
         "hello",
+        "approve_request",
         "hello_v2",
         "control_request",
         "ping",
@@ -276,6 +283,7 @@ MESSAGE_TYPES: frozenset[str] = frozenset(
 
 ClientMessage = Annotated[
     Hello
+    | ApproveRequest
     | HelloV2
     | ControlRequest
     | Ping
