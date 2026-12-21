@@ -107,10 +107,12 @@ def create_app(ctx: HttpContext) -> web.Application:
         if public_key is not None and not isinstance(public_key, str):
             return _error_response(400, "bad_message", "invalid public key")
         token = await asyncio.to_thread(ctx.tokens.issue, device, public_key)
+        record = await asyncio.to_thread(ctx.tokens.lookup, token)
         LOGGER.info("device paired device=%s ip=%s", device, peer)
         return web.json_response(
             {
                 "token": token,
+                "device_id": record.device_id if record is not None else "",
                 "server_key": base64.b64encode(
                     ctx.server_identity.public_bytes
                 ).decode("ascii"),
