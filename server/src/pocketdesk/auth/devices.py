@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import secrets
+import stat
 import threading
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace
@@ -451,16 +452,18 @@ class DeviceStore:
             root = directory.resolve()
             kept: dict[str, int] = {}
             for name, size in record.upload_files.items():
-                path = (root / name).resolve()
+                raw_path = root / name
+                if raw_path.is_symlink():
+                    continue
+                path = raw_path.resolve()
+                if path.parent != root:
+                    continue
                 try:
-                    if (
-                        path.parent == root
-                        and path.is_file()
-                        and path.stat().st_size == size
-                    ):
-                        kept[name] = size
-                except OSError:
-                    pass
+                    info = path.stat()
+                except FileNotFoundError:
+                    continue
+                if stat.S_ISREG(info.st_mode) and info.st_size == size:
+                    kept[name] = size
             if kept != record.upload_files:
                 self._devices[device_id] = replace(record, upload_files=kept)
                 try:

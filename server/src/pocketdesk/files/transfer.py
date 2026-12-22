@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import re
 import secrets
 import shutil
+import stat
 import threading
 import unicodedata
 from dataclasses import dataclass, field
@@ -48,7 +50,6 @@ class TransferSession:
     handle: BinaryIO
     credit: bool
     granted: int = 0
-    credit_pending: bool = False
     hasher: Any = field(default_factory=hashlib.sha256)
     received: int = 0
 
@@ -152,15 +153,18 @@ class FileTransferService:
         return self if session_key is None else session_key
 
     def _stored_bytes(self) -> int:
+        active_paths = {session.path for session in self._sessions.values()}
+        total = 0
         try:
-            return sum(
-                entry.stat().st_size
-                for entry in self._directory.iterdir()
-                if entry.is_file()
-                and not (entry.name.startswith(".") and entry.name.endswith(".part"))
-            )
-        except OSError:
-            return 0
+            for entry in self._directory.iterdir():
+                if entry in active_paths:
+                    continue
+                info = entry.stat(follow_symlinks=False)
+                if stat.S_ISREG(info.st_mode):
+                    total += info.st_size
+        except OSError as exc:
+            raise TransferError("internal", "could not check storage usage") from exc
+        return total
 
     def active_ids(self, session_key: object | None = None) -> tuple[str, ...]:
         with self._lock:
@@ -222,7 +226,6 @@ class FileTransferService:
                 handle=handle,
                 credit=credit,
                 granted=min(size, self.credit_window) if credit else 0,
-                credit_pending=False,
             )
 
     def _check_quota(self, owner: str, size: int, directory: Path) -> None:
@@ -283,9 +286,6 @@ class FileTransferService:
             session.received += len(data)
             if session.credit:
                 session.granted -= len(data)
-                session.credit_pending = False
-                if session.granted == 0 and session.received < session.size:
-                    session.credit_pending = True
             return session.received
 
     def credit(self, transfer_id: str, *, session_key: object | None = None) -> int:
@@ -293,16 +293,25 @@ class FileTransferService:
             session = self._sessions.get((self._key(session_key), transfer_id))
             return session.granted if session is not None else 0
 
+    def is_credit(self, transfer_id: str, *, session_key: object | None = None) -> bool:
+        with self._lock:
+            session = self._sessions.get((self._key(session_key), transfer_id))
+            return session is not None and session.credit
+
     def request_credit(
         self, transfer_id: str, *, session_key: object | None = None
     ) -> int:
         """Grant the next window only after the client asks for it."""
         with self._lock:
             session = self._sessions.get((self._key(session_key), transfer_id))
-            if session is None or not session.credit or not session.credit_pending:
+            if (
+                session is None
+                or not session.credit
+                or session.granted != 0
+                or session.received >= session.size
+            ):
                 return 0
             session.granted = min(session.size - session.received, self.credit_window)
-            session.credit_pending = False
             return session.granted
 
     def end(
@@ -347,7 +356,8 @@ class FileTransferService:
             except OSError as exc:
                 self._discard(owner_key, transfer_id)
                 raise TransferError("internal", "could not save the file") from exc
-            session.path.unlink(missing_ok=True)
+            with contextlib.suppress(OSError):
+                session.path.unlink(missing_ok=True)
             self._sessions.pop(key, None)
             if (
                 self._device_saved is not None
@@ -359,7 +369,8 @@ class FileTransferService:
                         session.owner, final_path.name, session.size
                     )
                 except (KeyError, OSError):
-                    final_path.unlink(missing_ok=True)
+                    with contextlib.suppress(OSError):
+                        final_path.unlink(missing_ok=True)
                     raise TransferError(
                         "internal", "could not save the device total"
                     ) from None

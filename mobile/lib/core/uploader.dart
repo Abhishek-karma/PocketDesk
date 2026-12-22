@@ -39,12 +39,13 @@ class FileUploader {
     final id = _nextId();
     final total = await file.length();
     final completer = Completer<void>();
+    completer.future.ignore();
     _pending[id] = completer;
-    _progress[id] =
-        onProgress == null ? null : (received) => onProgress(received, total);
+    _progress[id] = onProgress == null
+        ? null
+        : (received) => onProgress(received, total);
     _creditBytes[id] = <int>[];
-    final filename =
-        name ?? file.path.replaceAll('\\', '/').split('/').last;
+    final filename = name ?? file.path.replaceAll('\\', '/').split('/').last;
     try {
       if (client.send({
             't': 'file_begin',
@@ -75,9 +76,17 @@ class FileUploader {
               'The PC did not grant upload credit',
             );
           }
-          final wanted = math.min(granted, _chunkBytes);
+          final wanted = math.min(
+            granted,
+            math.min(_chunkBytes, total - offset),
+          );
           final chunk = await handle.read(wanted);
-          if (chunk.isEmpty) break;
+          if (chunk.isEmpty) {
+            throw const FileUploadException(
+              'incomplete_file',
+              'The file changed during upload',
+            );
+          }
           if (!client.sendBinary(encodeFileChunk(id, chunk))) {
             throw const FileUploadException('offline', 'Disconnected');
           }
@@ -88,11 +97,13 @@ class FileUploader {
         }
         hasher.close();
         if (!completer.isCompleted && offset == total) {
-          client.send({
+          if (!client.send({
             't': 'file_end',
             'id': id,
             'sha256': digestSink.value?.toString() ?? '',
-          });
+          })) {
+            throw const FileUploadException('offline', 'Disconnected');
+          }
         }
       } finally {
         await handle.close();
@@ -116,14 +127,20 @@ class FileUploader {
       throw const FileUploadException('cancelled', 'Upload cancelled');
     }
     if (queued.isEmpty) {
-      if (request && !client.send({'t': 'file_credit_request', 'id': id})) {
-        throw const FileUploadException('offline', 'Disconnected');
-      }
       final waiter = Completer<void>();
       _creditWaiters[id] = waiter;
+      if (request && !client.send({'t': 'file_credit_request', 'id': id})) {
+        _creditWaiters.remove(id);
+        throw const FileUploadException('offline', 'Disconnected');
+      }
       try {
         await Future.any<void>([waiter.future, completed.future])
             .timeout(const Duration(seconds: 30));
+      } on TimeoutException {
+        throw const FileUploadException(
+          'credit_required',
+          'The PC did not grant upload credit',
+        );
       } finally {
         if (identical(_creditWaiters[id], waiter)) {
           _creditWaiters.remove(id);
@@ -178,7 +195,8 @@ class FileUploader {
   String _nextId() {
     while (true) {
       _counter += 1;
-      final id = 'u${DateTime.now().millisecondsSinceEpoch.toRadixString(36)}'
+      final id =
+          'u${DateTime.now().millisecondsSinceEpoch.toRadixString(36)}'
           '${_counter.toRadixString(36)}';
       if (id.length <= 16) return id;
     }

@@ -59,10 +59,8 @@ class FileHandler:
                 encode_message(error(exc.code, exc.msg, message.id))
             )
             return
-        if message.credit is True:
-            session.files.credit_ids.add(message.id)
         credit = (
-            min(message.size, session.files.service.credit_window)
+            session.files.service.credit(message.id, session_key=session.ws)
             if message.credit is True
             else 0
         )
@@ -79,7 +77,7 @@ class FileHandler:
             transfer_id = decode_file_chunk(data).id
         except CodecError:
             return False
-        return transfer_id in session.files.credit_ids
+        return session.files.service.is_credit(transfer_id, session_key=session.ws)
 
     async def request_credit(
         self, session: Session, message: FileCreditRequest
@@ -111,13 +109,11 @@ class FileHandler:
             )
         except TransferError as exc:
             state.last_progress.pop(message.id, None)
-            state.credit_ids.discard(message.id)
             await session.ws.send_str(
                 encode_message(error(exc.code, exc.msg, message.id))
             )
             return
         state.last_progress.pop(message.id, None)
-        state.credit_ids.discard(message.id)
         await session.ws.send_str(encode_message(FileOk(id=message.id, size=size)))
         if self._on_saved is not None:
             self._on_saved(session, name, size)
@@ -125,7 +121,6 @@ class FileHandler:
 
     async def cancel(self, session: Session, message: FileCancel) -> None:
         session.files.last_progress.pop(message.id, None)
-        session.files.credit_ids.discard(message.id)
         try:
             await asyncio.to_thread(
                 session.files.service.cancel, message.id, session_key=session.ws
@@ -166,10 +161,8 @@ class FileHandler:
     async def cancel_all(self, session: Session) -> None:
         """Stop every active upload and delete its partial file."""
         session.files.last_progress.clear()
-        session.files.credit_ids.clear()
         await asyncio.to_thread(session.files.service.cleanup_session, session.ws)
 
     async def cleanup(self, session: Session) -> None:
         session.files.last_progress.clear()
-        session.files.credit_ids.clear()
         await asyncio.to_thread(session.files.service.cleanup_session, session.ws)

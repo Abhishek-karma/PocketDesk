@@ -159,6 +159,7 @@ def test_credit_is_bounded_and_refilled_after_writes(tmp_path: Path) -> None:
     connection = object()
     service.begin("u1", "x.bin", 10, session_key=connection, credit=True)
     assert service.credit("u1", session_key=connection) == 4
+    assert service.request_credit("u1", session_key=connection) == 0
     assert service.chunk("u1", b"1234", session_key=connection) == 4
     assert service.credit("u1", session_key=connection) == 0
     assert service.request_credit("u1", session_key=connection) == 4
@@ -206,6 +207,46 @@ def test_pc_wide_concurrency_and_persistent_device_quota(tmp_path: Path) -> None
     assert store.reconcile_uploads(device.device_id, tmp_path / "Received") == 0
     service.begin("e", "e.bin", 6, session_key=third, owner=device.device_id)
     service.cleanup_all()
+
+
+def test_reconcile_uploads_propagates_storage_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = DeviceStore(tmp_path / "devices.json", FakeClock())
+    device = store.issue_device("Phone", "key")
+    received = tmp_path / "Received"
+    received.mkdir()
+    owned = received / "owned.bin"
+    owned.write_bytes(b"abc")
+    store.add_upload(device.device_id, owned.name, 3)
+    original_stat = Path.stat
+
+    def fail_owned(self: Path, *, follow_symlinks: bool = True) -> object:
+        if self == owned:
+            raise PermissionError("denied")
+        return original_stat(self, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(Path, "stat", fail_owned)
+    with pytest.raises(PermissionError):
+        store.reconcile_uploads(device.device_id, received)
+    record = store.get(device.device_id)
+    assert record is not None and record.upload_bytes == 3
+
+
+def test_quota_check_fails_closed_on_storage_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = Settings(config_dir=tmp_path, free_disk_floor_bytes=0)
+    service = FileTransferService(settings, tmp_path / "Received")
+
+    def fail(self: Path) -> list[Path]:
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(Path, "iterdir", fail)
+    with pytest.raises(TransferError) as exc:
+        service.begin("a", "a.bin", 1)
+    assert exc.value.code == "internal"
+    assert service.active_ids() == ()
 
 
 def test_total_quota_and_free_disk_floor_reject_early(
