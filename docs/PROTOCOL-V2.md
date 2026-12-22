@@ -31,7 +31,9 @@ Update this file before code for any wire change, following `AGENTS.md`.
 
 The server sets the transport profile from where the connection arrives: the
 existing LAN listener with a private source address, or an outbound relay
-tunnel registered by this PC. A client field or relay header cannot request a
+tunnel registered by this PC. The PC relay client opens a loopback-only TLS
+listener on the same certificate for relay traffic and marks it
+`internet-relay`; the LAN listener stays `lan`. A client field or relay header cannot request a
 different profile. v2.0 internet supports `lan` and `internet-relay` only. The `internet-direct`
 profile is reserved for R8 and is not implemented until the traversal ADR in
 `docs/adr/0003-internet-transport.md` is approved. No path adds a permanent

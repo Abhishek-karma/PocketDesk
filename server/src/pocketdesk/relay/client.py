@@ -7,7 +7,10 @@ import contextlib
 import logging
 from typing import Any
 
-from aiohttp import ClientSession, WSMsgType
+from aiohttp import ClientSession, WSMsgType, web
+
+from pocketdesk.auth.tls import ssl_context
+from pocketdesk.transport.http_server import create_relay_app
 
 LOGGER = logging.getLogger("pocketdesk.relay.client")
 
@@ -23,17 +26,57 @@ class RelayClient:
         self.route_id: str = ""
         self.pc_token: str = ""
         self.pc_relay_url: str = ""
+        self.local_port: int = 0
+        self._runner: web.AppRunner | None = None
+        self._site: web.TCPSite | None = None
 
     async def start(self) -> None:
         self._running = True
         try:
+            await self._start_local_listener()
+        except Exception:
+            LOGGER.exception("relay local listener failed")
+            self._running = False
+            return
+        try:
             await self._register()
         except Exception:
             LOGGER.exception("relay registration failed")
+            await self._stop_local_listener()
             return
         if not self.pc_token or not self.pc_relay_url:
+            await self._stop_local_listener()
             return
         self._task = asyncio.ensure_future(self._session_loop())
+
+    async def _start_local_listener(self) -> None:
+        """Open a loopback TLS listener marked as the internet profile."""
+        tls = getattr(self.server, "tls", None)
+        ws_server = getattr(self.server, "ws_server", None)
+        if tls is None or ws_server is None:
+            raise RuntimeError("relay listener needs TLS and ws server")
+        self._runner = web.AppRunner(create_relay_app(ws_server), access_log=None)
+        await self._runner.setup()
+        self._site = web.TCPSite(
+            self._runner,
+            host="127.0.0.1",
+            port=0,
+            ssl_context=ssl_context(tls),
+        )
+        await self._site.start()
+        server = getattr(self._site, "_server", None)
+        sockets = getattr(server, "sockets", None)
+        if not sockets:
+            raise RuntimeError("relay listener did not bind")
+        self.local_port = int(sockets[0].getsockname()[1])
+
+    async def _stop_local_listener(self) -> None:
+        self._site = None
+        runner = self._runner
+        self._runner = None
+        self.local_port = 0
+        if runner is not None:
+            await runner.cleanup()
 
     async def stop(self) -> None:
         self._running = False
@@ -44,6 +87,7 @@ class RelayClient:
             except (asyncio.CancelledError, OSError, RuntimeError):
                 pass
         self._task = None
+        await self._stop_local_listener()
 
     async def _session_loop(self) -> None:
         while self._running:
@@ -78,7 +122,7 @@ class RelayClient:
             ws = await session.ws_connect(url)
             try:
                 reader, writer = await asyncio.open_connection(
-                    "127.0.0.1", int(self.server.port)
+                    "127.0.0.1", self.local_port
                 )
             except OSError:
                 await ws.close()

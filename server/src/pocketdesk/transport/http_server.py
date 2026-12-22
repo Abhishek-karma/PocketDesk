@@ -15,7 +15,12 @@ from pocketdesk.auth.pairing import PairingError, PairingManager
 from pocketdesk.auth.tokens import TokenStore
 from pocketdesk.identity import ServerIdentity
 from pocketdesk.protocol.messages import clean_device_name, error
-from pocketdesk.transport.ws_server import WebSocketServer, is_private_ip
+from pocketdesk.transport.ws_server import (
+    WebSocketServer,
+    is_private_ip,
+    reset_transport_profile,
+    set_transport_profile,
+)
 
 LOGGER = logging.getLogger("pocketdesk.transport.http")
 Handler = Callable[[web.Request], Awaitable[web.StreamResponse]]
@@ -121,9 +126,9 @@ def create_app(ctx: HttpContext) -> web.Application:
             {
                 "token": token,
                 "device_id": record.device_id if record is not None else "",
-                "server_key": base64.b64encode(
-                    ctx.server_identity.public_bytes
-                ).decode("ascii"),
+                "server_key": base64.b64encode(ctx.server_identity.public_bytes).decode(
+                    "ascii"
+                ),
                 "fingerprint": ctx.server_identity.fingerprint,
                 "relay_url": ctx.relay_url or "",
                 "route_id": route_id,
@@ -138,4 +143,19 @@ def create_app(ctx: HttpContext) -> web.Application:
     app.router.add_get("/ws", ctx.ws_server.handle)
     app.router.add_get("/favicon.ico", favicon)
     app.router.add_get("/{name}", asset)
+    return app
+
+
+def create_relay_app(ws_server: WebSocketServer) -> web.Application:
+    """Loopback-only app for relay traffic: /ws on the internet profile."""
+    app = web.Application()
+
+    async def relay_ws(request: web.Request) -> web.StreamResponse:
+        token = set_transport_profile("internet")
+        try:
+            return await ws_server.handle(request)
+        finally:
+            reset_transport_profile(token)
+
+    app.router.add_get("/ws", relay_ws)
     return app

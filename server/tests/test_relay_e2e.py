@@ -1,15 +1,19 @@
-"""End-to-end relay handshake test (R6): phone reaches the PC through the relay."""
+"""End-to-end relay handshake tests (R6): phone reaches the PC through the relay."""
 
 from __future__ import annotations
 
 import asyncio
+import base64
+import contextlib
 import json
 import logging
 import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import pytest
 from aiohttp import ClientSession, WSMsgType, web
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from pocketdesk.app import PocketDeskServer
 from pocketdesk.config import Settings
@@ -70,6 +74,29 @@ async def relay_and_pc(tmp_path, monkeypatch):
     await runner.cleanup()
 
 
+def _issue_key_device(server: PocketDeskServer):
+    key = Ed25519PrivateKey.generate()
+    public_b64 = base64.b64encode(key.public_key().public_bytes_raw()).decode()
+    token = server.tokens.devices.issue_token("RelayPhone", public_key=public_b64)
+    record = server.tokens.lookup(token)
+    assert record is not None
+    return record, key
+
+
+def _signed_hello(
+    server: PocketDeskServer, record, key: Ed25519PrivateKey, nonce: str
+) -> dict[str, object]:
+    data = f"{record.device_id}:{nonce}:{server.server_identity.fingerprint}".encode()
+    return {
+        "t": "hello_v2",
+        "v": 2,
+        "device_id": record.device_id,
+        "nonce": nonce,
+        "signature": base64.b64encode(key.sign(data)).decode(),
+        "timestamp": int(time.time()),
+    }
+
+
 async def _start_bridge(phone_ws):
     async def handle(reader, writer):
         async def tcp_to_ws():
@@ -89,7 +116,7 @@ async def _start_bridge(phone_ws):
                     await writer.drain()
                 elif msg.type in (WSMsgType.CLOSE, WSMsgType.ERROR, WSMsgType.CLOSED):
                     break
-            with __import__("contextlib").suppress(Exception):
+            with contextlib.suppress(Exception):
                 writer.close()
 
         await asyncio.gather(tcp_to_ws(), ws_to_tcp())
@@ -105,19 +132,15 @@ async def _start_bridge(phone_ws):
     return port, task, srv
 
 
-async def test_relay_handshake_end_to_end(relay_and_pc):
-    relay_base, server, _service, route_id = relay_and_pc
-    token = await asyncio.to_thread(server.tokens.issue, "RelayPhone")
-
+@asynccontextmanager
+async def _relay_ws(relay_base: str, route_id: str):
+    """Connect a TLS client to the PC through the relay like the phone app."""
     async with ClientSession() as client:
         resp = await client.post(f"{relay_base}/match", json={"route_id": route_id})
         assert resp.status == 200
         match = await resp.json()
-        session_token = match["session_token"]
-        phone_relay_url = match["relay_url"]
-
         phone_ws = await client.ws_connect(
-            f"{phone_relay_url}?token={session_token}&role=phone"
+            f"{match['relay_url']}?token={match['session_token']}&role=phone"
         )
         bridge_port, bridge_task, bridge_srv = await _start_bridge(phone_ws)
         try:
@@ -125,88 +148,106 @@ async def test_relay_handshake_end_to_end(relay_and_pc):
                 ws = await client2.ws_connect(
                     f"https://127.0.0.1:{bridge_port}/ws", ssl=False
                 )
-                challenge = await ws.receive_json()
-                assert challenge["t"] == "challenge"
-                await ws.send_str(
-                    json.dumps(
-                        {
-                            "t": "hello_v2",
-                            "v": 2,
-                            "device_id": "",
-                            "nonce": "relay-nonce",
-                            "signature": "",
-                            "token": token,
-                            "timestamp": int(time.time()),
-                        }
-                    )
-                )
-                reply = await ws.receive_json()
-                assert reply["t"] == "hello_ok"
-                await ws.close()
+                try:
+                    yield ws
+                finally:
+                    await ws.close()
         finally:
             bridge_srv.close()
-            with __import__("contextlib").suppress(asyncio.CancelledError, Exception):
+            with contextlib.suppress(asyncio.CancelledError, Exception):
                 await bridge_srv.wait_closed()
             bridge_task.cancel()
-            with __import__("contextlib").suppress(asyncio.CancelledError, Exception):
+            with contextlib.suppress(asyncio.CancelledError, Exception):
                 await bridge_task
             await phone_ws.close()
+
+
+async def test_relay_handshake_end_to_end(relay_and_pc):
+    relay_base, server, _service, route_id = relay_and_pc
+    assert server._relay_client.local_port != server.port
+    record, key = _issue_key_device(server)
+
+    async with _relay_ws(relay_base, route_id) as ws:
+        challenge = await ws.receive_json()
+        assert challenge["t"] == "challenge"
+        await ws.send_str(json.dumps(_signed_hello(server, record, key, "relay-nonce")))
+        reply = await ws.receive_json()
+        assert reply["t"] == "hello_ok"
+
+
+async def test_relay_rejects_v1_and_legacy_then_lan_v1_works(relay_and_pc):
+    relay_base, server, _service, route_id = relay_and_pc
+    token = await asyncio.to_thread(server.tokens.issue, "LegacyPhone")
+
+    async with _relay_ws(relay_base, route_id) as ws:
+        await ws.receive_json()  # challenge
+        await ws.send_str(
+            json.dumps({"t": "hello", "v": 1, "token": token, "device": "LegacyPhone"})
+        )
+        reply = await ws.receive_json()
+        assert reply.get("code") == "forbidden"
+        close = await asyncio.wait_for(ws.receive(), timeout=5.0)
+        assert close.type == WSMsgType.CLOSE
+        assert close.data == 4403
+
+    async with _relay_ws(relay_base, route_id) as ws:
+        await ws.receive_json()  # challenge
+        await ws.send_str(
+            json.dumps(
+                {
+                    "t": "hello_v2",
+                    "v": 2,
+                    "device_id": "",
+                    "nonce": "relay-legacy-nonce",
+                    "signature": "",
+                    "token": token,
+                    "timestamp": int(time.time()),
+                }
+            )
+        )
+        reply = await ws.receive_json()
+        assert reply.get("code") == "forbidden"
+        close = await asyncio.wait_for(ws.receive(), timeout=5.0)
+        assert close.type == WSMsgType.CLOSE
+        assert close.data == 4403
+
+    # Normal LAN v1 pairing and auth still work on the main listener.
+    async with ClientSession() as http:
+        resp = await http.post(
+            f"https://127.0.0.1:{server.port}/pair",
+            json={"code": server.pairing.current_code(), "device": "LanPhone"},
+            ssl=False,
+        )
+        assert resp.status == 200
+        lan_token = (await resp.json())["token"]
+        ws = await http.ws_connect(f"https://127.0.0.1:{server.port}/ws", ssl=False)
+        await ws.receive_json()  # challenge
+        await ws.send_str(
+            json.dumps({"t": "hello", "v": 1, "token": lan_token, "device": "LanPhone"})
+        )
+        reply = await ws.receive_json()
+        assert reply["t"] == "hello_ok"
+        await ws.close()
 
 
 async def test_relay_logs_no_plaintext_marker(
     relay_and_pc, caplog: pytest.LogCaptureFixture
 ) -> None:
     relay_base, server, service, route_id = relay_and_pc
-    token = await asyncio.to_thread(server.tokens.issue, "RelayPhone")
+    record, key = _issue_key_device(server)
     canary = "RELAY-CANARY-7f3a9c"
 
     with caplog.at_level(logging.DEBUG):
-        async with ClientSession() as client:
-            resp = await client.post(f"{relay_base}/match", json={"route_id": route_id})
-            assert resp.status == 200
-            match = await resp.json()
-            phone_ws = await client.ws_connect(
-                f"{match['relay_url']}?token={match['session_token']}&role=phone"
+        async with _relay_ws(relay_base, route_id) as ws:
+            await ws.receive_json()  # challenge
+            await ws.send_str(
+                json.dumps(_signed_hello(server, record, key, "relay-marker-nonce"))
             )
-            bridge_port, bridge_task, bridge_srv = await _start_bridge(phone_ws)
-            try:
-                async with ClientSession() as client2:
-                    ws = await client2.ws_connect(
-                        f"https://127.0.0.1:{bridge_port}/ws", ssl=False
-                    )
-                    challenge = await ws.receive_json()
-                    assert challenge["t"] == "challenge"
-                    await ws.send_str(
-                        json.dumps(
-                            {
-                                "t": "hello_v2",
-                                "v": 2,
-                                "device_id": "",
-                                "nonce": "relay-marker-nonce",
-                                "signature": "",
-                                "token": token,
-                                "timestamp": int(time.time()),
-                            }
-                        )
-                    )
-                    reply = await ws.receive_json()
-                    assert reply["t"] == "hello_ok"
-                    await ws.send_str(json.dumps({"t": "text", "s": canary}))
-                    await ws.send_str(json.dumps({"t": "ping", "n": 1}))
-                    assert await ws.receive_json() == {"t": "pong", "n": 1}
-                    await ws.close()
-            finally:
-                bridge_srv.close()
-                with __import__("contextlib").suppress(
-                    asyncio.CancelledError, Exception
-                ):
-                    await bridge_srv.wait_closed()
-                bridge_task.cancel()
-                with __import__("contextlib").suppress(
-                    asyncio.CancelledError, Exception
-                ):
-                    await bridge_task
-                await phone_ws.close()
+            reply = await ws.receive_json()
+            assert reply["t"] == "hello_ok"
+            await ws.send_str(json.dumps({"t": "text", "s": canary}))
+            await ws.send_str(json.dumps({"t": "ping", "n": 1}))
+            assert await ws.receive_json() == {"t": "pong", "n": 1}
 
     assert canary not in caplog.text
     assert canary not in repr(vars(service))

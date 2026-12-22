@@ -7,6 +7,7 @@ import base64
 import logging
 import platform
 from collections.abc import Callable
+from contextvars import ContextVar, Token
 from typing import TYPE_CHECKING, Literal
 
 from aiohttp import WSMsgType, web
@@ -93,11 +94,27 @@ _IDLE_ACTIVITY = frozenset(
     }
 )
 
+_TRANSPORT_PROFILE: ContextVar[str | None] = ContextVar(
+    "pocketdesk_transport_profile", default=None
+)
+
+
+def set_transport_profile(profile: str | None) -> Token[str | None]:
+    """Set the transport profile for the current connection (relay listener)."""
+    return _TRANSPORT_PROFILE.set(profile)
+
+
+def reset_transport_profile(token: Token[str | None]) -> None:
+    _TRANSPORT_PROFILE.reset(token)
+
+
 __all__ = [
     "ClientInfo",
     "WebSocketServer",
     "is_private_ip",
+    "reset_transport_profile",
     "screen_send_buffer_size",
+    "set_transport_profile",
 ]
 
 # Transport guard: bounded memory per frame. The protocol limits (64 KiB text,
@@ -181,6 +198,9 @@ class WebSocketServer:
     @property
     def capabilities(self) -> tuple[str, ...]:
         return tuple(self._capabilities)
+
+    def _transport_profile(self) -> str:
+        return _TRANSPORT_PROFILE.get() or self.settings.transport_profile
 
     @property
     def single_controller(self) -> bool:
@@ -409,9 +429,7 @@ class WebSocketServer:
                             idle_handle.cancel()
                             idle_handle = loop.call_later(
                                 session.idle_timeout_s,
-                                lambda: asyncio.create_task(
-                                    self._close(ws, 4000)
-                                ),
+                                lambda: asyncio.create_task(self._close(ws, 4000)),
                             )
                     except Exception:
                         LOGGER.exception("input injection failed")
@@ -475,7 +493,9 @@ class WebSocketServer:
     async def _hello_v2(self, session: Session, hello: HelloV2) -> str | None:
         ws = session.ws
         if hello.v != 2:
-            await ws.send_str(encode_message(error("unsupported", "unsupported version")))
+            await ws.send_str(
+                encode_message(error("unsupported", "unsupported version"))
+            )
             await self._close(ws, 4402)
             return None
         if hello.resume_session:
@@ -494,13 +514,15 @@ class WebSocketServer:
             import time
 
             if abs(time.time() - float(hello.timestamp)) > 300:
-                await ws.send_str(encode_message(error("auth_failed", "timestamp skew")))
+                await ws.send_str(
+                    encode_message(error("auth_failed", "timestamp skew"))
+                )
                 await self._close(ws, 4401)
                 return None
 
         record = None
         legacy = False
-        if hello.token is not None and self.settings.transport_profile == "internet":
+        if hello.token is not None and self._transport_profile() == "internet":
             await ws.send_str(
                 encode_message(error("forbidden", "legacy not allowed on internet"))
             )
@@ -509,17 +531,23 @@ class WebSocketServer:
         if hello.token is not None:
             rec, _ = await asyncio.to_thread(self.tokens.authenticate, hello.token)
             if rec is not None:
-                record = self.tokens.devices.get(rec.device_id) if hasattr(self.tokens, "devices") else None
+                record = (
+                    self.tokens.devices.get(rec.device_id)
+                    if hasattr(self.tokens, "devices")
+                    else None
+                )
                 legacy = True
         if record is None:
             record = await asyncio.to_thread(self.tokens.devices.get, hello.device_id)
 
-        if (record is None or record.public_key is None) and not (legacy and record is not None):
+        if (record is None or record.public_key is None) and not (
+            legacy and record is not None
+        ):
             await ws.send_str(encode_message(error("auth_failed", "unknown device")))
             await self._close(ws, 4401)
             return None
         # Internet profiles reject legacy tokens.
-        if legacy and self.settings.transport_profile == "internet":
+        if legacy and self._transport_profile() == "internet":
             await ws.send_str(
                 encode_message(error("forbidden", "legacy not allowed on internet"))
             )
@@ -535,7 +563,9 @@ class WebSocketServer:
             from pocketdesk.identity import verify_signature
 
             server_fp = (
-                self.server_identity.fingerprint if self.server_identity is not None else ""
+                self.server_identity.fingerprint
+                if self.server_identity is not None
+                else ""
             )
             data = f"{hello.device_id}:{hello.nonce}:{server_fp}".encode()
             if not verify_signature(record.public_key, data, hello.signature):
@@ -552,12 +582,16 @@ class WebSocketServer:
                     os=current_os(),
                     caps=list(self._capabilities),
                     server_key=(
-                        base64.b64encode(self.server_identity.public_bytes).decode("ascii")
+                        base64.b64encode(self.server_identity.public_bytes).decode(
+                            "ascii"
+                        )
                         if self.server_identity is not None
                         else None
                     ),
                     fingerprint=(
-                        self.server_identity.fingerprint if self.server_identity is not None else None
+                        self.server_identity.fingerprint
+                        if self.server_identity is not None
+                        else None
                     ),
                 )
             )
@@ -594,7 +628,7 @@ class WebSocketServer:
 
     async def _hello(self, session: Session, hello: Hello) -> str | None:
         ws = session.ws
-        if self.settings.transport_profile == "internet":
+        if self._transport_profile() == "internet":
             await ws.send_str(
                 encode_message(error("forbidden", "v1 not allowed on internet"))
             )
@@ -621,12 +655,16 @@ class WebSocketServer:
                     os=current_os(),
                     caps=list(self._capabilities),
                     server_key=(
-                        base64.b64encode(self.server_identity.public_bytes).decode("ascii")
+                        base64.b64encode(self.server_identity.public_bytes).decode(
+                            "ascii"
+                        )
                         if self.server_identity is not None
                         else None
                     ),
                     fingerprint=(
-                        self.server_identity.fingerprint if self.server_identity is not None else None
+                        self.server_identity.fingerprint
+                        if self.server_identity is not None
+                        else None
                     ),
                 )
             )
@@ -659,9 +697,7 @@ class WebSocketServer:
             try:
                 self.pairing.consume(message.code, session.peer)
             except PairingError as exc:
-                await session.ws.send_str(
-                    encode_message(error(exc.code, exc.msg))
-                )
+                await session.ws.send_str(encode_message(error(exc.code, exc.msg)))
                 return
             if session.approval_handle is not None:
                 cancel = getattr(session.approval_handle, "cancel", None)
