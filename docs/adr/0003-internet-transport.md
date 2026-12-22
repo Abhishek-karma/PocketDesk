@@ -131,11 +131,11 @@ transport. Options evaluated:
   requires a live attached PC; no offline route lease queue.
   A new PC attachment replaces the idle PC socket for the same route (4413
   `replaced`).
-- **Initial upload limit until R10:** relay sessions cap total bytes at
-  100,000,000 (~95 MiB) and `Settings.relay_session_max_bytes` matches it.
-  On internet profiles `file_begin` above that limit is rejected early with
-  `too_large`. Screen, control and file bytes share one session budget until
-  R10 flow control and quotas land.
+- **R10 upload limits:** relay sessions and `Settings.relay_session_max_bytes`
+  default to 600,000,000 bytes. Internet profiles reject `file_begin` above
+  that limit early with `too_large`. Screen, control and file bytes share one
+  session budget. Credit mode uses 256 KiB windows and chunks, with PC-wide
+  concurrency and storage quotas.
 - **Phone retry/fallback:** a failed relay match falls back to LAN for that
   attempt only; the next reconnect tries the relay again. PC relays retry
   registration/attach with backoff and re-attach after session end or relay

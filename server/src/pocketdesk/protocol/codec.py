@@ -10,6 +10,9 @@ FILE_CHUNK = 0x02
 SCREEN_HEADER_SIZE = 9
 FILE_HEADER_SIZE = 17
 MAX_CHUNK_BYTES = 65_536
+# R10 credit mode permits larger writes; legacy chunks keep the v1 limit.
+MAX_CREDIT_CHUNK_BYTES = 256 * 1024
+MAX_CREDIT_BINARY_FRAME = FILE_HEADER_SIZE + MAX_CREDIT_CHUNK_BYTES
 # Screen frames are single WebSocket messages (not chunked); 512 KiB lets the
 # Sharp preset fit at 1080p without silently killing the stream.
 MAX_SCREEN_JPEG_BYTES = 512 * 1024
@@ -49,12 +52,14 @@ def decode_screen_frame(frame: bytes) -> tuple[int, int, int, bytes] | None:
     return seq, width, height, frame[SCREEN_HEADER_SIZE:]
 
 
-def encode_file_chunk(transfer_id: str, chunk: bytes) -> bytes:
-    """Build a ``0x02`` file chunk frame."""
+def encode_file_chunk(
+    transfer_id: str, chunk: bytes, *, max_bytes: int = MAX_CHUNK_BYTES
+) -> bytes:
+    """Build a ``0x02`` file chunk frame with an explicit payload limit."""
     if not 1 <= len(transfer_id) <= 16 or not transfer_id.isascii():
         raise CodecError("transfer id must be 1-16 ASCII characters")
-    if len(chunk) > MAX_CHUNK_BYTES:
-        raise CodecError("chunk exceeds 65,536 bytes")
+    if len(chunk) > max_bytes:
+        raise CodecError(f"chunk exceeds {max_bytes} bytes")
     return bytes([FILE_CHUNK]) + transfer_id.encode("ascii").ljust(16, b"\x00") + chunk
 
 

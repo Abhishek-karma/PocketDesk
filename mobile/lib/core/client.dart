@@ -250,7 +250,9 @@ class DeskClient {
     } else if (type == 'screen_info') {
       final info = ScreenInfo.fromJson(message);
       if (info != null) _screenInfos.add(info);
-    } else if (type == 'file_progress' || type == 'file_ok') {
+    } else if (type == 'file_progress' ||
+        type == 'file_ok' ||
+        type == 'file_credit') {
       _fileEvents.add(message);
     } else if (type == 'error') {
       final code = message['code'] is String ? message['code'] as String : '';

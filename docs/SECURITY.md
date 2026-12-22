@@ -83,8 +83,9 @@ PocketDesk can type, click, and read the screen of a PC. Treat it as remote-acce
   6. Truncate to 255 bytes of UTF‑8 without splitting a code point; append a short hash if truncation occurred.
   7. If the target exists, append ` (1)`, ` (2)`, … before the extension. Never overwrite.
 - Reject executable extensions `.exe .bat .cmd .ps1 .msi .scr` unless `allow_executables = true` on the PC → `forbidden`.
-- Size limit `max_file_size_bytes` default 2 GiB, checked at `file_begin` → `too_large`. Max 2 concurrent transfers.
-- SHA‑256 verify at `file_end`; mismatch → `checksum_mismatch` and delete the partial file. Disconnect mid-transfer also deletes it.
+- Size limit `max_file_size_bytes` default 2 GiB, checked at `file_begin` → `too_large`. Max 2 concurrent transfers across the PC. R10 adds per-device and total storage quotas plus a free-disk floor; declared sizes are reserved until completion, and quota failures return `too_large` before a partial file is created.
+- SHA‑256 verify at `file_end`; mismatch → `checksum_mismatch` and delete the partial file. Disconnect mid-transfer also deletes only that connection's partial files.
+- Optional credit mode caps queued bytes at 256 KiB and allows credit chunks up to 256 KiB. A chunk above the granted allowance gets `forbidden` without being written; later windows require `file_credit_request`. Legacy chunks keep the 65,536-byte limit.
 - Notify the PC on successful completion with the sanitized name and size.
 
 ## 9. Panic and failure handling

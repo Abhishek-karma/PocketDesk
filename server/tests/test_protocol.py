@@ -133,6 +133,12 @@ def test_screen_frame_roundtrip() -> None:
     assert decode_screen_frame(frame) == (42, 960, 540, b"\xff\xd8jpeg")
 
 
+def test_file_credit_request_roundtrip() -> None:
+    message = parse_client_message('{"t":"file_credit_request","id":"u1"}')
+    assert message.t == "file_credit_request"
+    assert message.id == "u1"
+
+
 def test_file_chunk_roundtrip() -> None:
     frame = encode_file_chunk("u1", b"hello")
     assert binary_type(frame) == FILE_CHUNK

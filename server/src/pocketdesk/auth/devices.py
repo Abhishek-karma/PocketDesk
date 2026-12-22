@@ -8,7 +8,7 @@ import os
 import secrets
 import threading
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 from pocketdesk.clock import Clock
@@ -58,6 +58,11 @@ class DeviceRecord:
     created: float
     last_seen: float
     first_used: bool = False
+    upload_files: dict[str, int] = field(default_factory=dict)
+
+    @property
+    def upload_bytes(self) -> int:
+        return sum(self.upload_files.values())
 
 
 class DeviceStore:
@@ -138,6 +143,17 @@ class DeviceStore:
             raise ValueError("bad trust state")
         created = _as_float(value["created"])
         last_seen = _as_float(value["last_seen"])
+        raw_upload_files = value.get("upload_files", {})
+        upload_files: dict[str, int] = {}
+        if isinstance(raw_upload_files, dict):
+            upload_files = {
+                name: size
+                for name, size in raw_upload_files.items()
+                if isinstance(name, str)
+                and isinstance(size, int)
+                and not isinstance(size, bool)
+                and size >= 0
+            }
         return DeviceRecord(
             device_id=device_id,
             name=name,
@@ -148,6 +164,7 @@ class DeviceStore:
             created=created,
             last_seen=last_seen,
             first_used=bool(value.get("first_used", last_seen != created)),
+            upload_files=upload_files,
         )
 
     def _migrate_legacy(self) -> None:
@@ -407,6 +424,51 @@ class DeviceStore:
         """Return a snapshot of stored device records."""
         with self._lock:
             return tuple(self._devices.values())
+
+    def add_upload(self, device_id: str, name: str, size: int) -> None:
+        """Record a completed file for current per-device storage quotas."""
+        if size < 0:
+            raise ValueError("upload size must be non-negative")
+        with self._lock:
+            record = self._devices.get(device_id)
+            if record is None:
+                raise KeyError(device_id)
+            upload_files = dict(record.upload_files)
+            upload_files[name] = size
+            self._devices[device_id] = replace(record, upload_files=upload_files)
+            try:
+                self._save()
+            except OSError:
+                self._devices[device_id] = record
+                raise
+
+    def reconcile_uploads(self, device_id: str, directory: Path) -> int:
+        """Count only owned files that still exist with their saved size."""
+        with self._lock:
+            record = self._devices.get(device_id)
+            if record is None:
+                return 0
+            root = directory.resolve()
+            kept: dict[str, int] = {}
+            for name, size in record.upload_files.items():
+                path = (root / name).resolve()
+                try:
+                    if (
+                        path.parent == root
+                        and path.is_file()
+                        and path.stat().st_size == size
+                    ):
+                        kept[name] = size
+                except OSError:
+                    pass
+            if kept != record.upload_files:
+                self._devices[device_id] = replace(record, upload_files=kept)
+                try:
+                    self._save()
+                except OSError:
+                    self._devices[device_id] = record
+                    raise
+            return sum(kept.values())
 
     def _notify_revoke(self, record: DeviceRecord) -> None:
         if self.revoke_hook is None:

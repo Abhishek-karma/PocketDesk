@@ -72,11 +72,11 @@ Relay/TLS is the only internet path for v2.0. Direct connection is optional and 
 **Exit:** attended and unattended flows pass threat-model items 3–12; unattended is off by default.
 
 ## Milestone R10 — File transfer hardening
-- [ ] Credit-based flow control (`file_credit` or agreed mechanism), larger off-loop writes, client backpressure in Flutter.
-- [ ] Per-PC concurrency, per-device/total quota, free-disk floor; early rejection at `file_begin`.
+- [x] Credit-based flow control (`file_credit_request`/`file_credit`), larger off-loop writes, client backpressure in Flutter. Implemented on server and Flutter with 256 KiB credit windows and chunks; 300 KiB loopback upload and over-credit tests pass.
+- [x] Per-PC concurrency, per-device/total quota, free-disk floor; early rejection at `file_begin`. Implemented with full declared-size reservations, persistent per-file device totals, current-file reconciliation, total quota and destination free-space checks; focused tests pass.
 - [ ] Resume design (v2.1 candidate) only after MVP works.
 - [ ] PC → phone remains out of scope until storage UX is designed.
-**Exit:** 500 MB upload over relay is hash-verified with bounded memory and CPU target; quota tests pass.
+**Exit:** 500 MB upload over relay is hash-verified with bounded memory and CPU target; quota tests pass. **Status:** focused quota/credit tests, 323 server tests and 27 Flutter tests passed on 2026-12-22. The required physical 500 MB relay test and bounded-memory/CPU measurement have not run, so R10 remains open.
 
 ## Milestone R11 — Performance, soak and release gates
 - [ ] Update `docs/PERF.md` with LAN and internet relay measurements (and direct only if R8 is adopted) for the target table in `ARCHITECTURE-REMOTE.md` §8.

@@ -16,8 +16,10 @@ connection (not per PC), no free-disk or total quota, and no resume.
 
 - Do not change the sanitizer, hash verification or final path rules in
   `SECURITY.md` §8.
-- Add credit-based flow control (`file_credit` in `PROTOCOL-V2.md`) and batch
-  writes off the event loop; Flutter must respect the credit window.
+- Add credit-based flow control (`file_credit_request`/`file_credit` in
+  `PROTOCOL-V2.md`) and batch writes off the event loop; Flutter must respect
+  the credit window. R10 uses 256 KiB windows and chunks, with the next window
+  granted only after a client credit request.
 - Enforce limits per PC, not per connection: max active uploads, per-device and
   total quota, minimum free disk space. Reject early at `file_begin`.
 - Keep PC → phone and resume out of the first internet milestone; design
@@ -27,8 +29,8 @@ connection (not per PC), no free-disk or total quota, and no resume.
 
 ## Consequences
 
-- Old v1 clients stay accepted with the per-frame limit unless the server is
-  configured to require flow control for large files.
+- Old v1 clients stay accepted with the per-frame limit. The server does not
+  require flow control for large files in this milestone.
 - New config keys and tests are required; quota errors reuse `too_large` and
   `forbidden` codes.
 - Resumable uploads need a persisted partial-file policy and cleanup on crash;

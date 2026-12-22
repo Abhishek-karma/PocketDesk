@@ -19,7 +19,11 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from pocketdesk.app import PocketDeskServer
 from pocketdesk.config import Settings
 from pocketdesk.input.base import Injectors
-from pocketdesk.protocol.codec import decode_screen_frame, encode_file_chunk
+from pocketdesk.protocol.codec import (
+    MAX_CREDIT_CHUNK_BYTES,
+    decode_screen_frame,
+    encode_file_chunk,
+)
 from pocketdesk.relay.service import RelayService
 from pocketdesk.screen.capture import CapturedFrame, RawCapture
 
@@ -334,6 +338,62 @@ async def test_relay_file_upload(relay_and_pc, tmp_path: Path) -> None:
     saved = tmp_path / "Received" / "relay.txt"
     assert saved.read_bytes() == data
     assert reached == [("relay.txt", len(data))]
+
+
+@pytest.mark.asyncio
+async def test_relay_500mb_credit_upload_is_hash_verified(
+    relay_and_pc, tmp_path: Path
+) -> None:
+    relay_base, server, route_id = relay_and_pc
+    total = 500 * 1024 * 1024
+    block = bytes(range(256)) * 1024
+    assert len(block) == 256 * 1024
+    digest = hashlib.sha256()
+    for _ in range(total // len(block)):
+        digest.update(block)
+    async with _authed_relay_ws(server, relay_base, route_id) as ws:
+        await ws.send_str(
+            json.dumps(
+                {
+                    "t": "file_begin",
+                    "id": "large1",
+                    "name": "large.bin",
+                    "size": total,
+                    "credit": True,
+                }
+            )
+        )
+        credit = await ws.receive_json()
+        assert credit["t"] == "file_credit"
+        granted = credit["bytes"]
+        sent = 0
+        while sent < total:
+            if granted == 0:
+                await ws.send_str(
+                    json.dumps({"t": "file_credit_request", "id": "large1"})
+                )
+                credit = await _receive_text(ws, "file_credit")
+                granted = credit["bytes"]
+            size = min(granted, len(block), total - sent)
+            await ws.send_bytes(
+                encode_file_chunk(
+                    "large1", block[:size], max_bytes=MAX_CREDIT_CHUNK_BYTES
+                )
+            )
+            sent += size
+            granted -= size
+        await ws.send_str(
+            json.dumps({"t": "file_end", "id": "large1", "sha256": digest.hexdigest()})
+        )
+        ok = await _receive_text(ws, "file_ok")
+        assert ok["size"] == total
+    saved = tmp_path / "Received" / "large.bin"
+    assert saved.stat().st_size == total
+    actual = hashlib.sha256()
+    with saved.open("rb") as handle:
+        while chunk := handle.read(1024 * 1024):
+            actual.update(chunk)
+    assert actual.hexdigest() == digest.hexdigest()
 
 
 @pytest.mark.asyncio

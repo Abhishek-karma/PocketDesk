@@ -28,13 +28,19 @@ from pocketdesk.identity import ServerIdentity
 from pocketdesk.input.coalesce import MoveAccumulator
 from pocketdesk.network import is_lan_address
 from pocketdesk.protocol.client_messages import ApproveRequest, HelloV2, PairRequest
-from pocketdesk.protocol.codec import FILE_CHUNK, MAX_BINARY_FRAME, SCREEN_FRAME
+from pocketdesk.protocol.codec import (
+    FILE_CHUNK,
+    MAX_BINARY_FRAME,
+    MAX_CREDIT_BINARY_FRAME,
+    SCREEN_FRAME,
+)
 from pocketdesk.protocol.messages import (
     PROTOCOL_VERSION,
     Caps,
     ControlRequest,
     FileBegin,
     FileCancel,
+    FileCreditRequest,
     FileEnd,
     Hello,
     HelloOk,
@@ -210,6 +216,9 @@ class WebSocketServer:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._screen = ScreenHandler(
             settings, screen_source, injectors.mouse, self._set_streaming
+        )
+        self._transfer_service = FileTransferService(
+            settings, self.received_dir, device_saved=tokens.devices
         )
         self._files = FileHandler(self._notify_file, self._on_file_saved)
         self._input = InputHandler(
@@ -489,7 +498,7 @@ class WebSocketServer:
             clock=self.clock,
             moves=MoveAccumulator(self.injectors.mouse.move),
             limiter=RateLimiter(self.clock),
-            files=FileState(FileTransferService(self.settings, self.received_dir)),
+            files=FileState(self._transfer_service),
         )
 
         hello_handle = loop.call_later(
@@ -604,10 +613,16 @@ class WebSocketServer:
                 elif msg.type is WSMsgType.BINARY:
                     if not session.authenticated:
                         continue
-                    if len(msg.data) > MAX_BINARY_FRAME:
+                    frame_type = msg.data[0] if msg.data else None
+                    max_frame = (
+                        MAX_CREDIT_BINARY_FRAME
+                        if frame_type == FILE_CHUNK
+                        and self._files.is_credit_chunk(session, msg.data)
+                        else MAX_BINARY_FRAME
+                    )
+                    if len(msg.data) > max_frame:
                         await self._close(ws, 4409)
                         break
-                    frame_type = msg.data[0] if msg.data else None
                     if frame_type == SCREEN_FRAME:
                         await ws.send_str(
                             encode_message(
@@ -1086,6 +1101,17 @@ class WebSocketServer:
                 )
             else:
                 await self._files.begin(session, message)
+        elif isinstance(message, FileCreditRequest):
+            if session.pending_approval:
+                await session.ws.send_str(
+                    encode_message(error("not_approved", "session is pending approval"))
+                )
+            elif "files.upload" not in self._session_permissions(session):
+                await session.ws.send_str(
+                    encode_message(error("forbidden", "permission denied"))
+                )
+            else:
+                await self._files.request_credit(session, message)
         elif isinstance(message, FileEnd):
             await self._files.end(session, message)
         elif isinstance(message, FileCancel):
@@ -1213,6 +1239,7 @@ class WebSocketServer:
             Down,
             FileBegin,
             FileCancel,
+            FileCreditRequest,
             FileEnd,
             Hotkey,
             Key,
@@ -1246,7 +1273,7 @@ class WebSocketServer:
             return "input.system" if v2 else None
         if isinstance(message, (ScreenStart, ScreenUpdate, ScreenStop, ScreenAck)):
             return "screen.view"
-        if isinstance(message, (FileBegin, FileEnd, FileCancel)):
+        if isinstance(message, (FileBegin, FileCreditRequest, FileEnd, FileCancel)):
             return "files.upload"
         # Binary file chunks are handled separately; permission checked at begin.
         return None

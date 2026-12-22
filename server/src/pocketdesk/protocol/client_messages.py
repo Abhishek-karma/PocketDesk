@@ -224,6 +224,12 @@ class FileBegin(_Model):
     id: str = Field(min_length=1, max_length=16, pattern=r"^[A-Za-z0-9_-]+$")
     name: str = Field(min_length=1, max_length=1024)
     size: int = Field(ge=0)
+    credit: bool | None = Field(default=None)
+
+
+class FileCreditRequest(_Model):
+    t: Literal["file_credit_request"]
+    id: str = Field(min_length=1, max_length=16, pattern=r"^[A-Za-z0-9_-]+$")
 
 
 class FileEnd(_Model):
@@ -263,6 +269,7 @@ CLIENT_MODELS = (
     ScreenStop,
     ScreenAck,
     FileBegin,
+    FileCreditRequest,
     FileEnd,
     FileCancel,
 )
@@ -293,6 +300,7 @@ MESSAGE_TYPES: frozenset[str] = frozenset(
         "screen_stop",
         "screen_ack",
         "file_begin",
+        "file_credit_request",
         "file_end",
         "file_cancel",
     }
@@ -324,6 +332,7 @@ ClientMessage = Annotated[
     | ScreenStop
     | ScreenAck
     | FileBegin
+    | FileCreditRequest
     | FileEnd
     | FileCancel,
     Field(discriminator="t"),

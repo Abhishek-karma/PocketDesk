@@ -11,6 +11,7 @@ TEXT = "text"
 HOTKEY = "hotkey"
 SCREEN = "screen"
 OTHER = "other"
+FILE_CREDIT = "file_credit"
 
 RATE_LIMITS: dict[str, int] = {
     POINTER: 200,
@@ -18,9 +19,12 @@ RATE_LIMITS: dict[str, int] = {
     HOTKEY: 10,
     SCREEN: 60,
     OTHER: 20,
+    # One request per credit window; large uploads need more than 20/s.
+    FILE_CREDIT: 1024,
 }
 
 BUCKET_BY_TYPE: dict[str, str] = {
+    "file_credit_request": FILE_CREDIT,
     "move": POINTER,
     "click": POINTER,
     "down": POINTER,

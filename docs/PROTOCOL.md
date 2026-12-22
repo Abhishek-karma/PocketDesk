@@ -21,7 +21,7 @@
 - **Text frames:** UTF‑8 JSON, exactly one message per frame, **≤ 64 KiB**. Larger → close `4409`.
 - **Binary frames:** registered types below.
   - `0x01` screen frames: 9-byte header + JPEG payload, **≤ 512 KiB** JPEG (the server lowers quality to fit).
-  - `0x02` file chunks: 17-byte header + payload **≤ 65,536 B**; larger → close `4409`.
+  - `0x02` file chunks: 17-byte header + payload **≤ 65,536 B** for legacy clients; optional credit mode permits up to 256 KiB. Larger → close `4409`.
 
   | Type byte | Direction | Meaning |
   |---|---|---|
@@ -112,7 +112,7 @@ Server → client:
 | 4000 | Idle timeout (15 s no traffic) |
 | 4401 | Auth failed or no `hello` within 5 s |
 | 4402 | Unsupported protocol version |
-| 4409 | Frame too large (text > 64 KiB, `0x02` chunk payload > 65,536 B, `0x01` JPEG > 512 KiB) |
+| 4409 | Frame too large (text > 64 KiB, legacy `0x02` chunk > 65,536 B, credit chunk > 256 KiB, `0x01` JPEG > 512 KiB) |
 | 4413 | Rate limit violation after repeated abuse |
 
 ## 4. Text message catalogue
@@ -180,6 +180,8 @@ Backpressure and adaptation:
 ### 4.5 File transfer (phone → PC)
 ```json
 {"t":"file_begin","id":"u1","name":"photo.jpg","size":1234567}
+{"t":"file_credit_request","id":"u1"}
+{"t":"file_credit","id":"u1","bytes":262144}
 {"t":"file_end","id":"u1","sha256":"<64 lowercase hex>"}
 {"t":"file_ok","id":"u1","size":1234567}
 {"t":"file_progress","id":"u1","bytes":524288}
@@ -187,12 +189,13 @@ Backpressure and adaptation:
 - `id`: 1–16 chars from `[A-Za-z0-9_-]`. It occupies the 16-byte binary header (§6.2), NUL-padded.
 - `name`: 1–1024 characters; the sanitized final filename must be ≤ 255 bytes of UTF‑8 (`SECURITY.md` §8). `size`: 0…`max_file_size_bytes` (default 2 GiB); exceeding it is rejected at `file_begin` with `too_large`.
 - One active transfer per `id`; a duplicate active `id` → `duplicate_id`.
-- After `file_begin`, send zero or more `0x02` binary frames (zero for `size = 0`), then `file_end`. Chunk payload ≤ 65,536 B; a larger frame → close **4409** (§1).
+- After `file_begin`, send zero or more `0x02` binary frames (zero for `size = 0`), then `file_end`. Legacy chunk payload ≤ 65,536 B; credit mode permits up to 256 KiB; a larger frame → close **4409** (§1).
 - `file_progress.bytes` is **cumulative bytes received so far** for that `id` (not a delta). Sent by the server at most every 500 ms per transfer.
+- R10 credit flow control is optional and additive. A client sends `file_begin` with `"credit":true` to request bounded backpressure. The server replies `file_credit` with the same transfer `id` and a positive `bytes` allowance. The client may send up to that many unsent bytes, then waits for the next credit. Each accepted chunk consumes credit. `file_credit` is a server reply and does not reset the idle timer. A credit-mode transfer must not send a chunk above its remaining allowance; the server rejects it with `forbidden` and leaves the transfer active. After the allowance reaches zero, the client sends `{"t":"file_credit_request","id":"u1"}`. The server grants the next window only after receiving that request. A chunk above the remaining allowance is rejected with `forbidden` and leaves the transfer active, so a sender cannot bypass backpressure. Credit mode permits chunks up to 256 KiB; the default credit window is 256 KiB. Legacy clients omit `credit`; they retain the existing 65,536-byte chunks and frame limit without credit messages.
 - Server verifies SHA‑256 on `file_end`. Mismatch → `checksum_mismatch`, partial file deleted.
 - Success → server replies `{"t":"file_ok","id":"u1","size":1234567}`; failure → `error` with the applicable code.
 - `{"t":"file_cancel","id":"u1"}` aborts a transfer; the server deletes the partial file, replies `error: cancelled`, and sends no completion notification. Same cleanup on disconnect.
-- Multiple concurrent transfers are allowed, up to `max_concurrent_transfers` (default 2).
+- Multiple concurrent transfers are allowed, up to `max_concurrent_transfers` (default 2), across the PC rather than separately per connection. `per_device_quota_bytes` limits each device's active and stored uploads, `total_quota_bytes` limits all uploads in `Received/`, and `free_disk_floor_bytes` reserves free space on the destination drive. Quota and disk-floor failures are rejected at `file_begin` with `too_large`. Existing files count toward quotas; quota changes do not delete files. PC → phone transfer and upload resume remain out of scope.
 
 ## 5. Error messages
 ```json
@@ -239,9 +242,10 @@ v1 ships **Windows only**. The macOS/Linux behaviours below are specified now fo
 | text | `text`, `key` | 20 msg/s |
 | hotkey | `hotkey` | 10 msg/s |
 | screen | `screen_start`, `screen_update`, `screen_stop`, `screen_ack` | 60 msg/s |
+| file credit | `file_credit_request` | 1,024 msg/s (one per 256 KiB window) |
 | other | `ping`, `file_begin`, `file_end`, remaining text types | 20 msg/s |
 
-Token-bucket, 1 s window. Exceeding a bucket drops the message and emits one `rate_limited` per window; after 3 violations in 10 s close **4413**. `0x02` file chunks are not text messages: they are bounded by the 65,536 B frame cap and `max_concurrent_transfers` instead.
+Token-bucket, 1 s window. Exceeding a bucket drops the message and emits one `rate_limited` per window; after 3 violations in 10 s close **4413**. `0x02` file chunks are not text messages: legacy chunks use the 65,536 B frame cap; credit chunks use the 256 KiB cap and granted allowance. Transfers also use `max_concurrent_transfers` and the storage quotas.
 
 ## 9. Versioning
 - Additive optional fields keep `v = 1`; unknown fields are ignored. Additive message types also keep `v = 1`, but an older peer that does not know the type replies `unknown_type` and stays connected (§1), so senders must degrade gracefully.

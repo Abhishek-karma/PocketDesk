@@ -52,10 +52,13 @@ class Settings:
     unattended_idle_timeout_s: int = 900
     unattended_session_max_s: int = 7 * 24 * 3600
     max_file_size_bytes: int = 2 * 1024**3
-    # Initial relay-session byte cap (matches RelaxService default). Until R10
-    # flow control lands, uploads on internet-relay profiles are rejected
-    # early above this budget so they do not fail mid-transfer at the relay.
-    relay_session_max_bytes: int = 100_000_000
+    per_device_quota_bytes: int = 10 * 1024**3
+    total_quota_bytes: int = 100 * 1024**3
+    free_disk_floor_bytes: int = 5 * 1024**3
+    file_credit_window_bytes: int = 256 * 1024
+    # R10 allows a 500 MB upload plus protocol overhead. The relay still has
+    # independent frame, byte-rate, idle and configured session limits.
+    relay_session_max_bytes: int = 600_000_000
     allow_executables: bool = False
     allow_system_actions: bool = False
     single_controller: bool = False
@@ -71,6 +74,14 @@ class Settings:
             raise ValueError("port must be between 0 and 65535")
         if self.max_file_size_bytes < 0:
             raise ValueError("max_file_size_bytes must be non-negative")
+        if self.per_device_quota_bytes < 0:
+            raise ValueError("per_device_quota_bytes must be non-negative")
+        if self.total_quota_bytes < 0:
+            raise ValueError("total_quota_bytes must be non-negative")
+        if self.free_disk_floor_bytes < 0:
+            raise ValueError("free_disk_floor_bytes must be non-negative")
+        if self.file_credit_window_bytes < 1:
+            raise ValueError("file_credit_window_bytes must be at least 1")
         if self.relay_session_max_bytes < 1:
             raise ValueError("relay_session_max_bytes must be at least 1")
         if self.max_concurrent_transfers < 1:

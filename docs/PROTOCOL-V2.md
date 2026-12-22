@@ -1,7 +1,7 @@
 # PocketDesk wire protocol — v2 draft
 
-Status: **R5 implemented; R7 attended/unattended UX implemented on server,
-tray and Flutter**.
+Status: **R5 and R7 implemented. R10 file backpressure and quotas are in
+progress; the physical 500 MB relay acceptance has not run.**
 Device keys, server identity keys, `challenge`/`hello_v2`, session grants,
 pending approval, replay/expiry handling and the idle-activity list are
 implemented. R7 adds `pair_request`/`pair_ok`, per-session approval flows,
@@ -50,7 +50,11 @@ All profiles use the same framing and limits:
 - Text frames: UTF-8 JSON, one message per frame, ≤ 64 KiB (close **4409**).
 - Binary frames: `0x01` screen frame (≤ 512 KiB JPEG, or codec-specific cap
   negotiated later), `0x02` file chunk (17-byte header + ≤ 65,536 B payload),
-  1 MiB transport guard (close **1009**).
+  1 MiB transport guard (close **1009**). Credit-mode clients may use smaller
+  chunks and must wait for `file_credit` before each send; legacy clients keep
+  the existing chunk behavior. Credit mode permits chunks up to 256 KiB and
+  uses a default 256 KiB credit window; other profiles retain their frame
+  guards.
 - Keepalive: `ping`/`pong` every 5 s; `n` is the client epoch-millisecond
   timestamp; 15 s of no traffic → close **4000**.
 - Unknown text `t` → `error: unknown_type`, keep the socket open.
@@ -283,7 +287,7 @@ pass authentication, version, permission and controller checks first.
 | `input.media` | `media`, `present` |
 | `input.system` | `system` (and only when server `system` cap is present) |
 | `screen.view` | `screen_start`, `screen_update`, `screen_ack`, screen frames |
-| `files.upload` | `file_begin`, `file_end`, `file_cancel`, `0x02` chunks |
+| `files.upload` | `file_begin`, `file_credit_request`, server `file_credit`, `file_end`, `file_cancel`, `0x02` chunks |
 | `files.download` | future PC → phone transfer (not implemented) |
 | `unattended` | device may connect without attended approval |
 
@@ -304,6 +308,29 @@ the pointer; removing `files.upload` cancels active uploads and deletes their
 `input.system` is checked only for v2 sessions; v1 keeps the server capability
 rule. A `trusted_unattended` device must also hold the `unattended` permission;
 trust without it is treated as pending approval.
+
+### 4.2.1 R10 file backpressure and quotas
+
+A client adds `"credit":true` to `file_begin` to request credit-based flow
+control. The server replies:
+
+```json
+{"t":"file_credit","id":"u1","bytes":262144}
+```
+
+`bytes` is a positive allowance of unsent file bytes for that transfer. The
+client sends no more than its remaining allowance and waits for more credit.
+Each accepted chunk consumes allowance. When the allowance reaches zero, the
+client sends `{"t":"file_credit_request","id":"u1"}`. The server grants the next
+window only after that request, so senders cannot build an unbounded queue.
+Credit mode permits chunks up to 256 KiB. Legacy clients
+omit `credit` and keep the existing 65,536-byte chunk behavior.
+
+The PC enforces `max_concurrent_transfers` across all sessions,
+`per_device_quota_bytes` per device, `total_quota_bytes` for `Received/`, and
+`free_disk_floor_bytes` on the destination drive. It rejects an upload that
+exceeds these limits at `file_begin` with `too_large`. Existing files count
+toward quotas. PC → phone transfer and resume remain out of scope.
 
 ### 4.3 Control handoff (v2 default)
 
@@ -471,24 +498,17 @@ All v1 feature messages keep their v1 shape and rules unless listed here.
   `file_cancel`, sanitizer and SHA-256 rules from v1.
 - v2 adds optional `direction` (`"to_pc"` default) for future PC → phone; do
   not implement `from_pc` yet.
-- Flow control: client sends `file_window` (bytes it may still send) or uses
-  an explicit credit message. Proposed minimum: server sends
-  ```json
-  {"t":"file_credit","id":"u1","window":1048576}
-  ```
-  after `file_begin` and after each `file_progress`/consumption refill. The
-  client must not have more than `window` unacknowledged chunk bytes in flight.
-  Initial window is server-configured (recommended ≥ 1 MiB). v2 clients that
-  omit flow control are still accepted with the v1 per-frame limit; servers
-  may reject large files from non-flow-controlled clients with
-  `error: flow_control_required`.
+- Flow control uses the additive contract in §4.2.1: `file_begin` may set
+  `"credit":true`, and the server replies `file_credit` with `bytes`. Later
+  windows require a client `file_credit_request` with the same `id`. That
+  request has only `t` and `id`; the server `file_credit` reply also has
+  `bytes`. The client must wait for credit before sending each chunk. Legacy clients omit
+  `credit` and retain the v1 chunk behavior.
 - Quotas: server may reject `file_begin` with `too_large` or `forbidden`
-  (disk floor, per-device daily/total quota, per-PC active uploads). These are
-  server policy, not client-visible new message types. Initial relay limit
-  until R10 flow control: on internet/relay profiles `file_begin` with `size`
-  above `Settings.relay_session_max_bytes` (default 100,000,000 bytes) is
-  rejected early with `too_large`; screen, control and file bytes share the
-  relay session budget.
+  (disk floor, per-device total quota, per-PC active uploads). These are
+  server policy, not client-visible new message types. R10 raises the default
+  relay session cap to 600,000,000 bytes so a 500 MB upload can pass with
+  protocol overhead; screen, control and file bytes still share that budget.
 - Progress cadence remains ≤ 1 message per 500 ms per transfer.
 
 ### 6.3 Input and system
@@ -556,7 +576,7 @@ Add:
    and no custom cryptography.
 3. Crypto and key-storage dependency choice (evaluate before adoption; record
    in an ADR or milestone note).
-4. `file_credit` credit accounting details (bytes vs chunks, refill frequency).
+4. ~~`file_credit` credit accounting details (bytes vs chunks, refill frequency).~~ Settled in R10 §4.2.1 and §6.2: byte allowances, 256 KiB windows and request-driven refills.
 5. Rendezvous/relay wire API is specified in
    `docs/RENDEZVOUS-RELAY-API.md`; open hosting and key-pinning decisions are
    listed there.

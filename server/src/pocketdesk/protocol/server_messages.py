@@ -109,5 +109,11 @@ class FileProgress(_Model):
     bytes: int
 
 
+class FileCredit(_Model):
+    t: Literal["file_credit"] = "file_credit"
+    id: str
+    bytes: int = Field(gt=0)
+
+
 def error(code: str, msg: str, transfer_id: str | None = None) -> Error:
     return Error(code=code, msg=msg, id=transfer_id)

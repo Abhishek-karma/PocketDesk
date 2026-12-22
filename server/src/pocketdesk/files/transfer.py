@@ -1,4 +1,4 @@
-"""File transfer (phone → PC) with sanitization, hashing and size limits."""
+"""File upload storage, hashing, credit metadata and disk quotas."""
 
 from __future__ import annotations
 
@@ -6,11 +6,14 @@ import hashlib
 import os
 import re
 import secrets
+import shutil
+import threading
 import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, BinaryIO
 
+from pocketdesk.auth.devices import DeviceStore
 from pocketdesk.config import Settings
 
 RECEIVED_DIR_NAME = "Received"
@@ -38,10 +41,14 @@ class TransferError(Exception):
 @dataclass
 class TransferSession:
     id: str
+    owner: str
     name: str
     size: int
     path: Path
     handle: BinaryIO
+    credit: bool
+    granted: int = 0
+    credit_pending: bool = False
     hasher: Any = field(default_factory=hashlib.sha256)
     received: int = 0
 
@@ -64,8 +71,7 @@ def _truncate_utf8(value: str, limit: int) -> str:
 
 
 def _split_extension(name: str) -> tuple[str, str]:
-    stem, extension = os.path.splitext(name)
-    return stem, extension
+    return os.path.splitext(name)
 
 
 def _fit_name(stem: str, extension: str, suffix: str) -> str:
@@ -87,7 +93,6 @@ def sanitize_filename(name: str) -> str:
             raise ValueError("filename contains control characters")
 
     name = name.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
-
     parts: list[str] = []
     for segment in name.replace("\\", "/").split("/"):
         if segment == "..":
@@ -102,17 +107,13 @@ def sanitize_filename(name: str) -> str:
         raise ValueError("empty filename")
 
     stem, extension = _split_extension(name)
-    # Windows reserves CON, PRN, … with or without extensions, including
-    # multi-dot names such as CON.tar.gz where the base before the first dot
-    # is the device name.
     base = name.split(".", 1)[0].rstrip(" .").lower()
     if base in RESERVED_NAMES:
         raise ValueError(f"reserved Windows filename: {name}")
-
     if len(name.encode("utf-8")) > 255:
         digest = hashlib.sha256(name.encode("utf-8")).hexdigest()[:6]
         name = _fit_name(stem, extension, f"_{digest}")
-    if len(name.encode("utf-8")) > 255:  # pathological extension
+    if len(name.encode("utf-8")) > 255:
         name = _truncate_utf8(name, 255)
     return name
 
@@ -124,128 +125,271 @@ def executable_allowed(name: str, allow_executables: bool) -> bool:
 
 
 class FileTransferService:
-    """Per-connection upload state; all writes stay inside one directory."""
+    """Shared PC upload state with connection-scoped transfer ids."""
 
-    def __init__(self, settings: Settings, received_dir: Path | None = None) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        received_dir: Path | None = None,
+        *,
+        device_saved: DeviceStore | None = None,
+    ) -> None:
         self._settings = settings
         self._directory = received_dir or default_received_dir()
-        self._sessions: dict[str, TransferSession] = {}
+        self._sessions: dict[tuple[object, str], TransferSession] = {}
+        self._lock = threading.RLock()
+        self._device_saved = device_saved
 
     @property
     def directory(self) -> Path:
         return self._directory
 
-    def _ensure_directory(self) -> Path:
-        self._directory.mkdir(parents=True, exist_ok=True)
-        return self._directory
+    @property
+    def credit_window(self) -> int:
+        return self._settings.file_credit_window_bytes
 
-    def active_ids(self) -> tuple[str, ...]:
-        return tuple(self._sessions)
+    def _key(self, session_key: object | None) -> object:
+        return self if session_key is None else session_key
 
-    def received(self, transfer_id: str) -> int | None:
-        session = self._sessions.get(transfer_id)
-        return session.received if session is not None else None
-
-    def begin(self, transfer_id: str, name: str, size: int) -> None:
-        if transfer_id in self._sessions:
-            raise TransferError("duplicate_id", "transfer id is already active")
-        if size > self._settings.max_file_size_bytes:
-            raise TransferError("too_large", "file exceeds the size limit")
-        if len(self._sessions) >= self._settings.max_concurrent_transfers:
-            raise TransferError("forbidden", "too many concurrent transfers")
+    def _stored_bytes(self) -> int:
         try:
-            clean_name = sanitize_filename(name)
-        except ValueError as exc:
-            raise TransferError("forbidden", str(exc)) from exc
-        if not executable_allowed(clean_name, self._settings.allow_executables):
-            raise TransferError("forbidden", "executable files are not allowed")
-
-        try:
-            directory = self._ensure_directory()
-            path = directory / f".{secrets.token_hex(12)}.part"
-            handle = path.open("xb")
-        except OSError as exc:
-            raise TransferError("internal", "could not create the file") from exc
-        self._sessions[transfer_id] = TransferSession(
-            id=transfer_id,
-            name=clean_name,
-            size=size,
-            path=path,
-            handle=handle,
-        )
-
-    def chunk(self, transfer_id: str, data: bytes) -> int:
-        session = self._sessions.get(transfer_id)
-        if session is None:
-            raise TransferError("bad_message", "unknown transfer id")
-        if session.received + len(data) > session.size:
-            self._discard(transfer_id)
-            raise TransferError("bad_message", "chunk exceeds the declared size")
-        try:
-            session.handle.write(data)
-        except OSError as exc:
-            self._discard(transfer_id)
-            raise TransferError("internal", "could not write the file") from exc
-        session.hasher.update(data)
-        session.received += len(data)
-        return session.received
-
-    def end(self, transfer_id: str, expected_sha256: str) -> tuple[str, int]:
-        session = self._sessions.get(transfer_id)
-        if session is None:
-            raise TransferError("bad_message", "unknown transfer id")
-        if session.received != session.size:
-            self._discard(transfer_id)
-            raise TransferError("bad_message", "received size does not match")
-        actual = session.hasher.hexdigest()
-        if not secrets.compare_digest(actual, expected_sha256):
-            self._discard(transfer_id)
-            raise TransferError("checksum_mismatch", "file checksum mismatch")
-        try:
-            session.handle.close()
-        except OSError as exc:
-            self._discard(transfer_id)
-            raise TransferError("internal", "could not finalize the file") from exc
-        path: Path | None = None
-        try:
-            for _ in range(10_000):
-                candidate = self._final_path(session.name)
-                try:
-                    os.link(session.path, candidate)
-                    path = candidate
-                    break
-                except FileExistsError:
-                    continue
-            if path is None:
-                raise TransferError("internal", "could not choose a filename")
-        except TransferError:
-            self._discard(transfer_id)
-            raise
-        except OSError as exc:
-            self._discard(transfer_id)
-            raise TransferError("internal", "could not save the file") from exc
-        try:
-            session.path.unlink(missing_ok=True)
+            return sum(
+                entry.stat().st_size
+                for entry in self._directory.iterdir()
+                if entry.is_file()
+                and not (entry.name.startswith(".") and entry.name.endswith(".part"))
+            )
         except OSError:
-            pass
-        self._sessions.pop(transfer_id, None)
-        return path.name, session.size
+            return 0
 
-    def cancel(self, transfer_id: str) -> None:
-        if transfer_id not in self._sessions:
-            raise TransferError("bad_message", "unknown transfer id")
-        self._discard(transfer_id)
-        raise TransferError("cancelled", "transfer cancelled")
+    def active_ids(self, session_key: object | None = None) -> tuple[str, ...]:
+        with self._lock:
+            key = self._key(session_key)
+            return tuple(
+                transfer_id
+                for owner, transfer_id in self._sessions
+                if session_key is None or owner is key
+            )
 
-    def cleanup(self, transfer_id: str) -> None:
-        self._discard(transfer_id)
+    def received(
+        self, transfer_id: str, session_key: object | None = None
+    ) -> int | None:
+        with self._lock:
+            session = self._sessions.get((self._key(session_key), transfer_id))
+            return session.received if session is not None else None
+
+    def begin(
+        self,
+        transfer_id: str,
+        name: str,
+        size: int,
+        *,
+        session_key: object | None = None,
+        owner: str = "",
+        credit: bool = False,
+    ) -> None:
+        with self._lock:
+            key = (self._key(session_key), transfer_id)
+            if key in self._sessions:
+                raise TransferError("duplicate_id", "transfer id is already active")
+            if size < 0 or size > self._settings.max_file_size_bytes:
+                raise TransferError("too_large", "file exceeds the size limit")
+            if len(self._sessions) >= self._settings.max_concurrent_transfers:
+                raise TransferError("forbidden", "too many concurrent transfers")
+            try:
+                clean_name = sanitize_filename(name)
+            except ValueError as exc:
+                raise TransferError("forbidden", str(exc)) from exc
+            if not executable_allowed(clean_name, self._settings.allow_executables):
+                raise TransferError("forbidden", "executable files are not allowed")
+            try:
+                directory = self._directory
+                directory.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                raise TransferError("internal", "could not create the file") from exc
+            self._check_quota(owner, size, directory)
+            try:
+                path = directory / f".{secrets.token_hex(12)}.part"
+                handle = path.open("xb")
+            except OSError as exc:
+                raise TransferError("internal", "could not create the file") from exc
+            self._sessions[key] = TransferSession(
+                id=transfer_id,
+                owner=owner,
+                name=clean_name,
+                size=size,
+                path=path,
+                handle=handle,
+                credit=credit,
+                granted=min(size, self.credit_window) if credit else 0,
+                credit_pending=False,
+            )
+
+    def _check_quota(self, owner: str, size: int, directory: Path) -> None:
+        # Reserve the full declared size until completion. Using only the
+        # unwritten bytes would let a new upload exceed the final quota.
+        active = sum(
+            session.size
+            for session in self._sessions.values()
+            if session.owner == owner
+        )
+        try:
+            saved = (
+                self._device_saved.reconcile_uploads(owner, directory)
+                if self._device_saved is not None
+                else 0
+            )
+        except OSError as exc:
+            raise TransferError("internal", "could not check the device quota") from exc
+        if size > self._settings.per_device_quota_bytes - saved - active:
+            raise TransferError("too_large", "file exceeds the device quota")
+        reserved_parts = sum(session.size for session in self._sessions.values())
+        if (
+            size
+            > self._settings.total_quota_bytes - self._stored_bytes() - reserved_parts
+        ):
+            raise TransferError("too_large", "file exceeds the total storage quota")
+        try:
+            free = shutil.disk_usage(directory).free
+        except OSError as exc:
+            raise TransferError("internal", "could not check free disk space") from exc
+        unwritten_parts = sum(
+            max(0, session.size - session.received)
+            for session in self._sessions.values()
+        )
+        if size + unwritten_parts > free - self._settings.free_disk_floor_bytes:
+            raise TransferError("too_large", "not enough free disk space")
+
+    def chunk(
+        self, transfer_id: str, data: bytes, *, session_key: object | None = None
+    ) -> int:
+        with self._lock:
+            key = (self._key(session_key), transfer_id)
+            session = self._sessions.get(key)
+            if session is None:
+                raise TransferError("bad_message", "unknown transfer id")
+            if session.credit and len(data) > session.granted:
+                raise TransferError("forbidden", "chunk exceeds the granted credit")
+            if session.received + len(data) > session.size:
+                self._discard(key[0], transfer_id)
+                raise TransferError("bad_message", "chunk exceeds the declared size")
+            try:
+                session.handle.write(data)
+                session.handle.flush()
+            except OSError as exc:
+                self._discard(key[0], transfer_id)
+                raise TransferError("internal", "could not write the file") from exc
+            session.hasher.update(data)
+            session.received += len(data)
+            if session.credit:
+                session.granted -= len(data)
+                session.credit_pending = False
+                if session.granted == 0 and session.received < session.size:
+                    session.credit_pending = True
+            return session.received
+
+    def credit(self, transfer_id: str, *, session_key: object | None = None) -> int:
+        with self._lock:
+            session = self._sessions.get((self._key(session_key), transfer_id))
+            return session.granted if session is not None else 0
+
+    def request_credit(
+        self, transfer_id: str, *, session_key: object | None = None
+    ) -> int:
+        """Grant the next window only after the client asks for it."""
+        with self._lock:
+            session = self._sessions.get((self._key(session_key), transfer_id))
+            if session is None or not session.credit or not session.credit_pending:
+                return 0
+            session.granted = min(session.size - session.received, self.credit_window)
+            session.credit_pending = False
+            return session.granted
+
+    def end(
+        self,
+        transfer_id: str,
+        expected_sha256: str,
+        *,
+        session_key: object | None = None,
+    ) -> tuple[str, int]:
+        with self._lock:
+            owner_key = self._key(session_key)
+            key = (owner_key, transfer_id)
+            session = self._sessions.get(key)
+            if session is None:
+                raise TransferError("bad_message", "unknown transfer id")
+            if session.received != session.size:
+                self._discard(owner_key, transfer_id)
+                raise TransferError("bad_message", "received size does not match")
+            if not secrets.compare_digest(session.hasher.hexdigest(), expected_sha256):
+                self._discard(owner_key, transfer_id)
+                raise TransferError("checksum_mismatch", "file checksum mismatch")
+            try:
+                session.handle.close()
+            except OSError as exc:
+                self._discard(owner_key, transfer_id)
+                raise TransferError("internal", "could not finalize the file") from exc
+            final_path: Path | None = None
+            try:
+                for _ in range(10_000):
+                    candidate = self._final_path(session.name)
+                    try:
+                        os.link(session.path, candidate)
+                        final_path = candidate
+                        break
+                    except FileExistsError:
+                        continue
+                if final_path is None:
+                    raise TransferError("internal", "could not choose a filename")
+            except TransferError:
+                self._discard(owner_key, transfer_id)
+                raise
+            except OSError as exc:
+                self._discard(owner_key, transfer_id)
+                raise TransferError("internal", "could not save the file") from exc
+            session.path.unlink(missing_ok=True)
+            self._sessions.pop(key, None)
+            if (
+                self._device_saved is not None
+                and session.owner
+                and self._device_saved.get(session.owner) is not None
+            ):
+                try:
+                    self._device_saved.add_upload(
+                        session.owner, final_path.name, session.size
+                    )
+                except (KeyError, OSError):
+                    final_path.unlink(missing_ok=True)
+                    raise TransferError(
+                        "internal", "could not save the device total"
+                    ) from None
+            return final_path.name, session.size
+
+    def cancel(self, transfer_id: str, *, session_key: object | None = None) -> None:
+        with self._lock:
+            key = (self._key(session_key), transfer_id)
+            if key not in self._sessions:
+                raise TransferError("bad_message", "unknown transfer id")
+            self._discard(key[0], transfer_id)
+            raise TransferError("cancelled", "transfer cancelled")
+
+    def cleanup(self, transfer_id: str, *, session_key: object | None = None) -> None:
+        with self._lock:
+            self._discard(self._key(session_key), transfer_id)
+
+    def cleanup_session(self, session_key: object) -> None:
+        with self._lock:
+            for key in tuple(self._sessions):
+                if key[0] is session_key:
+                    self._discard(key[0], key[1])
 
     def cleanup_all(self) -> None:
-        for transfer_id in tuple(self._sessions):
-            self._discard(transfer_id)
+        with self._lock:
+            for key in tuple(self._sessions):
+                self._discard(key[0], key[1])
 
-    def _discard(self, transfer_id: str) -> None:
-        session = self._sessions.pop(transfer_id, None)
+    def _discard(self, session_key: object, transfer_id: str) -> None:
+        session = self._sessions.pop((session_key, transfer_id), None)
         if session is None:
             return
         try:
@@ -261,10 +405,9 @@ class FileTransferService:
         directory = self._directory.resolve()
         stem, extension = _split_extension(name)
         for counter in range(10_000):
-            if counter == 0:
-                candidate = name
-            else:
-                candidate = _fit_name(stem, extension, f" ({counter})")
+            candidate = (
+                name if counter == 0 else _fit_name(stem, extension, f" ({counter})")
+            )
             path = (directory / candidate).resolve()
             if directory not in path.parents:
                 raise TransferError("forbidden", "invalid destination")

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:crypto/crypto.dart';
 
@@ -25,7 +26,10 @@ class FileUploader {
   late final StreamSubscription<Map<String, dynamic>> _subscription;
   final Map<String, Completer<void>> _pending = {};
   final Map<String, void Function(int)?> _progress = {};
+  final Map<String, List<int>> _creditBytes = {};
+  final Map<String, Completer<void>> _creditWaiters = {};
   int _counter = 0;
+  static const int _chunkBytes = 256 * 1024;
 
   Future<void> upload(
     File file, {
@@ -38,15 +42,17 @@ class FileUploader {
     _pending[id] = completer;
     _progress[id] =
         onProgress == null ? null : (received) => onProgress(received, total);
-    final filename = name ??
-        file.path.replaceAll('\\', '/').split('/').last;
+    _creditBytes[id] = <int>[];
+    final filename =
+        name ?? file.path.replaceAll('\\', '/').split('/').last;
     try {
       if (client.send({
-        't': 'file_begin',
-        'id': id,
-        'name': filename,
-        'size': total,
-      }) !=
+            't': 'file_begin',
+            'id': id,
+            'name': filename,
+            'size': total,
+            'credit': true,
+          }) !=
           true) {
         throw const FileUploadException('offline', 'Not connected');
       }
@@ -55,20 +61,33 @@ class FileUploader {
       final handle = await file.open();
       try {
         var offset = 0;
+        var granted = total == 0
+            ? 0
+            : await _nextCredit(id, completer, request: false);
         while (offset < total) {
-          final chunk = await handle.read(32 * 1024);
-          if (chunk.isEmpty) break;
           if (completer.isCompleted) break;
-          hasher.add(chunk);
-          offset += chunk.length;
+          if (granted == 0) {
+            granted = await _nextCredit(id, completer, request: true);
+          }
+          if (granted == 0) {
+            throw const FileUploadException(
+              'credit_required',
+              'The PC did not grant upload credit',
+            );
+          }
+          final wanted = math.min(granted, _chunkBytes);
+          final chunk = await handle.read(wanted);
+          if (chunk.isEmpty) break;
           if (!client.sendBinary(encodeFileChunk(id, chunk))) {
             throw const FileUploadException('offline', 'Disconnected');
           }
+          hasher.add(chunk);
+          offset += chunk.length;
+          granted -= chunk.length;
           onProgress?.call(offset, total);
-          await Future<void>.delayed(Duration.zero);
         }
         hasher.close();
-        if (!completer.isCompleted) {
+        if (!completer.isCompleted && offset == total) {
           client.send({
             't': 'file_end',
             'id': id,
@@ -78,11 +97,46 @@ class FileUploader {
       } finally {
         await handle.close();
       }
-      await completer.future.timeout(const Duration(seconds: 60));
+      await completer.future;
     } finally {
       _pending.remove(id);
       _progress.remove(id);
+      _creditBytes.remove(id);
+      _creditWaiters.remove(id);
     }
+  }
+
+  Future<int> _nextCredit(
+    String id,
+    Completer<void> completed, {
+    required bool request,
+  }) async {
+    final queued = _creditBytes[id];
+    if (queued == null) {
+      throw const FileUploadException('cancelled', 'Upload cancelled');
+    }
+    if (queued.isEmpty) {
+      if (request && !client.send({'t': 'file_credit_request', 'id': id})) {
+        throw const FileUploadException('offline', 'Disconnected');
+      }
+      final waiter = Completer<void>();
+      _creditWaiters[id] = waiter;
+      try {
+        await Future.any<void>([waiter.future, completed.future])
+            .timeout(const Duration(seconds: 30));
+      } finally {
+        if (identical(_creditWaiters[id], waiter)) {
+          _creditWaiters.remove(id);
+        }
+      }
+    }
+    if (queued.isEmpty) {
+      throw const FileUploadException(
+        'credit_required',
+        'The PC did not grant upload credit',
+      );
+    }
+    return queued.removeAt(0);
   }
 
   void cancel(String id) {
@@ -95,7 +149,14 @@ class FileUploader {
     final completer = _pending[id];
     if (completer == null) return;
     final type = event['t'];
-    if (type == 'file_progress') {
+    if (type == 'file_credit') {
+      final bytes = event['bytes'];
+      if (bytes is int && bytes > 0) {
+        _creditBytes[id]?.add(bytes);
+        final waiter = _creditWaiters.remove(id);
+        if (waiter != null && !waiter.isCompleted) waiter.complete();
+      }
+    } else if (type == 'file_progress') {
       final bytes = event['bytes'];
       final callback = _progress[id];
       if (bytes is int && callback != null) callback(bytes);
@@ -103,15 +164,14 @@ class FileUploader {
       _pending.remove(id);
       if (!completer.isCompleted) completer.complete();
     } else if (type == 'error') {
+      final error = FileUploadException(
+        event['code'] as String? ?? 'internal',
+        event['msg'] as String? ?? 'Upload failed',
+      );
+      final waiter = _creditWaiters.remove(id);
+      if (waiter != null && !waiter.isCompleted) waiter.completeError(error);
       _pending.remove(id);
-      if (!completer.isCompleted) {
-        completer.completeError(
-          FileUploadException(
-            event['code'] as String? ?? 'internal',
-            event['msg'] as String? ?? 'Upload failed',
-          ),
-        );
-      }
+      if (!completer.isCompleted) completer.completeError(error);
     }
   }
 
@@ -133,8 +193,17 @@ class FileUploader {
         );
       }
     }
+    for (final waiter in _creditWaiters.values) {
+      if (!waiter.isCompleted) {
+        waiter.completeError(
+          const FileUploadException('cancelled', 'Disconnected'),
+        );
+      }
+    }
     _pending.clear();
     _progress.clear();
+    _creditBytes.clear();
+    _creditWaiters.clear();
   }
 }
 

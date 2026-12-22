@@ -13,6 +13,7 @@ import pytest
 from aiohttp import ClientSession, WSMsgType
 
 from pocketdesk.app import PocketDeskServer
+from pocketdesk.auth.devices import DeviceStore
 from pocketdesk.clock import FakeClock
 from pocketdesk.config import Settings
 from pocketdesk.files.transfer import (
@@ -32,11 +33,13 @@ from pocketdesk.transport.discovery import Discovery
 def make_server(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    *,
+    settings: Settings | None = None,
     **kwargs: object,
 ) -> PocketDeskServer:
     monkeypatch.setattr(PocketDeskServer, "show_qr", lambda self: None)
     monkeypatch.setattr(Discovery, "start", lambda self: None)
-    settings = Settings(
+    settings = settings or Settings(
         config_dir=tmp_path,
         port=0,
         server_name="TEST-PC",
@@ -144,6 +147,167 @@ def test_service_limits(tmp_path: Path) -> None:
         service.begin("d", "d.txt", 99)
     assert exc.value.code == "too_large"
     service.cleanup_all()
+
+
+def test_credit_is_bounded_and_refilled_after_writes(tmp_path: Path) -> None:
+    settings = Settings(
+        config_dir=tmp_path,
+        file_credit_window_bytes=4,
+        free_disk_floor_bytes=0,
+    )
+    service = FileTransferService(settings, tmp_path / "Received")
+    connection = object()
+    service.begin("u1", "x.bin", 10, session_key=connection, credit=True)
+    assert service.credit("u1", session_key=connection) == 4
+    assert service.chunk("u1", b"1234", session_key=connection) == 4
+    assert service.credit("u1", session_key=connection) == 0
+    assert service.request_credit("u1", session_key=connection) == 4
+    with pytest.raises(TransferError) as exc:
+        service.chunk("u1", b"12345", session_key=connection)
+    assert exc.value.code == "forbidden"
+    assert service.received("u1", connection) == 4
+    assert service.chunk("u1", b"5678", session_key=connection) == 8
+    assert service.credit("u1", session_key=connection) == 0
+    assert service.request_credit("u1", session_key=connection) == 2
+    assert service.chunk("u1", b"90", session_key=connection) == 10
+    assert service.credit("u1", session_key=connection) == 0
+    service.end("u1", sha256(b"1234567890"), session_key=connection)
+    assert (tmp_path / "Received" / "x.bin").read_bytes() == b"1234567890"
+
+
+def test_pc_wide_concurrency_and_persistent_device_quota(tmp_path: Path) -> None:
+    settings = Settings(
+        config_dir=tmp_path,
+        max_concurrent_transfers=2,
+        per_device_quota_bytes=8,
+        total_quota_bytes=20,
+        free_disk_floor_bytes=0,
+    )
+    store = DeviceStore(tmp_path / "devices.json", FakeClock())
+    device = store.issue_device("Phone", "key")
+    other = store.issue_device("Other", "other-key")
+    service = FileTransferService(settings, tmp_path / "Received", device_saved=store)
+    first, second, third = object(), object(), object()
+    service.begin("a", "a.bin", 6, session_key=first, owner=device.device_id)
+    service.begin("b", "b.bin", 1, session_key=second, owner=other.device_id)
+    with pytest.raises(TransferError) as exc:
+        service.begin("c", "c.bin", 1, session_key=third, owner="third")
+    assert exc.value.code == "forbidden"
+    service.chunk("a", b"123456", session_key=first)
+    service.chunk("b", b"2", session_key=second)
+    service.end("a", sha256(b"123456"), session_key=first)
+    service.end("b", sha256(b"2"), session_key=second)
+    with pytest.raises(TransferError) as exc:
+        service.begin("d", "d.bin", 3, session_key=third, owner=device.device_id)
+    assert exc.value.code == "too_large"
+    reloaded = DeviceStore(tmp_path / "devices.json", FakeClock())
+    assert reloaded.get(device.device_id).upload_bytes == 6  # type: ignore[union-attr]
+    (tmp_path / "Received" / "a.bin").unlink()
+    assert store.reconcile_uploads(device.device_id, tmp_path / "Received") == 0
+    service.begin("e", "e.bin", 6, session_key=third, owner=device.device_id)
+    service.cleanup_all()
+
+
+def test_total_quota_and_free_disk_floor_reject_early(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "Received").mkdir()
+    (tmp_path / "Received" / "old.bin").write_bytes(b"12345")
+    settings = Settings(
+        config_dir=tmp_path,
+        total_quota_bytes=10,
+        free_disk_floor_bytes=5,
+    )
+    service = FileTransferService(settings, tmp_path / "Received")
+    with pytest.raises(TransferError) as exc:
+        service.begin("a", "a.bin", 6)
+    assert exc.value.code == "too_large"
+    assert not list((tmp_path / "Received").glob("*.part"))
+
+    monkeypatch.setattr(
+        "pocketdesk.files.transfer.shutil.disk_usage",
+        lambda _: type("Usage", (), {"free": 5})(),
+    )
+    with pytest.raises(TransferError) as exc:
+        service.begin("b", "b.bin", 1)
+    assert exc.value.code == "too_large"
+
+
+async def test_credit_messages_and_larger_chunk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, client: ClientSession
+) -> None:
+    settings = Settings(
+        config_dir=tmp_path,
+        port=0,
+        server_name="TEST-PC",
+        pairing_global_rate_per_min=1000,
+        file_credit_window_bytes=256 * 1024,
+    )
+    instance = make_server(tmp_path, monkeypatch, settings=settings)
+    await instance.start()
+    try:
+        ws = await auth_ws(client, instance, await pair_token(client, instance))
+        await ws.send_str(
+            json.dumps(
+                {
+                    "t": "file_begin",
+                    "id": "u1",
+                    "name": "x.bin",
+                    "size": 300 * 1024,
+                    "credit": True,
+                }
+            )
+        )
+        assert (await ws.receive_json()) == {
+            "t": "file_credit",
+            "id": "u1",
+            "bytes": 256 * 1024,
+        }
+        oversized_legacy_chunk = (
+            bytes([0x02]) + b"u1".ljust(16, b"\x00") + b"x" * (MAX_CHUNK_BYTES + 1)
+        )
+        await ws.send_bytes(oversized_legacy_chunk)
+        assert (await ws.receive_json())["t"] == "file_progress"
+        await ws.close()
+    finally:
+        await instance.stop()
+
+
+async def test_over_credit_is_rejected_without_writing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, client: ClientSession
+) -> None:
+    settings = Settings(
+        config_dir=tmp_path,
+        port=0,
+        server_name="TEST-PC",
+        pairing_global_rate_per_min=1000,
+        file_credit_window_bytes=4,
+    )
+    instance = make_server(tmp_path, monkeypatch, settings=settings)
+    await instance.start()
+    try:
+        ws = await auth_ws(client, instance, await pair_token(client, instance))
+        await ws.send_str(
+            json.dumps(
+                {
+                    "t": "file_begin",
+                    "id": "u1",
+                    "name": "x.bin",
+                    "size": 10,
+                    "credit": True,
+                }
+            )
+        )
+        assert (await ws.receive_json())["t"] == "file_credit"
+        await ws.send_bytes(encode_file_chunk("u1", b"12345"))
+        assert (await ws.receive_json())["code"] == "forbidden"
+        await ws.send_bytes(encode_file_chunk("u1", b"1234"))
+        assert (await ws.receive_json())["t"] == "file_progress"
+        await ws.send_str(json.dumps({"t": "file_credit_request", "id": "u1"}))
+        assert (await ws.receive_json())["t"] == "file_credit"
+        await ws.close()
+    finally:
+        await instance.stop()
 
 
 async def test_upload_success_and_notification(

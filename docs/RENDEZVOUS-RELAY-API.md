@@ -229,7 +229,7 @@ approval):
 | Max body | 16 KiB | 413 `payload_too_large`. |
 | Max relay frame | 1 MiB | Larger frames close 4409. Endpoints also enforce protocol caps. |
 | Max bytes per second | 5 MB/s | 1 s sliding window, shared across both directions. |
-| Max session bytes | 100,000,000 (~95 MiB) | Shared across both directions; close 4413. |
+| Max session bytes | 600,000,000 | R10 default; shared across both directions; close 4413. Configurable by the operator. |
 | Idle timeout | 30 s | No traffic in either direction; close 4413. |
 | Max relays total | 100 | Close 4413. |
 | Max relays per PC | 4 | Counted while relays are active; close 4413. |
@@ -242,14 +242,13 @@ approval):
 ### 6.1 Initial upload limit until R10 flow control
 
 The relay session cap and `Settings.relay_session_max_bytes` are both
-`100,000,000` bytes by default. Until R10 adds credit-based flow control and
-quotas, an internet/relay session **rejects `file_begin` early with
-`error: too_large`** when `size` is above `relay_session_max_bytes`, instead
-of failing mid-upload at the relay. The cap covers all traffic in one relay
-session (control, screen, TLS overhead and file bytes), so the usable file
-size is lower than 100 MB when screen streaming runs in the same session.
-Raise the relay cap and the server setting together only after R10 quotas and
-flow control exist. LAN v1 file uploads keep the existing 2 GiB setting.
+`600,000,000` bytes by default after R10. An internet/relay session **rejects
+`file_begin` early with `error: too_large`** when `size` is above this value,
+instead of failing mid-upload at the relay. The cap covers all traffic in one
+relay session (control, screen, TLS overhead and file bytes), so the usable
+file size is lower when other traffic shares the session. Operators must keep
+the relay and PC settings consistent and raise them only with capacity and
+quota approval. LAN v1 file uploads keep the existing 2 GiB setting.
 
 ## 7. Security and logging rules
 
@@ -349,8 +348,9 @@ No provider, domain, owner or budget is selected in this document.
    client.
 5. Metadata logging and retention are not configured beyond server logging;
    no hosted log pipeline exists.
-6. Initial relay upload cap is 100 MB early-rejected at `file_begin` until
-   R10 flow control; screen and files share the same 100 MB session budget.
+6. The default relay session cap is 600,000,000 bytes after R10. The required
+   physical 500 MB relay acceptance and operator capacity decision remain
+   open; screen and files share the configured session budget.
 7. Windows CI relay checks were not run in this Linux workspace; run the
    Windows CI job before release.
 8. Relay status is in memory only; a relay restart drops active sessions

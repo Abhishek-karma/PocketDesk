@@ -38,6 +38,7 @@ class ClientInfo:
 class FileState:
     service: FileTransferService
     last_progress: dict[str, float] = field(default_factory=dict)
+    credit_ids: set[str] = field(default_factory=set)
 
 
 @dataclass

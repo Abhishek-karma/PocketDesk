@@ -216,7 +216,9 @@ async def run(
         tls_context.minimum_version = ssl.TLSVersion.TLSv1_2
         tls_context.load_cert_chain(relay_cert, relay_key)
         relay_service = RelayService(
-            require_tls=True, public_url=relay_public_url
+            require_tls=True,
+            public_url=relay_public_url,
+            max_session_bytes=settings.relay_session_max_bytes,
         )
         relay_app = relay_service.app()
         relay_runner = web.AppRunner(relay_app)

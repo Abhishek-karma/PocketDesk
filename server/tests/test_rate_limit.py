@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pocketdesk.clock import FakeClock
 from pocketdesk.transport.rate_limit import (
+    FILE_CREDIT,
     OTHER,
     POINTER,
     TEXT,
@@ -63,6 +64,8 @@ def test_bucket_mapping() -> None:
     assert limiter.bucket_for("ping") == OTHER
     assert limiter.bucket_for("media") == OTHER
     assert limiter.bucket_for("nonsense") == OTHER
+    assert limiter.bucket_for("file_credit_request") == FILE_CREDIT
+    assert all(limiter.check("file_credit_request").allowed for _ in range(100))
 
 
 def test_pointer_abs_shares_pointer_bucket() -> None:

@@ -62,7 +62,7 @@ class RelayService(RendezvousMixin, RelayMaintenance):
         max_relays_per_pc: int = 4,
         idle_timeout: float = 30.0,
         max_message_bytes: int = 1_048_576,
-        max_session_bytes: int = 100_000_000,
+        max_session_bytes: int = 600_000_000,
         max_bytes_per_second: int = 5_000_000,
         sweep_interval: float = 1.0,
     ) -> None:

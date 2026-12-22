@@ -29,6 +29,11 @@ def test_defaults_match_architecture() -> None:
     assert settings.allow_executables is False
     assert settings.allow_system_actions is False
     assert settings.max_concurrent_transfers == 2
+    assert settings.per_device_quota_bytes == 10 * 1024**3
+    assert settings.total_quota_bytes == 100 * 1024**3
+    assert settings.free_disk_floor_bytes == 5 * 1024**3
+    assert settings.file_credit_window_bytes == 256 * 1024
+    assert settings.relay_session_max_bytes == 600_000_000
     assert settings.panic_hotkey == "ctrl+alt+shift+p"
     assert settings.log_level == "INFO"
     assert settings.screen_capture_cursor is True
