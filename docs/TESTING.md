@@ -13,6 +13,7 @@
 - Injectors (`mouse`, `keyboard`, `media`) sit behind interfaces in `input/base.py`; tests use fakes — **tests must never move the real mouse or type into a real app**.
 - Time-dependent logic (hello 5 s, ping 15 s, code TTL, lockout, backoff, adaptive-quality 3 s window) takes an injectable clock. Never `sleep()` in tests.
 - Network tests bind to an ephemeral loopback port and use a freshly generated throwaway cert; never a real user config dir.
+- Exception: `test_relay_session_over_non_loopback_interface` in `server/tests/test_relay_e2e.py` binds the relay to `0.0.0.0` and connects the PC and the phone side through the machine's primary non-loopback IPv4 address, so traffic uses a real outbound socket. It skips when no non-loopback IPv4 address exists. Limit: both sides are still on one host, so this does not cover NAT, a firewall, or two physical networks; run a manual two-network relay check before release.
 - Coverage target **≥ 80%** on `auth/`, `protocol/`, `transport/`, and `files/` (sanitizer and hashing paths).
 - Every protocol change requires updating `PROTOCOL.md` first and adding a matching test in the same commit.
 
@@ -38,6 +39,17 @@ Log every failure in [`QA-BUG-TRACKER.md`](QA-BUG-TRACKER.md) with a `QA-NNN` id
 - [ ] Installer on a clean PC: UAC, private firewall rule, optional Start with Windows, uninstall removes app/shortcuts/rule but keeps `%APPDATA%\PocketDesk` and Received files
 - [ ] Unsigned EXE/installer shows the expected SmartScreen warning
 - [ ] Logs contain no token, code, or typed text
+
+## R6 relay second-network test result
+
+Ran on 2026-12-22 in the Linux dev VM (interface address `10.90.70.224`, not
+loopback). The relay listened on `0.0.0.0`, the PC registered and connected
+outbound to `http://10.90.70.224:<port>`, and the phone-side TLS client
+connected to the same non-loopback address. `hello_v2` with a device-key
+signature returned `hello_ok`. Result: passed. This proves the relay path
+works over a real interface and outbound socket, not only loopback. A physical
+two-network check (phone on cellular/other Wi-Fi, PC behind a home NAT) is
+still a manual release check because it needs a hosted relay and a real phone.
 
 ## Failure-case coverage index
 The security cases are enumerated in `SECURITY.md` §12 items 1–18 (with milestone tags): no-hello timeout, bad token, version mismatch, lockout, path traversal, bad key, oversized text frame, unknown binary type, oversized chunk → 4409, checksum mismatch, executable rejection, system gating, foreign IP, fingerprint mismatch, rate limits, panic, revocation, log hygiene.
