@@ -74,12 +74,14 @@ class PocketDeskServer:
         received_dir: Path | None = None,
         service_mode: bool = False,
         agent_ipc_port: int = 0,
+        relay_url: str = "",
     ) -> None:
         self.settings = settings
         self.allow_system_actions = settings.allow_system_actions
         self.paused = False
         self.service_mode = bool(service_mode)
         self.agent_ipc_port = int(agent_ipc_port)
+        self.relay_url = relay_url or getattr(settings, "relay_url", "")
         self.agent_connected = False
         self.agent_session = None
         self.agent_ipc_token: str | None = None
@@ -160,12 +162,19 @@ class PocketDeskServer:
                 self.web_dir,
                 is_paused=lambda: self.paused,
                 server_identity=self.server_identity,
+                relay_url=self.relay_url,
+                relay_route_id=lambda: (
+                    self._relay_client.route_id
+                    if self._relay_client is not None
+                    else ""
+                ),
             )
         )
         # Access logs would contain the QR landing URL with the pairing code.
         self.runner = web.AppRunner(self.app, access_log=None)
         self.site: web.TCPSite | None = None
         self.discovery: Discovery | None = None
+        self._relay_client: Any = None
         self.port = settings.port
         self._loop: asyncio.AbstractEventLoop | None = None
         self._stop_event = asyncio.Event()
@@ -396,6 +405,12 @@ class PocketDeskServer:
         # loop, so keep it off the asyncio loop.
         await asyncio.to_thread(self.discovery.start)
         LOGGER.info("server listening port=%d", self.port)
+        if self.relay_url:
+            from pocketdesk.relay.client import RelayClient
+
+            self._relay_client = RelayClient(self, self.relay_url)
+            await self._relay_client.start()
+            LOGGER.info("relay client started url=%s", self.relay_url)
         self.show_qr()
 
     async def stop(self) -> None:
@@ -403,6 +418,9 @@ class PocketDeskServer:
             await self._agent_ipc.stop()
             self._agent_ipc = None
         self._clear_qr_image()
+        if self._relay_client is not None:
+            await self._relay_client.stop()
+            self._relay_client = None
         if self.discovery is not None:
             await asyncio.to_thread(self.discovery.stop)
         await self.runner.cleanup()

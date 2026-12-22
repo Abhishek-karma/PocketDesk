@@ -20,11 +20,15 @@ class PairingResult {
     required this.token,
     required this.deviceId,
     this.serverIdentityFingerprint = '',
+    this.relayUrl = '',
+    this.routeId = '',
   });
 
   final String token;
   final String deviceId;
   final String serverIdentityFingerprint;
+  final String relayUrl;
+  final String routeId;
 }
 
 class PairingService {
@@ -68,10 +72,18 @@ class PairingService {
       final serverIdentityFingerprint = payload['fingerprint'] is String
           ? payload['fingerprint'] as String
           : '';
+      final relayUrl = payload['relay_url'] is String
+          ? payload['relay_url'] as String
+          : '';
+      final routeId = payload['route_id'] is String
+          ? payload['route_id'] as String
+          : '';
       return PairingResult(
         token: token,
         deviceId: deviceId,
         serverIdentityFingerprint: serverIdentityFingerprint,
+        relayUrl: relayUrl,
+        routeId: routeId,
       );
     } on TimeoutException {
       throw const PairingException('timeout', 'PC did not respond');

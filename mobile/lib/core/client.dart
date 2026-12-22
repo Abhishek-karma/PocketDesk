@@ -10,6 +10,7 @@ import 'device_key.dart';
 import 'models.dart';
 import 'pinning.dart';
 import 'protocol.dart';
+import 'relay_bridge.dart';
 
 class DeskClient {
   DeskClient({
@@ -50,6 +51,7 @@ class DeskClient {
 
   WebSocket? _socket;
   IOWebSocketChannel? _channel;
+  RelayBridge? _relayBridge;
   StreamSubscription<dynamic>? _subscription;
   HttpClient? _http;
   Timer? _pingTimer;
@@ -58,11 +60,13 @@ class DeskClient {
   bool _ready = false;
   bool _manualClose = false;
   bool _disposed = false;
+  bool _relayFailed = false;
   int _attempt = 0;
   final Random _random = Random();
 
   Future<void> connect() async {
     _manualClose = false;
+    _relayFailed = false;
     _attempt = 0;
     await _open();
   }
@@ -75,17 +79,39 @@ class DeskClient {
     await _closeTransport();
     _ready = false;
     onStatus(_attempt == 0 ? LinkStatus.connecting : LinkStatus.reconnecting);
+    int? proxyPort;
+    if (!_relayFailed &&
+        credentials.relayUrl.isNotEmpty &&
+        credentials.routeId.isNotEmpty) {
+      await _closeRelayBridge();
+      _relayBridge = RelayBridge(
+        relayUrl: credentials.relayUrl,
+        routeId: credentials.routeId,
+      );
+      try {
+        proxyPort = await _relayBridge!.start();
+      } catch (_) {
+        // Relay match failed (stale route or relay down). Try the LAN
+        // endpoint directly so a paired phone on the local network still works.
+        await _closeRelayBridge();
+        _relayFailed = true;
+      }
+    }
+    final targetHost = proxyPort == null ? credentials.endpoint.host : '127.0.0.1';
+    final targetPort = proxyPort ?? credentials.endpoint.port;
+    final baseUri = Uri(scheme: 'https', host: targetHost, port: targetPort);
+    final wsUri = Uri(scheme: 'wss', host: targetHost, port: targetPort, path: '/ws');
     _http = pinnedHttpClient(credentials.fingerprint);
     try {
       // Force the TLS handshake before the WebSocket upgrade so a changed
       // certificate is a hard identity failure, not a reconnect loop.
       final probe = await _http!
-          .getUrl(credentials.endpoint.baseUri)
+          .getUrl(baseUri)
           .timeout(const Duration(seconds: 5));
       final probeResponse = await probe.close();
       await probeResponse.drain<void>();
       final socket = await WebSocket.connect(
-        credentials.endpoint.wsUri.toString(),
+        wsUri.toString(),
         customClient: _http,
       ).timeout(const Duration(seconds: 10));
       if (_disposed || _manualClose) {
@@ -336,6 +362,12 @@ class DeskClient {
     send({'t': 'screen_ack', 'seq': sequence});
   }
 
+  Future<void> _closeRelayBridge() async {
+    final bridge = _relayBridge;
+    _relayBridge = null;
+    if (bridge != null) await bridge.close();
+  }
+
   Future<void> _closeTransport() async {
     await _subscription?.cancel();
     _subscription = null;
@@ -344,6 +376,7 @@ class DeskClient {
     _channel = null;
     _http?.close(force: true);
     _http = null;
+    await _closeRelayBridge();
   }
 
   Future<void> close() async {

@@ -73,6 +73,8 @@ class DeviceCredentials {
     this.serverName = '',
     this.deviceId = '',
     this.serverIdentityFingerprint = '',
+    this.relayUrl = '',
+    this.routeId = '',
   });
 
   final String host;
@@ -83,6 +85,8 @@ class DeviceCredentials {
   final String serverName;
   final String deviceId;
   final String serverIdentityFingerprint;
+  final String relayUrl;
+  final String routeId;
 
   ServerEndpoint get endpoint =>
       ServerEndpoint(host: host, port: port, fingerprint: fingerprint);
@@ -96,6 +100,8 @@ class DeviceCredentials {
         'server': serverName,
         'device_id': deviceId,
         'server_identity_fp': serverIdentityFingerprint,
+        'relay_url': relayUrl,
+        'route_id': routeId,
       };
 
   static DeviceCredentials? fromJsonString(String? raw) {
@@ -110,6 +116,8 @@ class DeviceCredentials {
       final device = map['device'];
       final deviceId = map['device_id'];
       final serverIdentityFingerprint = map['server_identity_fp'];
+      final relayUrl = map['relay_url'];
+      final routeId = map['route_id'];
       if (host is! String ||
           port is! int ||
           fingerprint is! String ||
@@ -128,6 +136,8 @@ class DeviceCredentials {
         serverIdentityFingerprint: serverIdentityFingerprint is String
             ? serverIdentityFingerprint
             : '',
+        relayUrl: relayUrl is String ? relayUrl : '',
+        routeId: routeId is String ? routeId : '',
       );
     } on FormatException {
       return null;
@@ -138,6 +148,8 @@ class DeviceCredentials {
     String? serverName,
     String? deviceId,
     String? serverIdentityFingerprint,
+    String? relayUrl,
+    String? routeId,
   }) =>
       DeviceCredentials(
         host: host,
@@ -149,6 +161,8 @@ class DeviceCredentials {
         deviceId: deviceId ?? this.deviceId,
         serverIdentityFingerprint:
             serverIdentityFingerprint ?? this.serverIdentityFingerprint,
+        relayUrl: relayUrl ?? this.relayUrl,
+        routeId: routeId ?? this.routeId,
       );
 }
 

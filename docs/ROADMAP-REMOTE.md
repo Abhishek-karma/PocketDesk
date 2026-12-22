@@ -53,8 +53,8 @@ Design inputs: `docs/AUDIT.md`, `docs/ARCHITECTURE-REMOTE.md`,
 ## Milestone R6 — Rendezvous + byte relay
 Relay/TLS is the only internet path for v2.0. Direct connection is optional and gated by R8.
 - [ ] Write a short rendezvous/relay API spec (registration, signed tokens, matching, limits) before code.
-- [ ] Build a self-hostable rendezvous + relay service in Python/aiohttp (or approved equivalent): PC registers outbound, phone connects outbound, opaque byte forwarding only, kill switch.
-- [ ] PC and phone connect to the relay with TLS kept end-to-end; the relay never terminates TLS, holds no endpoint private key or identity key, and does not parse frames or versions; no public inbound port on the PC. Internet profiles accept v2 device-key auth only.
+- [x] Build a self-hostable rendezvous + relay service in Python/aiohttp (or approved equivalent): PC registers outbound, phone connects outbound, opaque byte forwarding only, kill switch.
+- [x] PC and phone connect to the relay with TLS kept end-to-end; the relay never terminates TLS, holds no endpoint private key or identity key, and does not parse frames or versions; no public inbound port on the PC. Internet profiles accept v2 device-key auth only.
 - [ ] Enforce protocol frame limits, per-session byte rate, idle timeouts, max relays, no payload logs; layered pairing/approval rate limits key on route id/device id and per PC globally; host identity verification uses the pinned PC key independent of the relay.
 - [ ] Tests: relay session works from a second network; relay logs, bytes and memory show no plaintext marker; relay swap/fake identity rejected by host pin; v1/legacy rejected over relay; oversize/abuse rejected; relay down leaves LAN working.
 **Exit:** attended internet control, screen (JPEG) and file upload work through the relay; threat-model items 13–17 pass.
@@ -121,6 +121,17 @@ ADRs 0001–0008, all accepted):
 - Device-only trust, unattended policy (7-day absolute/900 s idle limits),
   6-digit code first, JPEG over TLS for v2.0, optional service install, v1/v2
   coexistence.
+
+- `route_id` persistence decision (2026-12-22): `route_id` is currently
+  ephemeral. The relay generates it in memory on PC registration and
+  `RelayClient` holds it only for the process lifetime; the phone saves the
+  value it got at pairing. After a PC restart the old `route_id` no longer
+  matches, so relay match fails. Defect: paired phones lose unattended
+  internet access after a PC restart. A stable `route_id` is desired, but it
+  needs an approved relay API change (PC-claimed or identity-derived
+  `route_id` plus stale-socket cleanup). Until then, `DeskClient` falls back
+  to the direct LAN endpoint when relay match fails, so phones on the local
+  network keep working. Revisit with the relay API spec.
 
 Still needing explicit approval (no decision is made here):
 

@@ -29,6 +29,8 @@ class HttpContext:
     web_dir: Path
     is_paused: Callable[[], bool]
     server_identity: ServerIdentity
+    relay_url: str = ""
+    relay_route_id: Callable[[], str] | None = None
 
 
 def _error_response(status: int, code: str, msg: str) -> web.Response:
@@ -108,6 +110,12 @@ def create_app(ctx: HttpContext) -> web.Application:
             return _error_response(400, "bad_message", "invalid public key")
         token = await asyncio.to_thread(ctx.tokens.issue, device, public_key)
         record = await asyncio.to_thread(ctx.tokens.lookup, token)
+        route_id = ""
+        if ctx.relay_route_id is not None:
+            try:
+                route_id = ctx.relay_route_id() or ""
+            except Exception:  # noqa: BLE001
+                route_id = ""
         LOGGER.info("device paired device=%s ip=%s", device, peer)
         return web.json_response(
             {
@@ -117,6 +125,8 @@ def create_app(ctx: HttpContext) -> web.Application:
                     ctx.server_identity.public_bytes
                 ).decode("ascii"),
                 "fingerprint": ctx.server_identity.fingerprint,
+                "relay_url": ctx.relay_url or "",
+                "route_id": route_id,
             }
         )
 

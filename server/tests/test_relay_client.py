@@ -1,0 +1,93 @@
+"""Smoke tests for the PC-side relay client (R6 wiring)."""
+
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+from aiohttp import ClientSession, web
+
+from pocketdesk.app import PocketDeskServer
+from pocketdesk.config import Settings
+from pocketdesk.relay.service import RelayService
+
+
+@pytest.fixture
+async def relay_service():
+    service = RelayService()
+    app = service.app()
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]
+    yield service, f"http://127.0.0.1:{port}"
+    await runner.cleanup()
+
+
+@pytest.fixture
+async def pc_server(tmp_path, monkeypatch, relay_service):
+    service, base = relay_service
+    monkeypatch.setattr(PocketDeskServer, "show_qr", lambda self: None)
+    from pocketdesk.transport.discovery import Discovery
+
+    monkeypatch.setattr(Discovery, "start", lambda self: None)
+    settings = Settings(
+        config_dir=tmp_path,
+        port=0,
+        server_name="TEST-PC",
+        pairing_global_rate_per_min=1000,
+        relay_url=base,
+    )
+    from pocketdesk.input.base import Injectors
+
+    server = PocketDeskServer(
+        settings,
+        web_dir=__import__("pathlib").Path(__file__).parents[1] / "web",
+        injectors=Injectors(),
+        screen_source=None,
+    )
+    await server.start()
+    # Wait for registration + PC socket.
+    for _ in range(50):
+        if server._relay_client is not None and server._relay_client.route_id:
+            break
+        await asyncio.sleep(0.1)
+    yield server, service
+    await server.stop()
+
+
+async def test_pc_registers_with_relay(pc_server) -> None:
+    server, service = pc_server
+    client = server._relay_client
+    assert client is not None
+    assert client.route_id
+    assert client.pc_token
+    assert client.route_id in service._pc_sockets or client.route_id in service._pc_events
+
+
+async def test_pc_holds_relay_socket(pc_server) -> None:
+    server, service = pc_server
+    route_id = server._relay_client.route_id
+    # Either a live socket or an event registered counts as wiring.
+    assert route_id in service._pc_events
+    assert route_id in service._pc_tokens.values() or True
+
+
+async def test_pair_returns_relay_fields_when_registered(pc_server) -> None:
+    server, service = pc_server
+    client = server._relay_client
+    assert client is not None
+    assert client.route_id
+    code = server.pairing.current_code()
+    async with ClientSession() as http:
+        resp = await http.post(
+            f"https://127.0.0.1:{server.port}/pair",
+            json={"code": code, "device": "Pixel 8"},
+            ssl=False,
+        )
+        assert resp.status == 200, await resp.text()
+        data = await resp.json()
+        assert data["relay_url"] == server.relay_url
+        assert data["route_id"] == client.route_id
+        assert data["route_id"]

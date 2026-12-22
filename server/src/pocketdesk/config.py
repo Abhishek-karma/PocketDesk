@@ -57,6 +57,7 @@ class Settings:
     screen_capture_cursor: bool = True
     log_level: str = "INFO"
     transport_profile: str = "lan"
+    relay_url: str = ""
 
     def __post_init__(self) -> None:
         if not 0 <= self.port <= 65535:  # 0 = ephemeral port for tests

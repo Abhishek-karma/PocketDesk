@@ -116,6 +116,8 @@ class ConnectionController extends Notifier<ConnectionState> {
         deviceName: deviceName,
         deviceId: result.deviceId,
         serverIdentityFingerprint: result.serverIdentityFingerprint,
+        relayUrl: result.relayUrl,
+        routeId: result.routeId,
       );
       await ref.read(secureStoreProvider).saveCredentials(credentials);
       if (_disposed) return;
