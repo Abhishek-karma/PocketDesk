@@ -15,6 +15,11 @@ from typing import Any, Final, cast
 
 from aiohttp import web
 
+from pocketdesk.auth.audit import AuditLog
+from pocketdesk.auth.devices import (
+    TRUST_TRUSTED_ATTENDED,
+    TRUST_TRUSTED_UNATTENDED,
+)
 from pocketdesk.auth.pairing import PairingManager
 from pocketdesk.auth.tls import (
     TLSMaterial,
@@ -49,6 +54,8 @@ class ServerSnapshot:
     allow_system_actions: bool
     paired: tuple[TokenRecord, ...]
     connected: tuple[ClientInfo, ...]
+    pairing_code: str = ""
+    approval_prompts: tuple[tuple[str, str], ...] = ()
 
 
 def _default_web_dir() -> Path:
@@ -117,6 +124,9 @@ class PocketDeskServer:
         self.tls: TLSMaterial | None = None
         self.tokens = TokenStore(settings.config_dir / "tokens.json", self.clock)
         self.pairing = PairingManager(settings, self.clock)
+        self.audit = AuditLog(settings.config_dir / "audit.log", self.clock)
+        self._pair_flow_id = ""
+        self.on_approval_required: Callable[[str, str], None] | None = None
         self._qr_image: Path | None = None
         self._qr_cleanup: threading.Timer | None = None
 
@@ -157,7 +167,9 @@ class PocketDeskServer:
             relay_route_id=lambda: (
                 self._relay_client.route_id if self._relay_client is not None else ""
             ),
+            audit=self.audit,
         )
+        self.ws_server.on_approval_required = self._handle_approval_required
         self.app = create_app(
             HttpContext(
                 self.pairing,
@@ -172,6 +184,7 @@ class PocketDeskServer:
                     if self._relay_client is not None
                     else ""
                 ),
+                audit=self.audit,
             )
         )
         # Access logs would contain the QR landing URL with the pairing code.
@@ -238,19 +251,97 @@ class PocketDeskServer:
         except OSError:
             LOGGER.debug("could not open the QR image", exc_info=True)
 
+    def _handle_approval_required(self, device: str, code: str) -> None:
+        if self.on_approval_required is not None:
+            try:
+                self.on_approval_required(device, code)
+            except Exception:
+                LOGGER.debug("approval notifier failed", exc_info=True)
+
     def snapshot(self) -> ServerSnapshot:
+        code = ""
+        if self._pair_flow_id:
+            code = self.pairing.flow_code(self._pair_flow_id) or ""
         return ServerSnapshot(
             paused=self.paused,
             allow_system_actions=self.allow_system_actions,
             paired=self.tokens.all(),
             connected=self.ws_server.client_snapshot(),
+            pairing_code=code,
+            approval_prompts=self.ws_server.pending_approvals(),
         )
+
+    def show_pairing_code(self) -> str:
+        """Create and show a fresh v2 pairing flow code for the PC UI."""
+        if self._pair_flow_id:
+            self.pairing.cancel_flow(self._pair_flow_id)
+        flow_id, code = self.pairing.create_flow("pair")
+        self._pair_flow_id = flow_id
+        return code
+
+    def set_device_unattended(self, device_id: str, enabled: bool) -> bool:
+        """Turn unattended access on or off for one device (PC UI only)."""
+        record = self.tokens.devices.get(device_id)
+        if record is None:
+            return False
+        if enabled:
+            target = TRUST_TRUSTED_UNATTENDED
+        elif record.trust == TRUST_TRUSTED_UNATTENDED:
+            target = TRUST_TRUSTED_ATTENDED
+        else:
+            target = record.trust
+        changed = self.tokens.devices.set_trust(device_id, target)
+        updated = self.tokens.devices.get(device_id)
+        if (
+            changed
+            and updated is not None
+            and (
+                updated.trust != record.trust
+                or updated.permissions != record.permissions
+            )
+        ):
+            self.audit.record(
+                "unattended_changed",
+                device_id=device_id,
+                device=record.name,
+                enabled=updated.trust == TRUST_TRUSTED_UNATTENDED,
+            )
+        return changed
+
+    def set_device_permission(
+        self, device_id: str, permission: str, enabled: bool
+    ) -> bool:
+        """Change one per-device permission (PC UI only)."""
+        if permission == "unattended":
+            return self.set_device_unattended(device_id, enabled)
+        record = self.tokens.devices.get(device_id)
+        if record is None:
+            return False
+        permissions = set(record.permissions)
+        if enabled:
+            permissions.add(permission)
+        else:
+            permissions.discard(permission)
+        updated = tuple(sorted(permissions))
+        if updated == record.permissions:
+            return True
+        self.tokens.devices.set_permissions(device_id, updated)
+        self.audit.record(
+            "permission_changed",
+            device_id=device_id,
+            device=record.name,
+            permissions=list(updated),
+        )
+        return True
 
     def set_notifier(self, callback: Callable[[str], None]) -> None:
         self.ws_server.on_first_connection = callback
 
     def set_file_notifier(self, callback: Callable[[str, int], None]) -> None:
         self.ws_server.on_file_received = callback
+
+    def set_approval_notifier(self, callback: Callable[[str, str], None]) -> None:
+        self.on_approval_required = callback
 
     async def pause(self) -> None:
         if self.paused:
@@ -340,10 +431,15 @@ class PocketDeskServer:
         self._schedule(self.ws_server.disconnect_digest(digest))
 
     def request_revoke(self, digest: str) -> None:
-        self.tokens.revoke_hash(digest)
+        record = self.tokens.devices.find(digest)
+        if self.tokens.revoke_hash(digest) and record is not None:
+            self.audit.record("revoked", device_id=record.device_id, device=record.name)
 
     def request_revoke_all(self) -> None:
+        count = len(self.tokens.devices.all())
         self.tokens.revoke_all()
+        if count:
+            self.audit.record("revoked_all", count=count)
 
     def request_stop(self) -> None:
         loop = self._loop

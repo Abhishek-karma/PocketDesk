@@ -99,5 +99,31 @@ unattended off closes a live session **4401** within 2 s. It does not cover
 the Windows lock screen or secure desktop on real hardware; that stays a
 manual check.
 
+## R7 PC UI, audit, revoke and Flutter flow tests
+
+`server/tests/test_r7_devices_ui.py` covers:
+
+- `AuditLog` JSON lines and secret-key filtering (no codes, tokens or typed
+  text).
+- Tray Devices helpers: trust label, last-seen format, permission actions and
+  the unattended confirmation gate (cancel does nothing, confirm calls the
+  action).
+- `ServerSnapshot` device records (key-only digest, trust state), pairing-code
+  creation and consumption, unattended and permission changes, and their audit
+  events.
+- Pairing code flow, pending-approval prompts in the snapshot, notifier
+  callback, approval grant and audit without codes.
+- Live revoke closes a v2 session **4401** in under 2 s, revoked id reconnect
+  fails, `Revoke all` closes sessions and clears the store; file upload writes
+  a `file_saved` audit event without file content.
+
+Mobile: `mobile/test/pairing_approval_flow_test.dart` drives `pair_request`
+with `pair_ok` over pinned TLS and checks that `pairV2` stores no bearer token.
+It also checks `DeskClient` pending `hello_ok`, `approve_request`, wrong-code
+`auth_failed` keeping credentials, `session_approved`, and `permission denied`
+errors. `mobile/test/approval_screen_test.dart` covers the approval-code
+screen. Manual release checks remaining: Windows tray visual check and a real
+phone pairing/approval run.
+
 ## Failure-case coverage index
 The security cases are enumerated in `SECURITY.md` §12 items 1–18 (with milestone tags): no-hello timeout, bad token, version mismatch, lockout, path traversal, bad key, oversized text frame, unknown binary type, oversized chunk → 4409, checksum mismatch, executable rejection, system gating, foreign IP, fingerprint mismatch, rate limits, panic, revocation, log hygiene.

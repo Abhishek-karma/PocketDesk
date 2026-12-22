@@ -124,7 +124,8 @@ class _HomeShellState extends ConsumerState<HomeShell> {
             ),
       body: Column(
         children: [
-          if (!_screenFullscreen && state.status != LinkStatus.connected)
+          if (!_screenFullscreen &&
+              (state.status != LinkStatus.connected || state.error != null))
             MaterialBanner(
               content: Text(
                 state.error ??

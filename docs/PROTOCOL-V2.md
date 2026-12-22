@@ -1,12 +1,15 @@
 # PocketDesk wire protocol — v2 draft
 
-Status: **R5 largely implemented; R7 pairing/approval backend in progress**.
+Status: **R5 implemented; R7 attended/unattended UX implemented on server,
+tray and Flutter**.
 Device keys, server identity keys, `challenge`/`hello_v2`, session grants,
 pending approval, replay/expiry handling and the idle-activity list are
-implemented. R7 adds `pair_request`/`pair_ok` and per-session approval flows
-on the server; Flutter and PC UI wiring come later. `docs/PROTOCOL.md` (v1)
-remains the source of truth for LAN v1 and is frozen for breaking changes.
-Update this file before code for any wire change, following `AGENTS.md`.
+implemented. R7 adds `pair_request`/`pair_ok`, per-session approval flows,
+the unattended session policy, the PC tray pairing/approval code display and
+Devices menu, and the Flutter `pair_request`/`approve_request` flow.
+`docs/PROTOCOL.md` (v1) remains the source of truth for LAN v1 and is frozen
+for breaking changes. Update this file before code for any wire change,
+following `AGENTS.md`.
 
 ## 1. Goals and compatibility
 
@@ -143,7 +146,10 @@ Relay -> both : PAIRED
    {"t":"hello_ok","v":2,"server":"MY-PC","os":"windows","caps":["mouse","keyboard","screen","media","files","system"],"session":{...},"permissions":[...],"clock":"..."}
    ```
    `caps` remains the server's usable capabilities. `permissions` is the
-   subset granted to this device. `session` is defined in §4.
+   subset granted to this device. `session` is defined in §4. Server status
+   (R7): v2 `hello_ok` carries additive `permissions` and, while approval is
+   pending, `pending: true`; both fields are omitted on v1 and when not
+   needed, so v1 golden output is unchanged.
 5. If the device is `attended_only`, or is `trusted_attended` on an internet
    profile, the server returns a session in `pending` state and the client
    must complete approval (§5) before any input, screen or file message is
@@ -350,7 +356,7 @@ the authenticated `device_id` after handshake (never the shared relay egress
 IP), lockout applies to that source key, and the per-PC global bucket counts
 only requests that pass the per-source layer.
 Repeated requests after lockout return `rate_limited` and the third closes the
-socket with **4413**. The per-flow `pair_request` store still belongs to R7.
+socket with **4413**.
 
 On success the PC records the device as `trusted_attended` when
 `remember=true`, otherwise `attended_only`. Unattended is **never** set by
@@ -359,8 +365,13 @@ On success the PC records the device as `trusted_attended` when
 Server status: `pair_request` is handled before authentication on the same
 WebSocket. Each flow has its own code from `PairingManager.create_flow`; the
 code is consumed atomically, uses the layered limits in §5.1, and creates a
-key-only device record (no legacy token). A PC UI or tray action creates and
-displays the pairing flow code; the code is never logged.
+key-only device record (no legacy token). A tray action (`Show pairing code`)
+creates a flow and the tray shows the code until it expires or is used; the
+code is never logged. The Flutter client sends `pair_request` over the pinned
+v2 WebSocket and stores the returned device id and server identity instead of
+a bearer token (old LAN servers without `pair_request` may use the v1 `/pair`
+fallback). Wrong codes count for every active pair flow, so concurrent flows
+burn after 5 wrong attempts.
 
 ### 5.2 Attended session approval
 
@@ -384,11 +395,14 @@ approval prompt:
 - Failure: `auth_failed`; repeated failures follow the existing lockout and
   close **4413** after abuse.
 - Server status: each pending session gets its own approval flow code. The
-  server creates it at `hello_ok` and notifies the PC-side callback
-  (`on_approval_required`); a PC UI/tray prompt is still pending. Until
-  approval, only `ping` and `approve_request` are accepted; other messages get
-  `error: not_approved`. Pending sessions include `attended_only` devices and
-  `trusted_attended` devices on internet profiles.
+  server creates it at `hello_ok`, sends `pending: true` in `hello_ok`, and
+  notifies the PC-side callback (`on_approval_required`). The tray shows the
+  device and code in its menu and sends a notification. The Flutter client
+  shows an approval-code screen and sends `approve_request`; a wrong code
+  keeps the pairing and shows an error, and `session_approved` opens the
+  normal controls. Until approval, only `ping` and `approve_request` are
+  accepted; other messages get `error: not_approved`. Pending sessions include
+  `attended_only` devices and `trusted_attended` devices on internet profiles.
 
 ### 5.3 Trust and permission admin (PC-local only)
 
@@ -403,6 +417,15 @@ Turning `unattended` off or revoking a device closes affected pending and live
 sessions immediately. Other permission changes take effect at the next message
 and stop the affected stream/transfer. Revocation has no network request/ack
 from the phone; the phone sees close **4401**.
+
+Server status (R7): the PC tray **Devices** submenu shows trust state, last
+seen time and per-device permission toggles, plus an **Unattended access**
+toggle that asks for confirmation before enabling or disabling. `Revoke all`
+and single-device revoke work for key-only v2 devices as well as legacy
+tokens; a live session closes **4401** in under 2 s. Local audit events
+(JSON lines in `audit.log`) record pairing, approval request/grant, permission
+and unattended changes, revoke/revoke-all, session start/end and file saved.
+Codes, tokens, keys and typed text are never written to the audit log.
 
 ## 6. Feature messages
 

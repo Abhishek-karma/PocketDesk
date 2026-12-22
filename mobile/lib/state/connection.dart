@@ -18,6 +18,8 @@ class ConnectionState {
     this.rttMs,
     this.error,
     this.serverName = '',
+    this.pendingApproval = false,
+    this.permissions = const [],
   });
 
   final LinkStatus status;
@@ -27,6 +29,8 @@ class ConnectionState {
   final int? rttMs;
   final String? error;
   final String serverName;
+  final bool pendingApproval;
+  final List<String> permissions;
 
   bool get hasCredentials => credentials != null;
 
@@ -38,6 +42,8 @@ class ConnectionState {
     Object? rttMs = _unset,
     Object? error = _unset,
     String? serverName,
+    bool? pendingApproval,
+    List<String>? permissions,
   }) =>
       ConnectionState(
         status: status ?? this.status,
@@ -49,6 +55,8 @@ class ConnectionState {
         rttMs: identical(rttMs, _unset) ? this.rttMs : rttMs as int?,
         error: identical(error, _unset) ? this.error : error as String?,
         serverName: serverName ?? this.serverName,
+        pendingApproval: pendingApproval ?? this.pendingApproval,
+        permissions: permissions ?? this.permissions,
       );
 }
 
@@ -102,12 +110,30 @@ class ConnectionController extends Notifier<ConnectionState> {
     );
     try {
       final publicKey = await ref.read(deviceKeyProvider).publicKeyBase64();
-      final result = await PairingService.pair(
-        endpoint: endpoint,
-        code: code,
-        device: deviceName,
-        publicKey: publicKey,
-      );
+      PairingResult result;
+      try {
+        result = await PairingService.pairV2(
+          endpoint: endpoint,
+          code: code,
+          device: deviceName,
+          deviceKey: publicKey,
+        );
+      } on PairingException catch (error) {
+        // Old LAN servers do not know pair_request; allow the v1 HTTP path
+        // only for a server that has no v2 pairing support.
+        if (error.code == 'unknown_type' ||
+            error.code == 'unsupported' ||
+            error.code == 'closed') {
+          result = await PairingService.pair(
+            endpoint: endpoint,
+            code: code,
+            device: deviceName,
+            publicKey: publicKey,
+          );
+        } else {
+          rethrow;
+        }
+      }
       final credentials = DeviceCredentials(
         host: endpoint.host,
         port: endpoint.port,
@@ -118,6 +144,7 @@ class ConnectionController extends Notifier<ConnectionState> {
         serverIdentityFingerprint: result.serverIdentityFingerprint,
         relayUrl: result.relayUrl,
         routeId: result.routeId,
+        trust: result.trust,
       );
       await ref.read(secureStoreProvider).saveCredentials(credentials);
       if (_disposed) return;
@@ -170,9 +197,23 @@ class ConnectionController extends Notifier<ConnectionState> {
         if (_disposed || !identical(_client, client)) return;
         state = state.copyWith(rttMs: rtt);
       },
+      onPermissions: (permissions) {
+        if (_disposed || !identical(_client, client)) return;
+        state = state.copyWith(permissions: permissions);
+      },
+      onPending: (pending) {
+        if (_disposed || !identical(_client, client)) return;
+        if (pending) {
+          state = state.copyWith(pendingApproval: true, error: null);
+        } else {
+          state = state.copyWith(pendingApproval: false, error: null);
+        }
+      },
       onError: (message) {
         if (_disposed || !identical(_client, client)) return;
-        state = state.copyWith(error: message);
+        final readable =
+            message == 'permission denied' ? 'Permission denied by the PC' : message;
+        state = state.copyWith(error: readable);
       },
       onAuthFailed: (message) {
         if (_disposed || !identical(_client, client)) return;
@@ -195,8 +236,24 @@ class ConnectionController extends Notifier<ConnectionState> {
       rttMs: null,
       error: null,
       serverName: credentials.serverName,
+      pendingApproval: false,
+      permissions: const [],
     );
     await client.connect();
+  }
+
+  Future<void> approve(String code) async {
+    final client = _client;
+    if (client == null) return;
+    final trimmed = code.trim();
+    if (!RegExp(r'^\d{6}$').hasMatch(trimmed)) {
+      state = state.copyWith(error: 'Enter the 6-digit approval code');
+      return;
+    }
+    state = state.copyWith(error: null);
+    if (!client.approve(trimmed)) {
+      state = state.copyWith(error: 'Not connected');
+    }
   }
 
   Future<void> _dropCredentials(String message) async {

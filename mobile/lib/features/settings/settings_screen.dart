@@ -134,6 +134,14 @@ class SettingsScreen extends ConsumerWidget {
               ),
             ),
             ListTile(
+              title: const Text('Trust on this PC'),
+              subtitle: Text(
+                credentials.trust.isEmpty
+                    ? 'Unknown'
+                    : credentials.trust.replaceAll('_', ' '),
+              ),
+            ),
+            ListTile(
               title: const Text('Latency'),
               subtitle: Text(
                 connection.rttMs == null ? '—' : '${connection.rttMs} ms',

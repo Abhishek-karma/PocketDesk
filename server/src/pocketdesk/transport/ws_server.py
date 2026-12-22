@@ -74,6 +74,7 @@ from pocketdesk.transport.session import (
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from pocketdesk.auth.audit import AuditLog
     from pocketdesk.auth.pairing import PairingManager
     from pocketdesk.config import Settings
     from pocketdesk.input.base import Injectors
@@ -174,6 +175,7 @@ class WebSocketServer:
         server_identity: ServerIdentity | None = None,
         pairing: PairingManager | None = None,
         relay_route_id: Callable[[], str] | None = None,
+        audit: AuditLog | None = None,
     ) -> None:
         self.settings = settings
         self.tokens = tokens
@@ -195,6 +197,7 @@ class WebSocketServer:
         self.server_identity = server_identity
         self.pairing = pairing
         self.relay_route_id = relay_route_id
+        self.audit = audit
         self.on_approval_required: Callable[[str, str], None] | None = None
         self.paused = False
         self.on_first_connection: Callable[[str], None] | None = None
@@ -206,7 +209,7 @@ class WebSocketServer:
         self._screen = ScreenHandler(
             settings, screen_source, injectors.mouse, self._set_streaming
         )
-        self._files = FileHandler(self._notify_file)
+        self._files = FileHandler(self._notify_file, self._on_file_saved)
         self._input = InputHandler(
             injectors,
             lambda: self.capabilities,
@@ -364,6 +367,32 @@ class WebSocketServer:
 
     def _set_presenting(self, session: Session, value: bool) -> None:
         self._registry.set_presenting(session, value)
+
+    def _audit(self, event: str, **fields: object) -> None:
+        if self.audit is not None:
+            self.audit.record(event, **fields)
+
+    def _on_file_saved(self, session: Session, name: str, size: int) -> None:
+        self._audit(
+            "file_saved",
+            device_id=session.device_id,
+            device=session.device,
+            file=name,
+            size=size,
+        )
+
+    def pending_approvals(self) -> tuple[tuple[str, str], ...]:
+        """Return ``(device, code)`` for live pending sessions (PC UI use)."""
+        if self.pairing is None:
+            return ()
+        results: list[tuple[str, str]] = []
+        for session in self._registry.sessions():
+            if not session.pending_approval or not session.approval_flow:
+                continue
+            code = self.pairing.flow_code(session.approval_flow)
+            if code is not None:
+                results.append((session.device, code))
+        return tuple(results)
 
     def _notify_file(self, name: str, size: int) -> None:
         if self.on_file_received is not None:
@@ -573,6 +602,12 @@ class WebSocketServer:
             await self._input.cleanup(session)
             if session.approval_flow and self.pairing is not None:
                 self.pairing.cancel_flow(session.approval_flow)
+            if session.authenticated:
+                self._audit(
+                    "session_end",
+                    device_id=session.device_id,
+                    device=session.device,
+                )
             self._arbiter.release(session)
 
         return ws
@@ -621,6 +656,13 @@ class WebSocketServer:
             message.device,
             message.device_key,
             trust=trust,
+        )
+        self._audit(
+            "pairing",
+            device_id=record.device_id,
+            device=record.name,
+            trust=record.trust,
+            transport=self._transport_profile(),
         )
         await ws.send_str(
             encode_message(
@@ -721,6 +763,11 @@ class WebSocketServer:
                 return None
 
         self._used_nonces.add(hello.nonce)
+        permissions = LEGACY_PERMISSIONS if legacy else record.permissions
+        internet = self._transport_profile() == "internet"
+        pending = record.trust == TRUST_ATTENDED_ONLY or (
+            record.trust == TRUST_TRUSTED_ATTENDED and internet
+        )
         await ws.send_str(
             encode_message(
                 HelloOk(
@@ -740,17 +787,15 @@ class WebSocketServer:
                         if self.server_identity is not None
                         else None
                     ),
+                    pending=True if pending else None,
+                    permissions=list(permissions),
                 )
             )
         )
         session.device_id = record.device_id
-        permissions = LEGACY_PERMISSIONS if legacy else record.permissions
         session.permissions = frozenset(permissions)
-        internet = self._transport_profile() == "internet"
         session.unattended = not legacy and record.trust == TRUST_TRUSTED_UNATTENDED
-        session.pending_approval = record.trust == TRUST_ATTENDED_ONLY or (
-            record.trust == TRUST_TRUSTED_ATTENDED and internet
-        )
+        session.pending_approval = pending
         import secrets
 
         now = self.clock.now()
@@ -766,12 +811,25 @@ class WebSocketServer:
         digest = record.token_hash or record.device_id
         self._registry.register(session, record.name, digest)
         self._arbiter.register(session)
+        self._audit(
+            "session_start",
+            device_id=record.device_id,
+            device=record.name,
+            transport=self._transport_profile(),
+            pending=session.pending_approval,
+            unattended=session.unattended,
+        )
         if session.pending_approval:
             if self.pairing is not None:
                 flow_id, code = self.pairing.create_flow(
                     "approve", device_id=record.device_id
                 )
                 session.approval_flow = flow_id
+                self._audit(
+                    "approval_requested",
+                    device_id=record.device_id,
+                    device=record.name,
+                )
                 if self.on_approval_required is not None:
                     try:
                         self.on_approval_required(record.name, code)
@@ -833,6 +891,12 @@ class WebSocketServer:
         session.idle_timeout_s = self.idle_timeout
         self._registry.register(session, record.device, record.hash)
         self._arbiter.register(session)
+        self._audit(
+            "session_start",
+            device_id=record.device_id,
+            device=record.device,
+            transport="lan",
+        )
         LOGGER.info("client connected device=%s ip=%s", record.device, session.peer)
         if first_use and self.on_first_connection is not None:
             try:
@@ -883,6 +947,11 @@ class WebSocketServer:
                     cancel()
                 session.approval_handle = None
             session.pending_approval = False
+            self._audit(
+                "approval_granted",
+                device_id=session.device_id,
+                device=session.device,
+            )
             # Idle time starts when the session becomes active.
             self._registry.touch(session)
             await session.ws.send_str(

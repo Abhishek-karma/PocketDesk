@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import ctypes
 import logging
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -19,6 +21,22 @@ PAIRED_COLOR = "#22c55e"
 CONNECTED_COLOR = "#f59e0b"
 STREAMING_COLOR = "#3b82f6"
 
+DEVICE_PERMISSIONS = (
+    "input.pointer",
+    "input.keyboard",
+    "input.media",
+    "input.system",
+    "screen.view",
+    "files.upload",
+    "files.download",
+    "unattended",
+)
+TRUST_LABELS = {
+    "attended_only": "attended only",
+    "trusted_attended": "trusted (attended)",
+    "trusted_unattended": "unattended",
+}
+
 
 @dataclass(frozen=True)
 class TrayState:
@@ -29,10 +47,13 @@ class TrayState:
 @dataclass(frozen=True)
 class TrayActions:
     show_qr: Callable[[], None]
+    show_pair_code: Callable[[], object]
     disconnect: Callable[[str], None]
     revoke: Callable[[str], None]
     revoke_all: Callable[[], None]
     set_allow_system: Callable[[bool], None]
+    set_unattended: Callable[[str, bool], object]
+    set_permission: Callable[[str, str, bool], object]
     pause: Callable[[], None]
     resume: Callable[[], None]
     panic: Callable[[], None]
@@ -46,6 +67,45 @@ def _format_size(size: int) -> str:
             return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
         value /= 1024
     return f"{value:.1f} GB"
+
+
+def trust_label(trust: str) -> str:
+    return TRUST_LABELS.get(trust, trust or "unknown")
+
+
+def format_last_seen(last_seen: float) -> str:
+    if last_seen <= 0:
+        return "never"
+    return time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(last_seen))
+
+
+def unattended_prompt(device: str, enabled: bool) -> str:
+    if enabled:
+        return (
+            f"Enable unattended access for {device}?\n\n"
+            "This device can then connect and control this PC without a person "
+            "at the PC. Turn it off or revoke the device if the phone is lost."
+        )
+    return (
+        f"Turn off unattended access for {device}?\n\n"
+        "Live sessions for this device will be closed."
+    )
+
+
+def _confirm_windows(text: str) -> bool:
+    if sys.platform != "win32":
+        return False
+    try:
+        result = ctypes.windll.user32.MessageBoxW(
+            None,
+            text,
+            "PocketDesk",
+            0x134,  # Yes/No + warning, default No
+        )
+        return bool(result == 6)  # IDYES
+    except Exception:
+        LOGGER.debug("confirmation dialog failed", exc_info=True)
+        return False
 
 
 def tray_state(snapshot: ServerSnapshot) -> TrayState:
@@ -75,11 +135,13 @@ class Tray:
         actions: TrayActions,
         hotkey: str,
         poll_seconds: float = 0.5,
+        confirm: Callable[[str], bool] | None = None,
     ) -> None:
         self._snapshot = snapshot
         self._actions = actions
         self._hotkey = hotkey
         self._poll_seconds = poll_seconds
+        self._confirm = confirm or _confirm_windows
         self._icon: Any = None
         self._running = False
         self._thread: threading.Thread | None = None
@@ -146,6 +208,18 @@ class Tray:
         except Exception:
             LOGGER.debug("file notification failed", exc_info=True)
 
+    def notify_approval(self, device: str, code: str) -> None:
+        """Show the pending session approval code on the PC."""
+        if self._icon is None:
+            return
+        try:
+            self._icon.notify(
+                f"Approval code for {device}: {code} (expires soon)",
+                "PocketDesk",
+            )
+        except Exception:
+            LOGGER.debug("approval notification failed", exc_info=True)
+
     def _run(self) -> None:
         try:
             self._icon.run()
@@ -175,40 +249,124 @@ class Tray:
         draw.ellipse((8, 8, 56, 56), fill=color)
         return image
 
+    def _toggle_unattended(self, digest: str, enabled: bool, device: str) -> None:
+        if not self._confirm(unattended_prompt(device, enabled)):
+            return
+        self._actions.set_unattended(digest, enabled)
+
+    def _permission_action(
+        self, digest: str, permission: str, device: str
+    ) -> Callable[..., None]:
+        def run(_icon: Any = None, _item: Any = None) -> None:
+            try:
+                snapshot = self._snapshot()
+                record = next(
+                    (item for item in snapshot.paired if item.hash == digest), None
+                )
+                if record is None:
+                    return
+                enabled = permission not in record.permissions
+                if permission == "unattended":
+                    self._toggle_unattended(digest, enabled, device)
+                else:
+                    self._actions.set_permission(digest, permission, enabled)
+            except Exception:
+                LOGGER.exception("tray permission action failed")
+
+        return run
+
     def _menu(self, snapshot: ServerSnapshot) -> Any:
         import pystray
 
-        pairs = {record.hash: record.device for record in snapshot.paired}
         connected = list(snapshot.connected)
         items: list[Any] = [
             pystray.MenuItem("Show pairing QR", self._wrap(self._actions.show_qr)),
         ]
+        if snapshot.pairing_code:
+            items.append(
+                pystray.MenuItem(
+                    f"Pairing code: {snapshot.pairing_code} (enter on phone)",
+                    None,
+                    enabled=False,
+                )
+            )
+        else:
+            items.append(
+                pystray.MenuItem(
+                    "Show pairing code",
+                    self._wrap(self._actions.show_pair_code),
+                )
+            )
+        for device, code in snapshot.approval_prompts:
+            items.append(
+                pystray.MenuItem(
+                    f"Approval code for {device}: {code}", None, enabled=False
+                )
+            )
 
+        connected_by_digest = {client.digest: client for client in connected}
+        paired_digests = {record.hash for record in snapshot.paired}
         device_items: list[Any] = []
-        for client in connected:
-            if client.streaming:
-                suffix = " (sharing)"
+        for record in snapshot.paired:
+            client = connected_by_digest.get(record.hash)
+            if client is not None:
+                status = "connected"
+                if client.streaming:
+                    status = "connected, sharing screen"
             else:
-                suffix = " (connected)"
-            device_items.append(
+                status = trust_label(record.trust)
+            submenu: list[Any] = [
+                pystray.MenuItem(trust_label(record.trust), None, enabled=False),
                 pystray.MenuItem(
-                    f"Disconnect {client.device}{suffix}",
-                    self._wrap(self._actions.disconnect, client.digest),
+                    f"Last seen: {format_last_seen(record.last_seen)}",
+                    None,
+                    enabled=False,
+                ),
+                pystray.Menu.SEPARATOR,
+            ]
+            for permission in DEVICE_PERMISSIONS:
+                submenu.append(
+                    pystray.MenuItem(
+                        permission,
+                        self._permission_action(record.hash, permission, record.device),
+                        checked=lambda _item, p=permission, r=record: (
+                            p in r.permissions
+                        ),
+                    )
+                )
+            submenu.append(pystray.Menu.SEPARATOR)
+            if client is not None:
+                submenu.append(
+                    pystray.MenuItem(
+                        "Disconnect",
+                        self._wrap(self._actions.disconnect, client.digest),
+                    )
+                )
+            submenu.append(
+                pystray.MenuItem(
+                    "Revoke",
+                    self._wrap(self._actions.revoke, record.hash),
                 )
             )
             device_items.append(
-                pystray.MenuItem(
-                    f"Revoke {client.device}",
-                    self._wrap(self._actions.revoke, client.digest),
-                )
+                pystray.MenuItem(f"{record.device} ({status})", pystray.Menu(*submenu))
             )
-        for digest, device in pairs.items():
-            if any(client.digest == digest for client in connected):
+        for client in connected:
+            if client.digest in paired_digests:
                 continue
             device_items.append(
                 pystray.MenuItem(
-                    f"Revoke {device}",
-                    self._wrap(self._actions.revoke, digest),
+                    f"{client.device} (connected)",
+                    pystray.Menu(
+                        pystray.MenuItem(
+                            "Disconnect",
+                            self._wrap(self._actions.disconnect, client.digest),
+                        ),
+                        pystray.MenuItem(
+                            "Revoke",
+                            self._wrap(self._actions.revoke, client.digest),
+                        ),
+                    ),
                 )
             )
         if not device_items:
@@ -252,7 +410,7 @@ class Tray:
             LOGGER.exception("tray system toggle failed")
 
     @staticmethod
-    def _wrap(action: Callable[..., None], *args: object) -> Callable[..., None]:
+    def _wrap(action: Callable[..., object], *args: object) -> Callable[..., None]:
         def run(_icon: Any = None, _item: Any = None) -> None:
             try:
                 action(*args)

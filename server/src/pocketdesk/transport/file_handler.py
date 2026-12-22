@@ -29,8 +29,13 @@ LOGGER = logging.getLogger("pocketdesk.transport.ws")
 class FileHandler:
     """Handles file_begin/end/cancel and binary chunks for one session."""
 
-    def __init__(self, notify_received: Callable[[str, int], None]) -> None:
+    def __init__(
+        self,
+        notify_received: Callable[[str, int], None],
+        on_saved: Callable[[Session, str, int], None] | None = None,
+    ) -> None:
         self._notify_received = notify_received
+        self._on_saved = on_saved
 
     async def begin(self, session: Session, message: FileBegin) -> None:
         try:
@@ -56,6 +61,8 @@ class FileHandler:
             return
         state.last_progress.pop(message.id, None)
         await session.ws.send_str(encode_message(FileOk(id=message.id, size=size)))
+        if self._on_saved is not None:
+            self._on_saved(session, name, size)
         self._notify_received(name, size)
 
     async def cancel(self, session: Session, message: FileCancel) -> None:

@@ -75,6 +75,7 @@ class DeviceCredentials {
     this.serverIdentityFingerprint = '',
     this.relayUrl = '',
     this.routeId = '',
+    this.trust = '',
   });
 
   final String host;
@@ -87,6 +88,12 @@ class DeviceCredentials {
   final String serverIdentityFingerprint;
   final String relayUrl;
   final String routeId;
+  final String trust;
+
+  bool get isKeyPaired =>
+      deviceId.isNotEmpty &&
+      serverIdentityFingerprint.isNotEmpty &&
+      token.isEmpty;
 
   ServerEndpoint get endpoint =>
       ServerEndpoint(host: host, port: port, fingerprint: fingerprint);
@@ -102,6 +109,7 @@ class DeviceCredentials {
         'server_identity_fp': serverIdentityFingerprint,
         'relay_url': relayUrl,
         'route_id': routeId,
+        'trust': trust,
       };
 
   static DeviceCredentials? fromJsonString(String? raw) {
@@ -118,6 +126,7 @@ class DeviceCredentials {
       final serverIdentityFingerprint = map['server_identity_fp'];
       final relayUrl = map['relay_url'];
       final routeId = map['route_id'];
+      final trust = map['trust'];
       if (host is! String ||
           port is! int ||
           fingerprint is! String ||
@@ -138,6 +147,7 @@ class DeviceCredentials {
             : '',
         relayUrl: relayUrl is String ? relayUrl : '',
         routeId: routeId is String ? routeId : '',
+        trust: trust is String ? trust : '',
       );
     } on FormatException {
       return null;
@@ -150,6 +160,7 @@ class DeviceCredentials {
     String? serverIdentityFingerprint,
     String? relayUrl,
     String? routeId,
+    String? trust,
   }) =>
       DeviceCredentials(
         host: host,
@@ -163,6 +174,7 @@ class DeviceCredentials {
             serverIdentityFingerprint ?? this.serverIdentityFingerprint,
         relayUrl: relayUrl ?? this.relayUrl,
         routeId: routeId ?? this.routeId,
+        trust: trust ?? this.trust,
       );
 }
 

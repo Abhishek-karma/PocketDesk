@@ -122,6 +122,10 @@ class SessionRegistry:
         with self._lock:
             return tuple(self._sessions)
 
+    def sessions(self) -> tuple[Session, ...]:
+        with self._lock:
+            return tuple(self._sessions.values())
+
     def sockets_for(self, digest: str) -> tuple[web.WebSocketResponse, ...]:
         with self._lock:
             return tuple(self._connections.get(digest, ()))

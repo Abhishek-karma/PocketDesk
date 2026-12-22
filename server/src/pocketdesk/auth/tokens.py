@@ -21,17 +21,20 @@ class TokenRecord:
     first_used: bool = False
     device_id: str = ""
     permissions: tuple[str, ...] = ()
+    trust: str = "trusted_attended"
 
 
 def _view(record: DeviceRecord) -> TokenRecord:
     return TokenRecord(
-        hash=record.token_hash or "",
+        # Key-only v2 devices use the device id as their live-session digest.
+        hash=record.token_hash or record.device_id,
         device=record.name,
         created=record.created,
         last_seen=record.last_seen,
         first_used=record.first_used,
         device_id=record.device_id,
         permissions=record.permissions,
+        trust=record.trust,
     )
 
 

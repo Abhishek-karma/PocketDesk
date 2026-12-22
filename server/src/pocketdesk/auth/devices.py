@@ -363,10 +363,21 @@ class DeviceStore:
             self._notify_revoke(record)
             return True
 
+    def find(self, digest: str) -> DeviceRecord | None:
+        """Find a device by device id (key-only digest) or token hash."""
+        with self._lock:
+            record = self._devices.get(digest)
+            if record is not None:
+                return record
+            device_id = self._by_token_hash.get(digest)
+            return self._devices.get(device_id) if device_id is not None else None
+
     def revoke_hash(self, digest: str) -> bool:
-        """Revoke the legacy device that owns this token hash."""
+        """Revoke the device that owns this token hash or device id digest."""
         with self._lock:
             device_id = self._by_token_hash.get(digest)
+            if device_id is None:
+                device_id = digest if digest in self._devices else None
             if device_id is None:
                 return False
             return self.revoke(device_id)

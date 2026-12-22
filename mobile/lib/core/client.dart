@@ -23,6 +23,8 @@ class DeskClient {
     required this.onError,
     required this.onAuthFailed,
     required this.onFatal,
+    this.onPending,
+    this.onPermissions,
   });
 
   final DeviceCredentials credentials;
@@ -34,6 +36,8 @@ class DeskClient {
   final void Function(String message) onError;
   final void Function(String message) onAuthFailed;
   final void Function(String message) onFatal;
+  final void Function(bool pending)? onPending;
+  final void Function(List<String> permissions)? onPermissions;
 
   final StreamController<ScreenInfo> _screenInfos =
       StreamController<ScreenInfo>.broadcast();
@@ -58,6 +62,7 @@ class DeskClient {
   Timer? _reconnectTimer;
   Timer? _handshakeTimer;
   bool _ready = false;
+  bool _pendingApproval = false;
   bool _manualClose = false;
   bool _disposed = false;
   bool _relayFailed = false;
@@ -126,36 +131,18 @@ class DeskClient {
         onDone: _onDone,
         cancelOnError: false,
       );
-      if (credentials.deviceId.isNotEmpty &&
+      final usesV2 = credentials.deviceId.isNotEmpty &&
           credentials.serverIdentityFingerprint.isNotEmpty &&
-          deviceKey != null) {
-        final nonce = DateTime.now().microsecondsSinceEpoch.toString();
-        final timestamp = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-        final signature = await deviceKey!.signBase64(
-          '${credentials.deviceId}:$nonce:${credentials.serverIdentityFingerprint}',
-        );
+          deviceKey != null;
+      if (!usesV2) {
         _sendRaw({
-          't': 'hello_v2',
-          'v': 2,
-          'device_id': credentials.deviceId,
-          'nonce': nonce,
-          'signature': signature,
-          'timestamp': timestamp,
+          't': 'hello',
+          'v': 1,
+          'token': credentials.token,
+          'device': credentials.deviceName,
         });
-      } else {
-        if (credentials.deviceId.isNotEmpty &&
-            credentials.serverIdentityFingerprint.isNotEmpty &&
-            deviceKey != null) {
-          // Wait for the server challenge before sending hello_v2.
-        } else {
-          _sendRaw({
-            't': 'hello',
-            'v': 1,
-            'token': credentials.token,
-            'device': credentials.deviceName,
-          });
-        }
       }
+      // v2 clients wait for the challenge, then send hello_v2 with its nonce.
       _handshakeTimer = Timer(const Duration(seconds: 8), () {
         if (!_ready) _socket?.close();
       });
@@ -229,10 +216,26 @@ class DeskClient {
       _ready = true;
       _handshakeTimer?.cancel();
       _attempt = 0;
+      final pending = message['pending'] == true;
+      _pendingApproval = pending;
+      final permissions = message['permissions'] is List
+          ? (message['permissions'] as List).whereType<String>().toList()
+          : <String>[];
       final caps = _caps(message['caps']);
       onHello(message['server'] is String ? message['server'] as String : '', caps);
+      onPermissions?.call(permissions);
+      onPending?.call(pending);
       onStatus(LinkStatus.connected);
       _startPing();
+    } else if (type == 'session_approved') {
+      _pendingApproval = false;
+      onPending?.call(false);
+    } else if (type == 'permissions') {
+      if (message['permissions'] is List) {
+        onPermissions?.call(
+          (message['permissions'] as List).whereType<String>().toList(),
+        );
+      }
     } else if (type == 'pong') {
       final n = message['n'];
       if (n is int) onRtt(DateTime.now().millisecondsSinceEpoch - n);
@@ -250,20 +253,32 @@ class DeskClient {
         return;
       }
       _serverErrors.add(message);
+      final text = message['msg'] is String
+          ? message['msg'] as String
+          : code;
+      if (_pendingApproval &&
+          (code == 'auth_failed' ||
+              code == 'rate_limited' ||
+              code == 'not_approved')) {
+        // Wrong approval code or lockout: keep the pending session and
+        // do not drop the paired device credentials.
+        onError(text);
+        return;
+      }
       if (code == 'auth_failed' || code == 'unsupported') {
         _manualClose = true;
-        final text = message['msg'] is String
+        final reason = message['msg'] is String
             ? message['msg'] as String
             : 'Connection rejected';
         if (code == 'auth_failed') {
-          onAuthFailed(text);
+          onAuthFailed(reason);
         } else {
-          onFatal(text);
+          onFatal(reason);
         }
         _socket?.close();
         return;
       }
-      onError(message['msg'] is String ? message['msg'] as String : code);
+      onError(text);
     }
   }
 
@@ -292,6 +307,7 @@ class DeskClient {
   void _onDone() {
     final closeCode = _socket?.closeCode;
     _ready = false;
+    _pendingApproval = false;
     _handshakeTimer?.cancel();
     _stopPing();
     _subscription = null;
@@ -349,6 +365,12 @@ class DeskClient {
   bool send(Map<String, dynamic> message) {
     if (!_ready || _channel == null) return false;
     _channel!.sink.add(jsonEncode(message));
+    return true;
+  }
+
+  bool approve(String code) {
+    if (!_ready || _channel == null) return false;
+    _channel!.sink.add(jsonEncode({'t': 'approve_request', 'code': code}));
     return true;
   }
 

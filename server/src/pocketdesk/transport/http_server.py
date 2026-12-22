@@ -8,6 +8,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from aiohttp import web
 
@@ -21,6 +22,9 @@ from pocketdesk.transport.ws_server import (
     reset_transport_profile,
     set_transport_profile,
 )
+
+if TYPE_CHECKING:
+    from pocketdesk.auth.audit import AuditLog
 
 LOGGER = logging.getLogger("pocketdesk.transport.http")
 Handler = Callable[[web.Request], Awaitable[web.StreamResponse]]
@@ -36,6 +40,7 @@ class HttpContext:
     server_identity: ServerIdentity
     relay_url: str = ""
     relay_route_id: Callable[[], str] | None = None
+    audit: AuditLog | None = None
 
 
 def _error_response(status: int, code: str, msg: str) -> web.Response:
@@ -121,6 +126,14 @@ def create_app(ctx: HttpContext) -> web.Application:
                 route_id = ctx.relay_route_id() or ""
             except Exception:  # noqa: BLE001
                 route_id = ""
+        if ctx.audit is not None:
+            ctx.audit.record(
+                "pairing",
+                device_id=record.device_id if record is not None else "",
+                device=device,
+                trust="trusted_attended",
+                transport="lan",
+            )
         LOGGER.info("device paired device=%s ip=%s", device, peer)
         return web.json_response(
             {

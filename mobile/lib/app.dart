@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'core/models.dart';
+import 'features/connect/approval_screen.dart';
 import 'features/connect/connect_screen.dart';
 import 'features/home/home_shell.dart';
 import 'state/connection.dart';
@@ -49,6 +50,13 @@ class RootGate extends ConsumerWidget {
       );
     }
     if (state.credentials == null) return const ConnectScreen();
+    if (state.pendingApproval) {
+      return ApprovalScreen(
+        onApprove: (code) => ref.read(connectionProvider.notifier).approve(code),
+        error: state.error,
+        serverName: state.serverName,
+      );
+    }
     return const HomeShell();
   }
 }

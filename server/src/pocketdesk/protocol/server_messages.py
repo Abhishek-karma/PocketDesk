@@ -39,6 +39,9 @@ class HelloOk(_Model):
     caps: list[str]
     server_key: str | None = None
     fingerprint: str | None = None
+    # v2 only; omitted for v1 and for active sessions (keeps v1 golden output).
+    pending: bool | None = None
+    permissions: list[str] | None = None
 
 
 class Pong(_Model):

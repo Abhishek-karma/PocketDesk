@@ -212,10 +212,13 @@ async def run(
         LOGGER.info("relay listening on port %d", relay_port)
     actions = TrayActions(
         show_qr=server.display_qr,
+        show_pair_code=server.show_pairing_code,
         disconnect=server.request_disconnect,
         revoke=server.request_revoke,
         revoke_all=server.request_revoke_all,
         set_allow_system=server.request_set_allow_system_actions,
+        set_unattended=server.set_device_unattended,
+        set_permission=server.set_device_permission,
         pause=server.request_pause,
         resume=server.request_resume,
         panic=server.request_panic,
@@ -228,6 +231,7 @@ async def run(
         tray = Tray(server.snapshot, actions, settings.panic_hotkey)
         server.set_notifier(tray.notify)
         server.set_file_notifier(tray.notify_file)
+        server.set_approval_notifier(tray.notify_approval)
         tray.start()
         try:
             hotkey = PynputHotkeyListener(settings.panic_hotkey, server.request_panic)
