@@ -65,3 +65,36 @@ Manager shows the latter.
   of LAN RTT; the protocol's ping reflects the full client/server path.
 - Input-to-cursor latency needs a physical mouse/cursor measurement and is left
   to the release checklist so the test suite never moves the real pointer.
+
+## R11 local measurements (2026-12-22)
+
+R11 started after R10 completion. These are local measurements only. They use
+the Linux dev VM and in-process servers unless noted. They are not a Windows,
+Wi-Fi or physical-phone benchmark.
+
+### Available measurements
+
+| Metric | Measured value | Method / host | Limitation |
+|---|---|---|---|
+| Idle CPU | 0.8% of one logical core (~0.07% of PC) | M7 localhost packaged Windows server | Older M7 number; not rerun for v2 |
+| RTT average / p95 | 1.31 ms / 2.13 ms | 20 localhost WebSocket ping/pong | No Wi-Fi or relay measurement |
+| Stream rate | 11.9 fps at 0.5 scale, quality 60 | M7 10-second screen stream | Not full 1080p; static desktop CPU not measured |
+| Streaming CPU | 48.6% of one logical core (~4.1% of PC) | M7 packaged server | JPEG encode on one core |
+| 50 MB upload | 0.41 s, 120.9 MB/s | M7 localhost TLS upload | LAN only |
+| Upload CPU | 60.0% of one logical core (~5.0% of PC) | M7 packaged server | LAN only |
+| 500 MB relay upload | 511 s, SHA-256 verified | R10 in-process relay test, paced at about 1 MB/s | Test-paced, not throughput; CPU not measured |
+| Peak RSS, 500 MB relay upload | about 106 MiB | R10 in-process relay test | No 30-minute stream soak |
+| Relay functional checks | 4 passed in `test_relay_exit.py` | In-process relay, v2 device-key session | No hosted two-network or physical phone |
+
+### Not measured
+
+- Relay RTT, screen start latency, touchpad rate, and relay throughput on a real network.
+- CPU for the 500 MB relay upload (skipped by owner decision on 2026-12-22).
+- 30-minute stream soak and 8-hour unattended soak.
+- Android physical-device QA and Windows 10/11 clean-machine install/uninstall.
+- Threat-model review sign-off.
+
+### Waivers recorded
+
+- R10 hosted physical-device check: skipped by owner decision on 2026-12-22.
+- R10 local 500 MB/CPU rerun: skipped by owner decision on 2026-12-22.

@@ -79,7 +79,7 @@ Relay/TLS is the only internet path for v2.0. Direct connection is optional and 
 **Exit:** 500 MB upload over relay is hash-verified with bounded memory and CPU target; quota tests pass. **Status:** R10 is marked complete on 2026-12-22. The local 500 MB relay upload passed SHA-256 verification on 2026-12-22 with stable process memory (about 106 MiB RSS). The hosted physical-device check and the local 500 MB/CPU rerun were skipped by owner decision on 2026-12-22 and are recorded as waived for R10 completion. Resume design and PC -> phone remain out of scope for the MVP.
 
 ## Milestone R11 — Performance, soak and release gates
-- [ ] Update `docs/PERF.md` with LAN and internet relay measurements (and direct only if R8 is adopted) for the target table in `ARCHITECTURE-REMOTE.md` §8.
+- [x] Update `docs/PERF.md` with LAN and internet relay measurements (and direct only if R8 is adopted) for the target table in `ARCHITECTURE-REMOTE.md` §8. Done on 2026-12-22 with available local measurements; physical and hosted items remain open.
 - [ ] 30-minute stream soak and 8-hour unattended soak with idle expiry/reconnect cycles; record memory/CPU and failures.
 - [ ] Android release signing, physical-device QA (camera QR, background, orientation, wake lock) and Windows 10/11 clean-machine install/uninstall.
 - [ ] Threat-model review sign-off; residual risks documented in `THREAT-MODEL.md`.
