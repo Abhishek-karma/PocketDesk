@@ -239,7 +239,7 @@ approval):
 | Replay cache entries | 4096 | Live entries expire at token `exp` and are never evicted. A full cache closes new attachments with 4413 `replay_cache_full`. |
 | Nonce cache entries | 4096 | Retained until the signed timestamp + 300 s validity boundary. A full cache returns 503 `replay_cache_full` for new registrations. |
 
-### 6.1 Initial upload limit until R10 flow control
+### 6.1 Relay session upload limit after R10
 
 The relay session cap and `Settings.relay_session_max_bytes` are both
 `600,000,000` bytes by default after R10. An internet/relay session **rejects

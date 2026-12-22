@@ -176,6 +176,14 @@ attempted again after a LAN reconnect, header token and no query string on
 Replay-cache checks on 2026-12-22: `ruff check .`, `mypy src`, the 12
 security tests, and all 317 server tests passed. `flutter analyze` and all
 26 Flutter tests passed earlier in this R6 work.
+
+R10 checks on 2026-12-22: the 500 MB credit-mode relay upload passed SHA-256
+verification in 511 seconds. Peak process RSS stayed about 106 MiB. The test
+paced at about 1 MB/s to respect the production 5 MB/s relay limit. Focused
+credit, quota, protocol, rate-limit and Flutter uploader tests passed. Full
+server and Flutter suites were rerun after the final client timeout change.
+A separate hosted two-network physical-phone check and a CPU-target
+measurement remain open for R10.
 Windows CI was not available in this Linux workspace.
 
 Still open: hosted relay on two real networks with a physical phone (R6 exit

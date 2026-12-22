@@ -1089,7 +1089,7 @@ class WebSocketServer:
                 self._transport_profile() == "internet"
                 and message.size > self.settings.relay_session_max_bytes
             ):
-                # Initial relay upload cap until R10 flow control + quotas.
+                # Keep the relay session cap as an early rejection boundary.
                 await session.ws.send_str(
                     encode_message(
                         error(

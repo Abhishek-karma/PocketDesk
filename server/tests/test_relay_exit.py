@@ -241,8 +241,11 @@ async def _receive_text(ws, message_type: str) -> dict[str, object]:
             payload = json.loads(message.data)
             if payload.get("t") == message_type:
                 return payload
-        if message.type in (WSMsgType.CLOSE, WSMsgType.ERROR):
-            raise AssertionError(f"closed before {message_type}")
+        if message.type in (WSMsgType.CLOSE, WSMsgType.CLOSED, WSMsgType.ERROR):
+            raise AssertionError(
+                f"closed before {message_type}: code={message.data!r} "
+                f"reason={message.extra!r}"
+            )
 
 
 @pytest.mark.asyncio
@@ -382,6 +385,7 @@ async def test_relay_500mb_credit_upload_is_hash_verified(
             )
             sent += size
             granted -= size
+            await asyncio.sleep(0.25)
         await ws.send_str(
             json.dumps({"t": "file_end", "id": "large1", "sha256": digest.hexdigest()})
         )

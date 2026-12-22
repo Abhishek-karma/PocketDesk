@@ -97,7 +97,7 @@ class FileUploader {
       } finally {
         await handle.close();
       }
-      await completer.future;
+      await completer.future.timeout(const Duration(minutes: 15));
     } finally {
       _pending.remove(id);
       _progress.remove(id);

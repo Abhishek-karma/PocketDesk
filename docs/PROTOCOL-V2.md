@@ -1,7 +1,7 @@
 # PocketDesk wire protocol — v2 draft
 
-Status: **R5 and R7 implemented. R10 file backpressure and quotas are in
-progress; the physical 500 MB relay acceptance has not run.**
+Status: **R5 and R7 implemented. R10 file backpressure and quotas are
+implemented; the hosted physical 500 MB relay acceptance remains open.**
 Device keys, server identity keys, `challenge`/`hello_v2`, session grants,
 pending approval, replay/expiry handling and the idle-activity list are
 implemented. R7 adds `pair_request`/`pair_ok`, per-session approval flows,
@@ -321,10 +321,10 @@ control. The server replies:
 `bytes` is a positive allowance of unsent file bytes for that transfer. The
 client sends no more than its remaining allowance and waits for more credit.
 Each accepted chunk consumes allowance. When the allowance reaches zero, the
-client sends `{"t":"file_credit_request","id":"u1"}`. The server grants the next
-window only after that request, so senders cannot build an unbounded queue.
-Credit mode permits chunks up to 256 KiB. Legacy clients
-omit `credit` and keep the existing 65,536-byte chunk behavior.
+client sends `{"t":"file_credit_request","id":"u1"}`. The server grants the
+next window only after that request, so senders cannot build an unbounded
+queue. Credit mode permits chunks up to 256 KiB. Legacy clients omit `credit`
+and keep the existing 65,536-byte chunk behavior.
 
 The PC enforces `max_concurrent_transfers` across all sessions,
 `per_device_quota_bytes` per device, `total_quota_bytes` for `Received/`, and
@@ -502,8 +502,8 @@ All v1 feature messages keep their v1 shape and rules unless listed here.
   `"credit":true`, and the server replies `file_credit` with `bytes`. Later
   windows require a client `file_credit_request` with the same `id`. That
   request has only `t` and `id`; the server `file_credit` reply also has
-  `bytes`. The client must wait for credit before sending each chunk. Legacy clients omit
-  `credit` and retain the v1 chunk behavior.
+  `bytes`. The client must wait for credit before sending each chunk. Legacy
+  clients omit `credit` and retain the v1 chunk behavior.
 - Quotas: server may reject `file_begin` with `too_large` or `forbidden`
   (disk floor, per-device total quota, per-PC active uploads). These are
   server policy, not client-visible new message types. R10 raises the default
