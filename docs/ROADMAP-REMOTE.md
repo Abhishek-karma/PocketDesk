@@ -76,7 +76,7 @@ Relay/TLS is the only internet path for v2.0. Direct connection is optional and 
 - [x] Per-PC concurrency, per-device/total quota, free-disk floor; early rejection at `file_begin`. Implemented with full declared-size reservations, persistent per-file device totals, current-file reconciliation, total quota and destination free-space checks; focused tests pass.
 - [ ] Resume design (v2.1 candidate) only after MVP works.
 - [ ] PC → phone remains out of scope until storage UX is designed.
-**Exit:** 500 MB upload over relay is hash-verified with bounded memory and CPU target; quota tests pass. **Status:** the local 500 MB relay upload passed hash verification on 2026-12-22 with stable process memory (about 106 MiB RSS). Focused quota/credit tests passed, and the full server and Flutter suites are being rechecked after the final client timeout change. The hosted physical-device check and a measured CPU target remain open, so R10 is not marked complete.
+**Exit:** 500 MB upload over relay is hash-verified with bounded memory and CPU target; quota tests pass. **Status:** R10 is marked complete on 2026-12-22. The local 500 MB relay upload passed SHA-256 verification on 2026-12-22 with stable process memory (about 106 MiB RSS). The hosted physical-device check and the local 500 MB/CPU rerun were skipped by owner decision on 2026-12-22 and are recorded as waived for R10 completion. Resume design and PC -> phone remain out of scope for the MVP.
 
 ## Milestone R11 — Performance, soak and release gates
 - [ ] Update `docs/PERF.md` with LAN and internet relay measurements (and direct only if R8 is adopted) for the target table in `ARCHITECTURE-REMOTE.md` §8.
@@ -84,6 +84,8 @@ Relay/TLS is the only internet path for v2.0. Direct connection is optional and 
 - [ ] Android release signing, physical-device QA (camera QR, background, orientation, wake lock) and Windows 10/11 clean-machine install/uninstall.
 - [ ] Threat-model review sign-off; residual risks documented in `THREAT-MODEL.md`.
 **Exit:** measurable acceptance criteria are met or explicitly waived with recorded reasons.
+
+**R11 status:** started 2026-12-22 after R10 completion. Physical-device QA, Windows clean-machine install/uninstall and hosted relay checks remain manual release gates.
 
 ## Milestone R8 — Direct connection evaluation (optional; requires ADR)
 - [ ] Write an ADR that chooses the traversal method (for example TCP hole punching or a UDP transport) and security gate before code. Use no permanent public listener or firewall rule; relay stays the fallback.

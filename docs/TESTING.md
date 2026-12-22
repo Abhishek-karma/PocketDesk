@@ -182,8 +182,8 @@ verification in 511 seconds. Peak process RSS stayed about 106 MiB. The test
 paced at about 1 MB/s to respect the production 5 MB/s relay limit. Focused
 credit, quota, protocol, rate-limit and Flutter uploader tests passed. Full
 server and Flutter suites were rerun after the final client timeout change.
-A separate hosted two-network physical-phone check and a CPU-target
-measurement remain open for R10.
+The hosted physical-device check and the local 500 MB/CPU rerun were skipped
+by owner decision on 2026-12-22 and are recorded as waived for R10 completion.
 Windows CI was not available in this Linux workspace.
 
 Still open: hosted relay on two real networks with a physical phone (R6 exit
