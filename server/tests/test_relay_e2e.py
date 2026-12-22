@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 from pathlib import Path
 
@@ -150,3 +151,62 @@ async def test_relay_handshake_end_to_end(relay_and_pc):
             with __import__("contextlib").suppress(asyncio.CancelledError, Exception):
                 await bridge_task
             await phone_ws.close()
+
+
+async def test_relay_logs_no_plaintext_marker(
+    relay_and_pc, caplog: pytest.LogCaptureFixture
+) -> None:
+    relay_base, server, service, route_id = relay_and_pc
+    token = await asyncio.to_thread(server.tokens.issue, "RelayPhone")
+    canary = "RELAY-CANARY-7f3a9c"
+
+    with caplog.at_level(logging.DEBUG):
+        async with ClientSession() as client:
+            resp = await client.post(f"{relay_base}/match", json={"route_id": route_id})
+            assert resp.status == 200
+            match = await resp.json()
+            phone_ws = await client.ws_connect(
+                f"{match['relay_url']}?token={match['session_token']}&role=phone"
+            )
+            bridge_port, bridge_task, bridge_srv = await _start_bridge(phone_ws)
+            try:
+                async with ClientSession() as client2:
+                    ws = await client2.ws_connect(
+                        f"https://127.0.0.1:{bridge_port}/ws", ssl=False
+                    )
+                    challenge = await ws.receive_json()
+                    assert challenge["t"] == "challenge"
+                    await ws.send_str(
+                        json.dumps(
+                            {
+                                "t": "hello_v2",
+                                "v": 2,
+                                "device_id": "",
+                                "nonce": "relay-marker-nonce",
+                                "signature": "",
+                                "token": token,
+                                "timestamp": int(time.time()),
+                            }
+                        )
+                    )
+                    reply = await ws.receive_json()
+                    assert reply["t"] == "hello_ok"
+                    await ws.send_str(json.dumps({"t": "text", "s": canary}))
+                    await ws.send_str(json.dumps({"t": "ping", "n": 1}))
+                    assert await ws.receive_json() == {"t": "pong", "n": 1}
+                    await ws.close()
+            finally:
+                bridge_srv.close()
+                with __import__("contextlib").suppress(
+                    asyncio.CancelledError, Exception
+                ):
+                    await bridge_srv.wait_closed()
+                bridge_task.cancel()
+                with __import__("contextlib").suppress(
+                    asyncio.CancelledError, Exception
+                ):
+                    await bridge_task
+                await phone_ws.close()
+
+    assert canary not in caplog.text
+    assert canary not in repr(vars(service))
