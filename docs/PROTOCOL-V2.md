@@ -334,7 +334,14 @@ Code rules (v2 pairing and session approval):
   logs, errors or audit events.
 
 These rules extend the existing v1 counters in `auth/pairing.py`; the store
-must be per flow, not one process-wide code.
+must be per flow, not one process-wide code. The layered counters are now
+implemented in `PairingManager` and used by v1 `POST /pair` and
+`approve_request`: relay paths key on `route_id` before device binding and on
+the authenticated `device_id` after handshake (never the shared relay egress
+IP), lockout applies to that source key, and the per-PC global bucket counts
+only requests that pass the per-source layer.
+Repeated requests after lockout return `rate_limited` and the third closes the
+socket with **4413**. The per-flow `pair_request` store still belongs to R7.
 
 On success the PC records the device as `trusted_attended` when
 `remember=true`, otherwise `attended_only`. Unattended is **never** set by

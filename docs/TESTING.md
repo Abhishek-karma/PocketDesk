@@ -69,5 +69,12 @@ functional part of the R6 exit criteria. They do not replace the manual
 release checks (hosted relay across two real networks, NAT/firewall, threat
 model items 13-17 on the deployed relay).
 
+Layered pairing and approval limits are covered by
+`server/tests/test_pairing_rate_limits.py`: per-source request buckets and
+lockout, per-PC global bucket that excludes already-limited sources, relay
+route id before device binding, authenticated device id after handshake (same
+relay egress IP does not spread lockout), and close **4413** after repeated
+abuse while locked out.
+
 ## Failure-case coverage index
 The security cases are enumerated in `SECURITY.md` §12 items 1–18 (with milestone tags): no-hello timeout, bad token, version mismatch, lockout, path traversal, bad key, oversized text frame, unknown binary type, oversized chunk → 4409, checksum mismatch, executable rejection, system gating, foreign IP, fingerprint mismatch, rate limits, panic, revocation, log hygiene.

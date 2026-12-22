@@ -139,6 +139,7 @@ class PocketDeskServer:
                 seen.add(cap)
                 deduped.append(cap)
         caps = deduped
+        self._relay_client: Any = None
         self.ws_server = WebSocketServer(
             settings,
             self.tokens,
@@ -153,6 +154,9 @@ class PocketDeskServer:
             desktop_available=not self.service_mode,
             server_identity=self.server_identity,
             pairing=self.pairing,
+            relay_route_id=lambda: (
+                self._relay_client.route_id if self._relay_client is not None else ""
+            ),
         )
         self.app = create_app(
             HttpContext(
@@ -174,7 +178,6 @@ class PocketDeskServer:
         self.runner = web.AppRunner(self.app, access_log=None)
         self.site: web.TCPSite | None = None
         self.discovery: Discovery | None = None
-        self._relay_client: Any = None
         self.port = settings.port
         self._loop: asyncio.AbstractEventLoop | None = None
         self._stop_event = asyncio.Event()

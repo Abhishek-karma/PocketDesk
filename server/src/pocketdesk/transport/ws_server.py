@@ -156,6 +156,7 @@ class WebSocketServer:
         desktop_available: bool | None = None,
         server_identity: ServerIdentity | None = None,
         pairing: PairingManager | None = None,
+        relay_route_id: Callable[[], str] | None = None,
     ) -> None:
         self.settings = settings
         self.tokens = tokens
@@ -176,6 +177,7 @@ class WebSocketServer:
             self._desktop_available = bool(desktop_available)
         self.server_identity = server_identity
         self.pairing = pairing
+        self.relay_route_id = relay_route_id
         self.paused = False
         self.on_first_connection: Callable[[str], None] | None = None
         self._registry = SessionRegistry(clock)
@@ -694,10 +696,22 @@ class WebSocketServer:
                     encode_message(error("not_available", "pairing unavailable"))
                 )
                 return
+            internet = self._transport_profile() == "internet"
+            route_id = ""
+            if internet and self.relay_route_id is not None:
+                route_id = self.relay_route_id() or ""
             try:
-                self.pairing.consume(message.code, session.peer)
+                self.pairing.consume(
+                    message.code,
+                    "" if internet else session.peer,
+                    route_id=route_id,
+                    device_id=session.device_id,
+                    relay=internet,
+                )
             except PairingError as exc:
                 await session.ws.send_str(encode_message(error(exc.code, exc.msg)))
+                if exc.close:
+                    await self._close(session.ws, 4413)
                 return
             if session.approval_handle is not None:
                 cancel = getattr(session.approval_handle, "cancel", None)
