@@ -51,5 +51,23 @@ works over a real interface and outbound socket, not only loopback. A physical
 two-network check (phone on cellular/other Wi-Fi, PC behind a home NAT) is
 still a manual release check because it needs a hosted relay and a real phone.
 
+## R6 relay exit-criteria tests
+
+`server/tests/test_relay_exit.py` drives needed features through the relay
+with a v2 device-key session:
+
+- `test_relay_remote_control`: mouse move/click, key press and text reach the
+  PC fake injectors.
+- `test_relay_screen_frames`: `screen_start` returns `screen_info` and a
+  binary JPEG screen frame that decodes to the expected bytes; ack and stop
+  work.
+- `test_relay_file_upload`: a multi-chunk file upload finishes with `file_ok`,
+  the saved file matches the sent bytes and the PC receives the notification.
+
+Ran on 2026-12-22 in the Linux dev VM: 3 passed. These tests check the
+functional part of the R6 exit criteria. They do not replace the manual
+release checks (hosted relay across two real networks, NAT/firewall, threat
+model items 13-17 on the deployed relay).
+
 ## Failure-case coverage index
 The security cases are enumerated in `SECURITY.md` §12 items 1–18 (with milestone tags): no-hello timeout, bad token, version mismatch, lockout, path traversal, bad key, oversized text frame, unknown binary type, oversized chunk → 4409, checksum mismatch, executable rejection, system gating, foreign IP, fingerprint mismatch, rate limits, panic, revocation, log hygiene.
