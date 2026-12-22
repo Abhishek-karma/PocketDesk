@@ -25,6 +25,7 @@ class DeskClient {
     required this.onFatal,
     this.onPending,
     this.onPermissions,
+    this.onTrust,
   });
 
   final DeviceCredentials credentials;
@@ -38,6 +39,7 @@ class DeskClient {
   final void Function(String message) onFatal;
   final void Function(bool pending)? onPending;
   final void Function(List<String> permissions)? onPermissions;
+  final void Function(String trust)? onTrust;
 
   final StreamController<ScreenInfo> _screenInfos =
       StreamController<ScreenInfo>.broadcast();
@@ -231,6 +233,15 @@ class DeskClient {
       _pendingApproval = false;
       onPending?.call(false);
     } else if (type == 'permissions') {
+      if (message['permissions'] is List) {
+        onPermissions?.call(
+          (message['permissions'] as List).whereType<String>().toList(),
+        );
+      }
+    } else if (type == 'trust_changed') {
+      if (message['trust'] is String) {
+        onTrust?.call(message['trust'] as String);
+      }
       if (message['permissions'] is List) {
         onPermissions?.call(
           (message['permissions'] as List).whereType<String>().toList(),

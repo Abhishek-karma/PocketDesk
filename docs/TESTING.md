@@ -125,5 +125,20 @@ errors. `mobile/test/approval_screen_test.dart` covers the approval-code
 screen. Manual release checks remaining: Windows tray visual check and a real
 phone pairing/approval run.
 
+## R7 live policy tests
+
+`server/tests/test_r7_policy.py` covers the remaining permission policy cases:
+
+- v2 permission denial for every feature (pointer, keyboard, media, system,
+  screen, files) with `forbidden`/`permission denied`.
+- Live permission change pushes `permissions` and `trust_changed`, blocks the
+  next forbidden message and allows a newly granted permission at once.
+- Removing `screen.view` stops an active stream and releases the streamer.
+- Removing `files.upload` cancels the active upload, deletes its `.part` file
+  and rejects the next chunk.
+- v1 `system` keeps the server-capability rule.
+- `trusted_unattended` without the `unattended` permission goes pending and
+  gets `not_approved` until approved.
+
 ## Failure-case coverage index
 The security cases are enumerated in `SECURITY.md` §12 items 1–18 (with milestone tags): no-hello timeout, bad token, version mismatch, lockout, path traversal, bad key, oversized text frame, unknown binary type, oversized chunk → 4409, checksum mismatch, executable rejection, system gating, foreign IP, fingerprint mismatch, rate limits, panic, revocation, log hygiene.

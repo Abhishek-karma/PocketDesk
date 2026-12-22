@@ -44,6 +44,18 @@ class HelloOk(_Model):
     permissions: list[str] | None = None
 
 
+class Permissions(_Model):
+    t: Literal["permissions"] = "permissions"
+    permissions: list[str]
+    session: str
+
+
+class TrustChanged(_Model):
+    t: Literal["trust_changed"] = "trust_changed"
+    trust: str
+    permissions: list[str]
+
+
 class Pong(_Model):
     t: Literal["pong"] = "pong"
     n: int

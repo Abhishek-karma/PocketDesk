@@ -98,5 +98,11 @@ class FileHandler:
             await ws.send_str(encode_message(FileProgress(id=chunk.id, bytes=received)))
         return True
 
+    async def cancel_all(self, session: Session) -> None:
+        """Stop every active upload and delete its partial file."""
+        session.files.last_progress.clear()
+        await asyncio.to_thread(session.files.service.cleanup_all)
+
     async def cleanup(self, session: Session) -> None:
+        session.files.last_progress.clear()
         await asyncio.to_thread(session.files.service.cleanup_all)

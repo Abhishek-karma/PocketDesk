@@ -291,6 +291,15 @@ Removing a permission takes effect immediately: the next message for that
 feature gets `error: forbidden`; an active screen stream or file transfer for
 that feature is stopped and its partial file deleted.
 
+Server status (R7): changing a device's permissions or trust updates the store
+and every live v2 session for that device gets `permissions` and
+`trust_changed` pushes. Removing `screen.view` stops the stream and releases
+the pointer; removing `files.upload` cancels active uploads and deletes their
+`.part` files; removing any input permission releases held buttons and keys.
+`input.system` is checked only for v2 sessions; v1 keeps the server capability
+rule. A `trusted_unattended` device must also hold the `unattended` permission;
+trust without it is treated as pending approval.
+
 ### 4.3 Control handoff (v2 default)
 
 ```json
@@ -420,9 +429,10 @@ from the phone; the phone sees close **4401**.
 
 Server status (R7): the PC tray **Devices** submenu shows trust state, last
 seen time and per-device permission toggles, plus an **Unattended access**
-toggle that asks for confirmation before enabling or disabling. `Revoke all`
-and single-device revoke work for key-only v2 devices as well as legacy
-tokens; a live session closes **4401** in under 2 s. Local audit events
+toggle that asks for confirmation before enabling or disabling. Permission
+and trust changes are pushed to live sessions as `permissions` and
+`trust_changed`. `Revoke all` and single-device revoke work for key-only v2
+devices as well as legacy tokens; a live session closes **4401** in under 2 s. Local audit events
 (JSON lines in `audit.log`) record pairing, approval request/grant, permission
 and unattended changes, revoke/revoke-all, session start/end and file saved.
 Codes, tokens, keys and typed text are never written to the audit log.

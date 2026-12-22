@@ -54,7 +54,9 @@ from pocketdesk.protocol.server_messages import (
     ControlDenied,
     ControlGranted,
     PairOk,
+    Permissions,
     SessionApproved,
+    TrustChanged,
 )
 from pocketdesk.transport.file_handler import FileHandler
 from pocketdesk.transport.input_arbiter import InputArbiter
@@ -218,6 +220,7 @@ class WebSocketServer:
         )
         tokens.revoke_hook = self._on_revoke
         tokens.devices.unattended_off_hook = self._on_unattended_off
+        tokens.devices.policy_hook = self._on_policy_change
 
     @property
     def capabilities(self) -> tuple[str, ...]:
@@ -361,6 +364,57 @@ class WebSocketServer:
                 asyncio.create_task(self._close(ws, 4401))
 
         loop.call_soon_threadsafe(close)
+
+    def _on_policy_change(self, device_id: str) -> None:
+        """Apply trust/permission changes to live sessions on the event loop."""
+        loop = self._loop
+        if loop is None:
+            return
+        loop.call_soon_threadsafe(
+            lambda: asyncio.create_task(self._apply_policy_change(device_id))
+        )
+
+    async def _apply_policy_change(self, device_id: str) -> None:
+        record = self.tokens.devices.get(device_id)
+        if record is None:
+            return
+        permissions = frozenset(record.permissions)
+        for session in self._registry.sessions():
+            if session.device_id != device_id or not session.authenticated:
+                continue
+            if session.unattended and (
+                record.trust != TRUST_TRUSTED_UNATTENDED
+                or "unattended" not in permissions
+            ):
+                await self._close(session.ws, 4401)
+                continue
+            session.permissions = permissions
+            if session.session_id and not session.ws.closed:
+                payload = list(record.permissions)
+                try:
+                    await session.ws.send_str(
+                        encode_message(
+                            Permissions(permissions=payload, session=session.session_id)
+                        )
+                    )
+                    await session.ws.send_str(
+                        encode_message(
+                            TrustChanged(trust=record.trust, permissions=payload)
+                        )
+                    )
+                except Exception:
+                    LOGGER.debug("policy push failed", exc_info=True)
+            if "screen.view" not in permissions:
+                await self._screen.stop(session)
+            if "files.upload" not in permissions:
+                await self._files.cancel_all(session)
+            if not {
+                "input.pointer",
+                "input.keyboard",
+                "input.media",
+                "input.system",
+            }.issubset(permissions):
+                await self._input.cleanup(session)
 
     def _set_streaming(self, session: Session, value: bool) -> None:
         self._registry.set_streaming(session, value)
@@ -765,9 +819,20 @@ class WebSocketServer:
         self._used_nonces.add(hello.nonce)
         permissions = LEGACY_PERMISSIONS if legacy else record.permissions
         internet = self._transport_profile() == "internet"
-        pending = record.trust == TRUST_ATTENDED_ONLY or (
-            record.trust == TRUST_TRUSTED_ATTENDED and internet
+        unattended = (
+            not legacy
+            and record.trust == TRUST_TRUSTED_UNATTENDED
+            and "unattended" in record.permissions
         )
+        if unattended:
+            pending = False
+        elif record.trust == TRUST_TRUSTED_UNATTENDED:
+            # Unattended trust without the permission needs approval again.
+            pending = True
+        else:
+            pending = record.trust == TRUST_ATTENDED_ONLY or (
+                record.trust == TRUST_TRUSTED_ATTENDED and internet
+            )
         await ws.send_str(
             encode_message(
                 HelloOk(
@@ -794,7 +859,7 @@ class WebSocketServer:
         )
         session.device_id = record.device_id
         session.permissions = frozenset(permissions)
-        session.unattended = not legacy and record.trust == TRUST_TRUSTED_UNATTENDED
+        session.unattended = unattended
         session.pending_approval = pending
         import secrets
 
@@ -974,7 +1039,7 @@ class WebSocketServer:
             )
             return
         # Enforce per-device permissions before any feature handling.
-        required = self._required_permission(message)
+        required = self._required_permission(message, bool(session.session_id))
         if required is not None:
             current = self._session_permissions(session)
             if required not in current:
@@ -1127,7 +1192,7 @@ class WebSocketServer:
         )
 
     @staticmethod
-    def _required_permission(message: BaseModel) -> str | None:
+    def _required_permission(message: BaseModel, v2: bool = False) -> str | None:
         from pocketdesk.protocol.messages import (
             Click,
             Down,
@@ -1145,6 +1210,7 @@ class WebSocketServer:
             ScreenStop,
             ScreenUpdate,
             Scroll,
+            System,
             TapAbs,
             Text,
             Up,
@@ -1159,8 +1225,10 @@ class WebSocketServer:
             return "input.keyboard"
         if isinstance(message, (Media, Present)):
             return "input.media"
-        # ``system`` is gated by the server capability/cap flag (v1 behaviour);
-        # the per-device ``input.system`` permission is a v2 concern.
+        if isinstance(message, System):
+            # v1 keeps the server-capability rule; v2 adds the per-device
+            # ``input.system`` permission.
+            return "input.system" if v2 else None
         if isinstance(message, (ScreenStart, ScreenUpdate, ScreenStop, ScreenAck)):
             return "screen.view"
         if isinstance(message, (FileBegin, FileEnd, FileCancel)):

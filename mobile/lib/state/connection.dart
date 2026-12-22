@@ -209,6 +209,14 @@ class ConnectionController extends Notifier<ConnectionState> {
           state = state.copyWith(pendingApproval: false, error: null);
         }
       },
+      onTrust: (trust) {
+        if (_disposed || !identical(_client, client)) return;
+        final current = state.credentials;
+        if (current == null || current.trust == trust) return;
+        final updated = current.copyWith(trust: trust);
+        state = state.copyWith(credentials: updated);
+        unawaited(ref.read(secureStoreProvider).saveCredentials(updated));
+      },
       onError: (message) {
         if (_disposed || !identical(_client, client)) return;
         final readable =

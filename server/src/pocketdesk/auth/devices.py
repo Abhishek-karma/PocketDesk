@@ -77,6 +77,8 @@ class DeviceStore:
         self.revoke_hook: Callable[[str], None] | None = None
         # Called with a device id when unattended access is turned off.
         self.unattended_off_hook: Callable[[str], None] | None = None
+        # Called with a device id when trust or permissions change.
+        self.policy_hook: Callable[[str], None] | None = None
         self._load()
 
     def _load(self) -> None:
@@ -311,14 +313,18 @@ class DeviceStore:
     def set_permissions(
         self, device_id: str, permissions: tuple[str, ...] | list[str]
     ) -> bool:
+        changed = False
         with self._lock:
             record = self._devices.get(device_id)
             if record is None:
                 return False
             updated = replace(record, permissions=tuple(permissions))
+            changed = updated.permissions != record.permissions
             self._devices[device_id] = updated
             self._save()
-            return True
+        if changed:
+            self._notify_policy(device_id)
+        return True
 
     update_permissions = set_permissions
     set_device_permissions = set_permissions
@@ -347,9 +353,14 @@ class DeviceStore:
                 record, trust=trust, permissions=permissions
             )
             self._save()
+        self._notify_policy(device_id)
         if turned_off and self.unattended_off_hook is not None:
             self.unattended_off_hook(device_id)
         return True
+
+    def _notify_policy(self, device_id: str) -> None:
+        if self.policy_hook is not None:
+            self.policy_hook(device_id)
 
     def revoke(self, device_id: str) -> bool:
         """Revoke one device by id, remove its token and notify the revoke hook."""

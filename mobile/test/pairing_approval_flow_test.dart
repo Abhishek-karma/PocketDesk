@@ -169,6 +169,13 @@ void main() {
             );
             ws.add(
               jsonEncode({
+                't': 'trust_changed',
+                'trust': 'trusted_unattended',
+                'permissions': ['input.pointer', 'screen.view'],
+              }),
+            );
+            ws.add(
+              jsonEncode({
                 't': 'error',
                 'code': 'forbidden',
                 'msg': 'permission denied',
@@ -181,6 +188,7 @@ void main() {
 
     final pendingEvents = <bool>[];
     final permissionEvents = <List<String>>[];
+    final trustEvents = <String>[];
     final errors = <String>[];
     final authFailures = <String>[];
     final client = DeskClient(
@@ -204,6 +212,7 @@ void main() {
       onFatal: (_) {},
       onPending: pendingEvents.add,
       onPermissions: permissionEvents.add,
+      onTrust: trustEvents.add,
     );
     try {
       await client.connect();
@@ -230,6 +239,8 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 20));
       }
       expect(errors.last, 'permission denied');
+      expect(trustEvents, ['trusted_unattended']);
+      expect(permissionEvents.last, ['input.pointer', 'screen.view']);
       expect(approvals, ['000000', '654321']);
     } finally {
       await client.dispose();
