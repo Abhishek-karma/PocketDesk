@@ -164,6 +164,8 @@ async def _start_bridge(phone_ws):
 @asynccontextmanager
 async def _authed_relay_ws(server: PocketDeskServer, relay_base: str, route_id: str):
     record, key = _issue_key_device(server)
+    codes: list[str] = []
+    server.ws_server.on_approval_required = lambda _name, code: codes.append(code)
     async with ClientSession() as client:
         resp = await client.post(f"{relay_base}/match", json={"route_id": route_id})
         assert resp.status == 200
@@ -185,6 +187,16 @@ async def _authed_relay_ws(server: PocketDeskServer, relay_base: str, route_id: 
                     )
                     reply = await ws.receive_json()
                     assert reply["t"] == "hello_ok"
+                    for _ in range(100):
+                        if codes:
+                            break
+                        await asyncio.sleep(0.01)
+                    assert codes, "missing pending approval code"
+                    await ws.send_str(
+                        json.dumps({"t": "approve_request", "code": codes[-1]})
+                    )
+                    approved = await ws.receive_json()
+                    assert approved["t"] == "session_approved"
                     yield ws
                 finally:
                     await ws.close()

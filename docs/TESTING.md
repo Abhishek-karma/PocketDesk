@@ -76,5 +76,15 @@ route id before device binding, authenticated device id after handshake (same
 relay egress IP does not spread lockout), and close **4413** after repeated
 abuse while locked out.
 
+## R7 pairing and approval tests
+
+`server/tests/test_r7_pairing.py` covers the R7 pairing/approval backend:
+`pair_request`/`pair_ok` over the WebSocket end-to-end channel (key-only
+device record, per-flow 6-digit code, single use, TTL, 5-attempt burn,
+concurrent flows), `attended_only` vs `trusted_attended` records, pending
+sessions on internet profiles, the `not_approved` gate, per-session approval
+codes, wrong-code burn, lockout **4413**, and pending timeout **4401**. It also
+checks that a pairing code and an approval code are never the same.
+
 ## Failure-case coverage index
 The security cases are enumerated in `SECURITY.md` §12 items 1–18 (with milestone tags): no-hello timeout, bad token, version mismatch, lockout, path traversal, bad key, oversized text frame, unknown binary type, oversized chunk → 4409, checksum mismatch, executable rejection, system gating, foreign IP, fingerprint mismatch, rate limits, panic, revocation, log hygiene.

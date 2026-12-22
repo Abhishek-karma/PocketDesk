@@ -62,6 +62,7 @@ class Session:
     is_controller: bool = True
     pending_approval: bool = False
     approval_handle: object | None = None
+    approval_flow: str = ""
     # v2 session grant metadata (R5).
     session_id: str = ""
     granted_at: float = 0.0

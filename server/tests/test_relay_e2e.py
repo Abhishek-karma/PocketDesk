@@ -308,6 +308,8 @@ async def test_relay_logs_no_plaintext_marker(
     relay_base, server, service, route_id = relay_and_pc
     record, key = _issue_key_device(server)
     canary = "RELAY-CANARY-7f3a9c"
+    codes: list[str] = []
+    server.ws_server.on_approval_required = lambda _name, code: codes.append(code)
 
     with caplog.at_level(logging.DEBUG):
         async with _relay_ws(relay_base, route_id) as ws:
@@ -317,6 +319,14 @@ async def test_relay_logs_no_plaintext_marker(
             )
             reply = await ws.receive_json()
             assert reply["t"] == "hello_ok"
+            for _ in range(100):
+                if codes:
+                    break
+                await asyncio.sleep(0.01)
+            assert codes, "missing pending approval code"
+            await ws.send_str(json.dumps({"t": "approve_request", "code": codes[-1]}))
+            approved = await ws.receive_json()
+            assert approved["t"] == "session_approved"
             await ws.send_str(json.dumps({"t": "text", "s": canary}))
             await ws.send_str(json.dumps({"t": "ping", "n": 1}))
             assert await ws.receive_json() == {"t": "pong", "n": 1}

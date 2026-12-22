@@ -236,6 +236,33 @@ class DeviceStore:
             self._save()
         return token
 
+    def issue_device(
+        self,
+        name: str,
+        public_key: str,
+        *,
+        trust: str = TRUST_TRUSTED_ATTENDED,
+        permissions: tuple[str, ...] = LEGACY_PERMISSIONS,
+    ) -> DeviceRecord:
+        """Create a key-only v2 device record and return it."""
+        if trust not in VALID_TRUST_STATES:
+            raise ValueError("bad trust state")
+        with self._lock:
+            now = self._clock.now()
+            record = DeviceRecord(
+                device_id=self._new_device_id(),
+                name=name,
+                token_hash=None,
+                public_key=public_key,
+                permissions=tuple(permissions),
+                trust=trust,
+                created=now,
+                last_seen=now,
+            )
+            self._index(record)
+            self._save()
+            return record
+
     def lookup_token(self, token: str) -> DeviceRecord | None:
         """Return the device for a legacy token without touching last_seen."""
         digest = token_hash(token)

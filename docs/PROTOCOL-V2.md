@@ -1,8 +1,10 @@
 # PocketDesk wire protocol — v2 draft
 
-Status: **R5 largely implemented**. Device keys, server identity keys,
-`challenge`/`hello_v2`, session grants, pending approval, replay/expiry
-handling and the idle-activity list are implemented. `docs/PROTOCOL.md` (v1)
+Status: **R5 largely implemented; R7 pairing/approval backend in progress**.
+Device keys, server identity keys, `challenge`/`hello_v2`, session grants,
+pending approval, replay/expiry handling and the idle-activity list are
+implemented. R7 adds `pair_request`/`pair_ok` and per-session approval flows
+on the server; Flutter and PC UI wiring come later. `docs/PROTOCOL.md` (v1)
 remains the source of truth for LAN v1 and is frozen for breaking changes.
 Update this file before code for any wire change, following `AGENTS.md`.
 
@@ -347,6 +349,12 @@ On success the PC records the device as `trusted_attended` when
 `remember=true`, otherwise `attended_only`. Unattended is **never** set by
 `pair_request`; it requires the PC-side per-device toggle.
 
+Server status: `pair_request` is handled before authentication on the same
+WebSocket. Each flow has its own code from `PairingManager.create_flow`; the
+code is consumed atomically, uses the layered limits in §5.1, and creates a
+key-only device record (no legacy token). A PC UI or tray action creates and
+displays the pairing flow code; the code is never logged.
+
 ### 5.2 Attended session approval
 
 For a device that needs approval each session (`attended_only`, or
@@ -365,9 +373,15 @@ approval prompt:
   cooldown. A pending session closes with **4401** if it is not approved within
   the code TTL.
 - Success: server sends `session_approved` and the session moves from
-  `pending` to `active`.
+`pending` to `active`.
 - Failure: `auth_failed`; repeated failures follow the existing lockout and
   close **4413** after abuse.
+- Server status: each pending session gets its own approval flow code. The
+  server creates it at `hello_ok` and notifies the PC-side callback
+  (`on_approval_required`); a PC UI/tray prompt is still pending. Until
+  approval, only `ping` and `approve_request` are accepted; other messages get
+  `error: not_approved`. Pending sessions include `attended_only` devices and
+  `trusted_attended` devices on internet profiles.
 
 ### 5.3 Trust and permission admin (PC-local only)
 

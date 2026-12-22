@@ -31,6 +31,18 @@ class _Code:
     attempts: int
 
 
+@dataclass
+class PairingFlow:
+    """One active one-time code (pair_request or session approval)."""
+
+    flow_id: str
+    code: str
+    purpose: str
+    created: float
+    attempts: int = 0
+    device_id: str = ""
+
+
 class PairingManager:
     """Holds a single active one-time code and the anti-brute-force counters."""
 
@@ -39,6 +51,7 @@ class PairingManager:
         self._clock = clock
         self._lock = threading.RLock()
         self._code: _Code | None = None
+        self._flows: dict[str, PairingFlow] = {}
         self._failed_by: dict[str, list[float]] = {}
         self._locked_until: dict[str, float] = {}
         self._lockout_hits: dict[str, int] = {}
@@ -71,6 +84,51 @@ class PairingManager:
 
     def _lockout_seconds(self) -> float:
         return self._settings.ip_lockout_minutes * 60.0
+
+    def _prune_flows(self, now: float) -> None:
+        ttl = self._settings.pairing_code_ttl_s
+        for flow_id, flow in list(self._flows.items()):
+            if now - flow.created >= ttl:
+                del self._flows[flow_id]
+
+    def _new_flow_code(self) -> str:
+        taken = {flow.code for flow in self._flows.values()}
+        if self._code is not None:
+            taken.add(self._code.value)
+        while True:
+            code = f"{secrets.randbelow(10**CODE_LENGTH):0{CODE_LENGTH}d}"
+            if code not in taken:
+                return code
+
+    def create_flow(
+        self, purpose: str = "pair", *, device_id: str = ""
+    ) -> tuple[str, str]:
+        """Issue a fresh code for one flow and return ``(flow_id, code)``."""
+        with self._lock:
+            now = self._clock.now()
+            self._prune_flows(now)
+            flow_id = secrets.token_hex(12)
+            code = self._new_flow_code()
+            self._flows[flow_id] = PairingFlow(
+                flow_id=flow_id,
+                code=code,
+                purpose=purpose,
+                created=now,
+                device_id=device_id,
+            )
+            return flow_id, code
+
+    def flow_code(self, flow_id: str) -> str | None:
+        """Return the active code for one flow (PC UI/tests only; never log)."""
+        with self._lock:
+            now = self._clock.now()
+            self._prune_flows(now)
+            flow = self._flows.get(flow_id)
+            return flow.code if flow is not None else None
+
+    def cancel_flow(self, flow_id: str) -> None:
+        with self._lock:
+            self._flows.pop(flow_id, None)
 
     def _per_source_limit(self) -> int:
         """Keep one source below the global cap so it cannot block others."""
@@ -112,6 +170,58 @@ class PairingManager:
                 self._locked_until.pop(key, None)
                 self._lockout_hits.pop(key, None)
 
+    def _begin(
+        self,
+        ip: str,
+        route_id: str,
+        device_id: str,
+        relay: bool,
+    ) -> tuple[float, list[str]]:
+        now = self._clock.now()
+        self._prune(now)
+        self._prune_flows(now)
+        if relay:
+            # After handshake the authenticated device id is the source;
+            # before that use the relay route id, never the shared egress
+            # IP. Using both at once would let one device fill the route
+            # bucket and block other devices on the same PC.
+            if device_id:
+                rate_keys = [f"device:{device_id}"]
+            elif route_id:
+                rate_keys = [f"route:{route_id}"]
+            else:
+                rate_keys = [f"ip:{ip}"]
+            lock_keys = rate_keys
+        else:
+            rate_keys = [f"ip:{ip}"]
+            if device_id:
+                rate_keys.append(f"device:{device_id}")
+            lock_keys = [f"ip:{ip}"]
+
+        self._check_lockout(lock_keys, now)
+
+        source_limit = self._per_source_limit()
+        for key in rate_keys:
+            if len(self._requests_by_key.get(key, [])) >= source_limit:
+                raise PairingError(
+                    "rate_limited", "too many pairing requests from this source"
+                )
+        if len(self._requests) >= self._settings.pairing_global_rate_per_min:
+            raise PairingError("rate_limited", "too many pairing requests")
+        for key in rate_keys:
+            self._requests_by_key.setdefault(key, []).append(now)
+        self._requests.append(now)
+        return now, lock_keys
+
+    @staticmethod
+    def _valid_shape(code: object) -> bool:
+        return (
+            isinstance(code, str)
+            and len(code) == CODE_LENGTH
+            and code.isascii()
+            and code.isdigit()
+        )
+
     def consume(
         self,
         code: object,
@@ -121,7 +231,7 @@ class PairingManager:
         device_id: str = "",
         relay: bool = False,
     ) -> None:
-        """Validate and burn a code, or raise :class:`PairingError`.
+        """Validate and burn the v1 process-wide code, or raise.
 
         Limits are layered: per-source/route/device request buckets, then the
         per-PC global bucket. A relay path keys on the relay route and device
@@ -130,47 +240,8 @@ class PairingManager:
         it for other users. Lockout applies to the most specific source key.
         """
         with self._lock:
-            now = self._clock.now()
-            self._prune(now)
-            if relay:
-                # After handshake the authenticated device id is the source;
-                # before that use the relay route id, never the shared egress
-                # IP. Using both at once would let one device fill the route
-                # bucket and block other devices on the same PC.
-                if device_id:
-                    rate_keys = [f"device:{device_id}"]
-                elif route_id:
-                    rate_keys = [f"route:{route_id}"]
-                else:
-                    rate_keys = [f"ip:{ip}"]
-                lock_keys = rate_keys
-            else:
-                rate_keys = [f"ip:{ip}"]
-                if device_id:
-                    rate_keys.append(f"device:{device_id}")
-                lock_keys = [f"ip:{ip}"]
-
-            self._check_lockout(lock_keys, now)
-
-            source_limit = self._per_source_limit()
-            for key in rate_keys:
-                if len(self._requests_by_key.get(key, [])) >= source_limit:
-                    raise PairingError(
-                        "rate_limited", "too many pairing requests from this source"
-                    )
-            if len(self._requests) >= self._settings.pairing_global_rate_per_min:
-                raise PairingError("rate_limited", "too many pairing requests")
-            for key in rate_keys:
-                self._requests_by_key.setdefault(key, []).append(now)
-            self._requests.append(now)
-
-            valid_shape = (
-                isinstance(code, str)
-                and len(code) == CODE_LENGTH
-                and code.isascii()
-                and code.isdigit()
-            )
-            if not valid_shape:
+            now, lock_keys = self._begin(ip, route_id, device_id, relay)
+            if not self._valid_shape(code):
                 self._record_failure(lock_keys, now)
                 raise PairingError("auth_failed", "invalid pairing code")
 
@@ -192,6 +263,71 @@ class PairingManager:
                 raise PairingError("auth_failed", "wrong pairing code")
 
             self._code = None
+
+    def consume_pair(
+        self,
+        code: object,
+        ip: str,
+        *,
+        route_id: str = "",
+        device_id: str = "",
+        relay: bool = False,
+    ) -> str:
+        """Consume one active v2 pair flow; return its flow id."""
+        with self._lock:
+            now, lock_keys = self._begin(ip, route_id, device_id, relay)
+            pair_flows = [f for f in self._flows.values() if f.purpose == "pair"]
+            if not self._valid_shape(code):
+                self._record_failure(lock_keys, now)
+                raise PairingError("auth_failed", "invalid pairing code")
+            assert isinstance(code, str)
+            match = next(
+                (f for f in pair_flows if secrets.compare_digest(f.code, code)),
+                None,
+            )
+            if match is None:
+                self._record_failure(lock_keys, now)
+                if len(pair_flows) == 1:
+                    flow = pair_flows[0]
+                    flow.attempts += 1
+                    if flow.attempts >= self._settings.max_pair_attempts:
+                        del self._flows[flow.flow_id]
+                raise PairingError("auth_failed", "wrong pairing code")
+            del self._flows[match.flow_id]
+            return match.flow_id
+
+    def consume_approval(
+        self,
+        code: object,
+        flow_id: str,
+        ip: str,
+        *,
+        route_id: str = "",
+        device_id: str = "",
+        relay: bool = False,
+    ) -> None:
+        """Validate and burn one session's approval flow, or raise."""
+        with self._lock:
+            now, lock_keys = self._begin(ip, route_id, device_id, relay)
+            flow = self._flows.get(flow_id)
+            if flow is None or flow.purpose != "approve":
+                raise PairingError(
+                    "auth_failed", "approval code expired or already used"
+                )
+            if not self._valid_shape(code):
+                self._record_failure(lock_keys, now)
+                flow.attempts += 1
+                if flow.attempts >= self._settings.max_pair_attempts:
+                    del self._flows[flow_id]
+                raise PairingError("auth_failed", "invalid approval code")
+            assert isinstance(code, str)
+            if not secrets.compare_digest(flow.code, code):
+                self._record_failure(lock_keys, now)
+                flow.attempts += 1
+                if flow.attempts >= self._settings.max_pair_attempts:
+                    del self._flows[flow_id]
+                raise PairingError("auth_failed", "wrong approval code")
+            del self._flows[flow_id]
 
     def qr_url(self, address: str, port: int, fingerprint: str) -> str:
         """Build the QR landing URL carrying the current code and cert fingerprint."""

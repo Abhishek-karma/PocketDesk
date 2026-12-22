@@ -42,6 +42,20 @@ class ApproveRequest(_Model):
     code: str = Field(min_length=6, max_length=6)
 
 
+class PairRequest(_Model):
+    t: Literal["pair_request"]
+    code: str = Field(min_length=6, max_length=6)
+    device: str = Field(min_length=1, max_length=64)
+    device_key: str = Field(min_length=1, max_length=512)
+    alg: str = "ed25519"
+    remember: bool = True
+
+    @field_validator("device", mode="before")
+    @classmethod
+    def _clean_device(cls, value: object) -> str:
+        return clean_device_name(value)
+
+
 class HelloV2(_Model):
     t: Literal["hello_v2"]
     v: int
@@ -226,6 +240,7 @@ class FileCancel(_Model):
 CLIENT_MODELS = (
     Hello,
     ApproveRequest,
+    PairRequest,
     HelloV2,
     ControlRequest,
     Ping,
@@ -255,6 +270,7 @@ MESSAGE_TYPES: frozenset[str] = frozenset(
     {
         "hello",
         "approve_request",
+        "pair_request",
         "hello_v2",
         "control_request",
         "ping",
@@ -285,6 +301,7 @@ MESSAGE_TYPES: frozenset[str] = frozenset(
 ClientMessage = Annotated[
     Hello
     | ApproveRequest
+    | PairRequest
     | HelloV2
     | ControlRequest
     | Ping

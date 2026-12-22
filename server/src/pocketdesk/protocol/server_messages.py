@@ -23,6 +23,14 @@ class SessionApproved(_Model):
     session: str
 
 
+class PairOk(_Model):
+    t: Literal["pair_ok"] = "pair_ok"
+    device_id: str
+    server_identity: str
+    trust: str
+    permissions: list[str]
+
+
 class HelloOk(_Model):
     t: Literal["hello_ok"] = "hello_ok"
     v: int

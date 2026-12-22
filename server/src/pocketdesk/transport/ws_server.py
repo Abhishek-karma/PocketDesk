@@ -13,7 +13,11 @@ from typing import TYPE_CHECKING, Literal
 from aiohttp import WSMsgType, web
 from pydantic import BaseModel
 
-from pocketdesk.auth.devices import LEGACY_PERMISSIONS, TRUST_ATTENDED_ONLY
+from pocketdesk.auth.devices import (
+    LEGACY_PERMISSIONS,
+    TRUST_ATTENDED_ONLY,
+    TRUST_TRUSTED_ATTENDED,
+)
 from pocketdesk.auth.pairing import PairingError
 from pocketdesk.auth.tokens import TokenStore
 from pocketdesk.clock import Clock
@@ -22,7 +26,7 @@ from pocketdesk.files.transfer import FileTransferService
 from pocketdesk.identity import ServerIdentity
 from pocketdesk.input.coalesce import MoveAccumulator
 from pocketdesk.network import is_lan_address
-from pocketdesk.protocol.client_messages import ApproveRequest, HelloV2
+from pocketdesk.protocol.client_messages import ApproveRequest, HelloV2, PairRequest
 from pocketdesk.protocol.codec import FILE_CHUNK, MAX_BINARY_FRAME, SCREEN_FRAME
 from pocketdesk.protocol.messages import (
     PROTOCOL_VERSION,
@@ -34,6 +38,7 @@ from pocketdesk.protocol.messages import (
     Hello,
     HelloOk,
     Move,
+    Ping,
     ProtocolError,
     ScreenAck,
     ScreenStart,
@@ -47,6 +52,7 @@ from pocketdesk.protocol.server_messages import (
     Challenge,
     ControlDenied,
     ControlGranted,
+    PairOk,
     SessionApproved,
 )
 from pocketdesk.transport.file_handler import FileHandler
@@ -178,6 +184,7 @@ class WebSocketServer:
         self.server_identity = server_identity
         self.pairing = pairing
         self.relay_route_id = relay_route_id
+        self.on_approval_required: Callable[[str, str], None] | None = None
         self.paused = False
         self.on_first_connection: Callable[[str], None] | None = None
         self._registry = SessionRegistry(clock)
@@ -385,6 +392,8 @@ class WebSocketServer:
                             digest = await self._hello(session, parsed)
                         elif isinstance(parsed, HelloV2):
                             digest = await self._hello_v2(session, parsed)
+                        elif isinstance(parsed, PairRequest):
+                            await self._pair_request(session, parsed)
                         if digest is not None:
                             session.authenticated = True
                             hello_handle.cancel()
@@ -488,9 +497,71 @@ class WebSocketServer:
             await self._screen.cleanup(session)
             await self._files.cleanup(session)
             await self._input.cleanup(session)
+            if session.approval_flow and self.pairing is not None:
+                self.pairing.cancel_flow(session.approval_flow)
             self._arbiter.release(session)
 
         return ws
+
+    async def _pair_request(self, session: Session, message: PairRequest) -> None:
+        """Handle v2 `pair_request` over the end-to-end channel (R7)."""
+        ws = session.ws
+        if self.pairing is None:
+            await ws.send_str(
+                encode_message(error("not_available", "pairing unavailable"))
+            )
+            return
+        if message.alg != "ed25519":
+            await ws.send_str(
+                encode_message(error("bad_message", "unsupported key algorithm"))
+            )
+            return
+        try:
+            from pocketdesk.identity import ServerIdentity
+
+            ServerIdentity.public_from_b64(message.device_key)
+        except Exception:  # noqa: BLE001
+            await ws.send_str(
+                encode_message(error("bad_message", "invalid device key"))
+            )
+            return
+        internet = self._transport_profile() == "internet"
+        route_id = ""
+        if internet and self.relay_route_id is not None:
+            route_id = self.relay_route_id() or ""
+        try:
+            self.pairing.consume_pair(
+                message.code,
+                "" if internet else session.peer,
+                route_id=route_id,
+                relay=internet,
+            )
+        except PairingError as exc:
+            await ws.send_str(encode_message(error(exc.code, exc.msg)))
+            if exc.close:
+                await self._close(ws, 4413)
+            return
+        trust = TRUST_TRUSTED_ATTENDED if message.remember else TRUST_ATTENDED_ONLY
+        record = await asyncio.to_thread(
+            self.tokens.devices.issue_device,
+            message.device,
+            message.device_key,
+            trust=trust,
+        )
+        await ws.send_str(
+            encode_message(
+                PairOk(
+                    device_id=record.device_id,
+                    server_identity=(
+                        self.server_identity.fingerprint
+                        if self.server_identity is not None
+                        else ""
+                    ),
+                    trust=record.trust,
+                    permissions=list(record.permissions),
+                )
+            )
+        )
 
     async def _hello_v2(self, session: Session, hello: HelloV2) -> str | None:
         ws = session.ws
@@ -601,14 +672,10 @@ class WebSocketServer:
         session.device_id = record.device_id
         permissions = LEGACY_PERMISSIONS if legacy else record.permissions
         session.permissions = frozenset(permissions)
-        session.pending_approval = record.trust == TRUST_ATTENDED_ONLY
-        import secrets
-        import time
-
-        session.session_id = secrets.token_hex(16)
-        session.granted_at = time.time()
-        session.expires_at = session.granted_at + 7 * 24 * 3600
-        session.idle_timeout_s = 900.0
+        internet = self._transport_profile() == "internet"
+        session.pending_approval = record.trust == TRUST_ATTENDED_ONLY or (
+            record.trust == TRUST_TRUSTED_ATTENDED and internet
+        )
         import secrets
         import time
 
@@ -620,6 +687,16 @@ class WebSocketServer:
         self._registry.register(session, record.name, digest)
         self._arbiter.register(session)
         if session.pending_approval:
+            if self.pairing is not None:
+                flow_id, code = self.pairing.create_flow(
+                    "approve", device_id=record.device_id
+                )
+                session.approval_flow = flow_id
+                if self.on_approval_required is not None:
+                    try:
+                        self.on_approval_required(record.name, code)
+                    except Exception:
+                        LOGGER.debug("approval notifier failed", exc_info=True)
             loop = asyncio.get_event_loop()
             session.approval_handle = loop.call_later(
                 float(self.settings.pairing_code_ttl_s),
@@ -685,13 +762,18 @@ class WebSocketServer:
         return record.hash
 
     async def _dispatch(self, session: Session, message: BaseModel) -> None:
+        if isinstance(message, PairRequest):
+            await session.ws.send_str(
+                encode_message(error("bad_message", "already authenticated"))
+            )
+            return
         if isinstance(message, ApproveRequest):
             if not session.pending_approval:
                 await session.ws.send_str(
                     encode_message(error("bad_message", "not pending"))
                 )
                 return
-            if self.pairing is None:
+            if self.pairing is None or not session.approval_flow:
                 await session.ws.send_str(
                     encode_message(error("not_available", "pairing unavailable"))
                 )
@@ -701,8 +783,9 @@ class WebSocketServer:
             if internet and self.relay_route_id is not None:
                 route_id = self.relay_route_id() or ""
             try:
-                self.pairing.consume(
+                self.pairing.consume_approval(
                     message.code,
+                    session.approval_flow,
                     "" if internet else session.peer,
                     route_id=route_id,
                     device_id=session.device_id,
@@ -713,6 +796,7 @@ class WebSocketServer:
                 if exc.close:
                     await self._close(session.ws, 4413)
                 return
+            session.approval_flow = ""
             if session.approval_handle is not None:
                 cancel = getattr(session.approval_handle, "cancel", None)
                 if callable(cancel):
@@ -723,6 +807,11 @@ class WebSocketServer:
                 encode_message(
                     SessionApproved(session=session.digest or session.device)
                 )
+            )
+            return
+        if session.pending_approval and not isinstance(message, Ping):
+            await session.ws.send_str(
+                encode_message(error("not_approved", "session is pending approval"))
             )
             return
         if isinstance(message, ControlRequest):

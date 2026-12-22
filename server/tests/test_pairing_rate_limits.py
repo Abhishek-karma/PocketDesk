@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import time
@@ -221,25 +222,29 @@ async def test_relay_approval_limits_key_on_device_id(
         screen_source=None,
     )
     server.ws_server.relay_route_id = lambda: "route-relay"
+    codes: list[str] = []
+    server.ws_server.on_approval_required = lambda _name, code: codes.append(code)
     await server.start()
     try:
         device_a, key_a = _issue_attended_device(server, "Phone A")
         device_b, key_b = _issue_attended_device(server, "Phone B")
         async with ClientSession() as client:
             ws_a = await _connect_pending(client, server, device_a, key_a)
+            for _ in range(100):
+                if codes:
+                    break
+                await asyncio.sleep(0.01)
+            code_a = codes[-1]
+            wrong_a = "000000" if code_a != "000000" else "111111"
             for _ in range(5):
                 await ws_a.send_str(
-                    json.dumps(
-                        {"t": "approve_request", "code": _wrong_code(server.pairing)}
-                    )
+                    json.dumps({"t": "approve_request", "code": wrong_a})
                 )
                 assert (await ws_a.receive_json())["code"] == "auth_failed"
 
             for _ in range(2):
                 await ws_a.send_str(
-                    json.dumps(
-                        {"t": "approve_request", "code": _wrong_code(server.pairing)}
-                    )
+                    json.dumps({"t": "approve_request", "code": wrong_a})
                 )
                 assert (await ws_a.receive_json())["code"] == "rate_limited"
             # The third request while locked out sends the error and closes 4413.
@@ -250,13 +255,14 @@ async def test_relay_approval_limits_key_on_device_id(
             assert close.data == 4413
 
             # Same relay egress IP and route id, but a different device id.
-            server.pairing.reset()
             ws_b = await _connect_pending(client, server, device_b, key_b)
-            await ws_b.send_str(
-                json.dumps(
-                    {"t": "approve_request", "code": _wrong_code(server.pairing)}
-                )
-            )
+            for _ in range(100):
+                if len(codes) >= 2:
+                    break
+                await asyncio.sleep(0.01)
+            code_b = codes[-1]
+            wrong_b = "000000" if code_b != "000000" else "111111"
+            await ws_b.send_str(json.dumps({"t": "approve_request", "code": wrong_b}))
             reply = await ws_b.receive_json()
             assert reply["code"] == "auth_failed"
             await ws_b.close()
