@@ -67,7 +67,8 @@ class FileHandler:
                 encode_message(error(exc.code, exc.msg, message.id))
             )
 
-    async def handle_chunk(self, session: Session, data: bytes) -> None:
+    async def handle_chunk(self, session: Session, data: bytes) -> bool:
+        """Accept one file chunk; return False when it was rejected."""
         ws = session.ws
         try:
             chunk = decode_file_chunk(data)
@@ -75,19 +76,20 @@ class FileHandler:
             await ws.send_str(
                 encode_message(error("bad_message", "invalid file chunk"))
             )
-            return
+            return False
         try:
             received = await asyncio.to_thread(
                 session.files.service.chunk, chunk.id, chunk.data
             )
         except TransferError as exc:
             await ws.send_str(encode_message(error(exc.code, exc.msg, chunk.id)))
-            return
+            return False
         now = session.clock.now()
         last = session.files.last_progress.get(chunk.id)
         if last is None or now - last >= 0.5:
             session.files.last_progress[chunk.id] = now
             await ws.send_str(encode_message(FileProgress(id=chunk.id, bytes=received)))
+        return True
 
     async def cleanup(self, session: Session) -> None:
         await asyncio.to_thread(session.files.service.cleanup_all)

@@ -63,11 +63,14 @@ class Session:
     pending_approval: bool = False
     approval_handle: object | None = None
     approval_flow: str = ""
-    # v2 session grant metadata (R5).
+    idle_handle: object | None = None
+    expiry_handle: object | None = None
+    # v2 session grant metadata (R5/R7).
     session_id: str = ""
     granted_at: float = 0.0
     expires_at: float = 0.0
     idle_timeout_s: float = 900.0
+    unattended: bool = False
     held_buttons: set[str] = field(default_factory=set)
     held_keys: set[str] = field(default_factory=set)
     screen: ScreenState = field(default_factory=ScreenState)
@@ -122,6 +125,14 @@ class SessionRegistry:
     def sockets_for(self, digest: str) -> tuple[web.WebSocketResponse, ...]:
         with self._lock:
             return tuple(self._connections.get(digest, ()))
+
+    def sockets_for_device(self, device_id: str) -> tuple[web.WebSocketResponse, ...]:
+        with self._lock:
+            return tuple(
+                ws
+                for ws, session in self._sessions.items()
+                if session.device_id == device_id
+            )
 
     def client_snapshot(self) -> tuple[ClientInfo, ...]:
         with self._lock:

@@ -75,6 +75,8 @@ class DeviceStore:
         self._by_token_hash: dict[str, str] = {}
         self._lock = threading.RLock()
         self.revoke_hook: Callable[[str], None] | None = None
+        # Called with a device id when unattended access is turned off.
+        self.unattended_off_hook: Callable[[str], None] | None = None
         self._load()
 
     def _load(self) -> None:
@@ -236,6 +238,14 @@ class DeviceStore:
             self._save()
         return token
 
+    @staticmethod
+    def _sync_unattended(trust: str, permissions: tuple[str, ...]) -> tuple[str, ...]:
+        """Keep the `unattended` permission in line with the trust state."""
+        kept = tuple(item for item in permissions if item != "unattended")
+        if trust == TRUST_TRUSTED_UNATTENDED:
+            return (*kept, "unattended")
+        return kept
+
     def issue_device(
         self,
         name: str,
@@ -247,6 +257,7 @@ class DeviceStore:
         """Create a key-only v2 device record and return it."""
         if trust not in VALID_TRUST_STATES:
             raise ValueError("bad trust state")
+        permissions = self._sync_unattended(trust, tuple(permissions))
         with self._lock:
             now = self._clock.now()
             record = DeviceRecord(
@@ -254,7 +265,7 @@ class DeviceStore:
                 name=name,
                 token_hash=None,
                 public_key=public_key,
-                permissions=tuple(permissions),
+                permissions=permissions,
                 trust=trust,
                 created=now,
                 last_seen=now,
@@ -311,6 +322,34 @@ class DeviceStore:
 
     update_permissions = set_permissions
     set_device_permissions = set_permissions
+
+    def set_trust(self, device_id: str, trust: str) -> bool:
+        """Change one device's trust state and sync the `unattended` permission.
+
+        Turning unattended off calls ``unattended_off_hook`` so live sessions
+        close at once.
+        """
+        if trust not in VALID_TRUST_STATES:
+            raise ValueError("bad trust state")
+        turned_off = False
+        with self._lock:
+            record = self._devices.get(device_id)
+            if record is None:
+                return False
+            permissions = self._sync_unattended(trust, record.permissions)
+            if record.trust == trust and permissions == record.permissions:
+                return True
+            turned_off = (
+                record.trust == TRUST_TRUSTED_UNATTENDED
+                and trust != TRUST_TRUSTED_UNATTENDED
+            )
+            self._devices[device_id] = replace(
+                record, trust=trust, permissions=permissions
+            )
+            self._save()
+        if turned_off and self.unattended_off_hook is not None:
+            self.unattended_off_hook(device_id)
+        return True
 
     def revoke(self, device_id: str) -> bool:
         """Revoke one device by id, remove its token and notify the revoke hook."""

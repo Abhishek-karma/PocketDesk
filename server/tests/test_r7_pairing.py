@@ -73,6 +73,32 @@ def test_single_pair_flow_burns_after_five_wrong_codes(tmp_path: Path) -> None:
     assert exc.value.code == "auth_failed"
 
 
+def test_multi_flow_wrong_codes_burn_every_active_pair_flow(
+    tmp_path: Path,
+) -> None:
+    pairing = _pairing(tmp_path)
+    first_id, first_code = pairing.create_flow("pair")
+    second_id, second_code = pairing.create_flow("pair")
+    wrong = next(
+        code
+        for code in ("000000", "111111", "222222")
+        if code not in (first_code, second_code)
+    )
+    for _ in range(5):
+        with pytest.raises(PairingError) as exc:
+            pairing.consume_pair(wrong, "10.0.0.1")
+        assert exc.value.code == "auth_failed"
+    # A wrong code cannot be tied to one flow, so it counts for every flow.
+    assert pairing.flow_code(first_id) is None
+    assert pairing.flow_code(second_id) is None
+    with pytest.raises(PairingError) as exc:
+        pairing.consume_pair(first_code, "10.0.0.2")
+    assert exc.value.code == "auth_failed"
+    with pytest.raises(PairingError) as exc:
+        pairing.consume_pair(second_code, "10.0.0.2")
+    assert exc.value.code == "auth_failed"
+
+
 def test_pairing_flow_ttl_expires(tmp_path: Path) -> None:
     clock = FakeClock()
     settings = Settings(

@@ -48,6 +48,9 @@ class Settings:
     max_pair_attempts: int = 5
     ip_lockout_minutes: int = 5
     pairing_global_rate_per_min: int = 20
+    # Unattended session limits. They cannot be disabled (ADR-0005).
+    unattended_idle_timeout_s: int = 900
+    unattended_session_max_s: int = 7 * 24 * 3600
     max_file_size_bytes: int = 2 * 1024**3
     allow_executables: bool = False
     allow_system_actions: bool = False
@@ -78,6 +81,10 @@ class Settings:
             raise ValueError("ip_lockout_minutes must be non-negative")
         if self.pairing_global_rate_per_min < 1:
             raise ValueError("pairing_global_rate_per_min must be at least 1")
+        if self.unattended_idle_timeout_s < 1:
+            raise ValueError("unattended_idle_timeout_s must be at least 1")
+        if self.unattended_session_max_s < 1:
+            raise ValueError("unattended_session_max_s must be at least 1")
         if self.transport_profile not in {"lan", "internet"}:
             raise ValueError("transport_profile must be lan or internet")
         try:

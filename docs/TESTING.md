@@ -86,5 +86,18 @@ sessions on internet profiles, the `not_approved` gate, per-session approval
 codes, wrong-code burn, lockout **4413**, and pending timeout **4401**. It also
 checks that a pairing code and an approval code are never the same.
 
+## R7 unattended session policy tests
+
+`server/tests/test_r7_unattended.py` covers the unattended policy: default
+limits (900 s idle, 7 days absolute) and refusal of zero limits; unattended
+off by default and trust/permission sync plus persistence; configured session
+limits; ping heartbeat does not extend idle (**4000**) or absolute expiry
+(**4401**); `screen_ack`-only passive viewer closes after idle; accepted input
+resets idle but the absolute limit still closes; no active desktop refuses
+input and screen with `not_available` while status traffic works; turning
+unattended off closes a live session **4401** within 2 s. It does not cover
+the Windows lock screen or secure desktop on real hardware; that stays a
+manual check.
+
 ## Failure-case coverage index
 The security cases are enumerated in `SECURITY.md` §12 items 1–18 (with milestone tags): no-hello timeout, bad token, version mismatch, lockout, path traversal, bad key, oversized text frame, unknown binary type, oversized chunk → 4409, checksum mismatch, executable rejection, system gating, foreign IP, fingerprint mismatch, rate limits, panic, revocation, log hygiene.

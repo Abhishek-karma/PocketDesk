@@ -286,9 +286,11 @@ class PairingManager:
                 None,
             )
             if match is None:
+                # A wrong code fails against every active pair flow, so each
+                # flow counts the attempt and burns at the limit. Otherwise
+                # concurrent flows would never burn and allow brute force.
                 self._record_failure(lock_keys, now)
-                if len(pair_flows) == 1:
-                    flow = pair_flows[0]
+                for flow in pair_flows:
                     flow.attempts += 1
                     if flow.attempts >= self._settings.max_pair_attempts:
                         del self._flows[flow.flow_id]

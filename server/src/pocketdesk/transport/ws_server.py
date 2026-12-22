@@ -17,6 +17,7 @@ from pocketdesk.auth.devices import (
     LEGACY_PERMISSIONS,
     TRUST_ATTENDED_ONLY,
     TRUST_TRUSTED_ATTENDED,
+    TRUST_TRUSTED_UNATTENDED,
 )
 from pocketdesk.auth.pairing import PairingError
 from pocketdesk.auth.tokens import TokenStore
@@ -80,6 +81,8 @@ if TYPE_CHECKING:
 
 LOGGER = logging.getLogger("pocketdesk.transport.ws")
 
+# Exact idle-activity list from docs/PROTOCOL-V2.md §4.1.1. Ping/pong,
+# screen_ack, server pushes and rejected messages are not in this set.
 _IDLE_ACTIVITY = frozenset(
     {
         "move",
@@ -92,13 +95,21 @@ _IDLE_ACTIVITY = frozenset(
         "pointer_abs",
         "text",
         "key",
+        "hotkey",
+        "media",
+        "present",
+        "system",
         "screen_start",
+        "screen_update",
         "screen_stop",
         "file_begin",
         "file_end",
+        "file_cancel",
         "control_request",
     }
 )
+# Idle timeout for attended v2 sessions (docs/PROTOCOL-V2.md §4.1.1).
+_ATTENDED_IDLE_TIMEOUT_S = 900.0
 
 _TRANSPORT_PROFILE: ContextVar[str | None] = ContextVar(
     "pocketdesk_transport_profile", default=None
@@ -203,6 +214,7 @@ class WebSocketServer:
             self._set_presenting,
         )
         tokens.revoke_hook = self._on_revoke
+        tokens.devices.unattended_off_hook = self._on_unattended_off
 
     @property
     def capabilities(self) -> tuple[str, ...]:
@@ -285,12 +297,67 @@ class WebSocketServer:
         for ws in self._registry.sockets_for(digest):
             await self._close(ws, code)
 
+    async def disconnect_device(self, device_id: str, code: int = 4401) -> None:
+        for ws in self._registry.sockets_for_device(device_id):
+            await self._close(ws, code)
+
     def client_snapshot(self) -> tuple[ClientInfo, ...]:
         return self._registry.client_snapshot()
 
     async def _close(self, ws: web.WebSocketResponse, code: int) -> None:
         if not ws.closed:
             await ws.close(code=code)
+
+    @staticmethod
+    def _cancel_handle(handle: object | None) -> None:
+        cancel = getattr(handle, "cancel", None)
+        if callable(cancel):
+            cancel()
+
+    def _arm_idle(self, session: Session) -> None:
+        """(Re)start the session idle timer; pending sessions have none yet."""
+        self._cancel_handle(session.idle_handle)
+        session.idle_handle = None
+        if session.pending_approval or session.idle_timeout_s <= 0:
+            return
+        loop = asyncio.get_running_loop()
+        session.idle_handle = loop.call_later(
+            session.idle_timeout_s,
+            lambda: asyncio.create_task(self._close(session.ws, 4000)),
+        )
+
+    def _arm_expiry(self, session: Session) -> None:
+        """Start the absolute session expiry timer when one applies."""
+        self._cancel_handle(session.expiry_handle)
+        session.expiry_handle = None
+        if session.expires_at <= 0:
+            return
+        loop = asyncio.get_running_loop()
+        delay = max(0.0, session.expires_at - self.clock.now())
+        session.expiry_handle = loop.call_later(
+            delay,
+            lambda: asyncio.create_task(self._expire_session(session)),
+        )
+
+    async def _expire_session(self, session: Session) -> None:
+        if session.ws.closed:
+            return
+        await session.ws.send_str(
+            encode_message(error("session_expired", "session expired"))
+        )
+        await self._close(session.ws, 4401)
+
+    def _on_unattended_off(self, device_id: str) -> None:
+        """Close live sessions at once when unattended is turned off."""
+        loop = self._loop
+        if loop is None:
+            return
+
+        def close() -> None:
+            for ws in self._registry.sockets_for_device(device_id):
+                asyncio.create_task(self._close(ws, 4401))
+
+        loop.call_soon_threadsafe(close)
 
     def _set_streaming(self, session: Session, value: bool) -> None:
         self._registry.set_streaming(session, value)
@@ -365,6 +432,8 @@ class WebSocketServer:
             self.idle_timeout,
             lambda: asyncio.create_task(self._close(ws, 4000)),
         )
+        # idle_handle is the pre-auth traffic guard; session timers live on
+        # the Session object after authentication.
 
         try:
             async for msg in ws:
@@ -398,11 +467,10 @@ class WebSocketServer:
                             session.authenticated = True
                             hello_handle.cancel()
                             idle_handle.cancel()
-                            idle_handle = loop.call_later(
-                                session.idle_timeout_s,
-                                lambda: asyncio.create_task(self._close(ws, 4000)),
-                            )
                             self._registry.connect(digest, ws)
+                            if not session.pending_approval:
+                                self._arm_idle(session)
+                            self._arm_expiry(session)
                             if self.paused:
                                 await self._close(ws, 1001)
                                 break
@@ -436,12 +504,11 @@ class WebSocketServer:
                     before_activity = session.last_activity
                     try:
                         await self._dispatch(session, parsed)
-                        if session.last_activity > before_activity:
-                            idle_handle.cancel()
-                            idle_handle = loop.call_later(
-                                session.idle_timeout_s,
-                                lambda: asyncio.create_task(self._close(ws, 4000)),
-                            )
+                        if (
+                            session.last_activity > before_activity
+                            and not session.pending_approval
+                        ):
+                            self._arm_idle(session)
                     except Exception:
                         LOGGER.exception("input injection failed")
                         if not ws.closed:
@@ -468,18 +535,22 @@ class WebSocketServer:
                             )
                         )
                     elif frame_type == FILE_CHUNK:
+                        if session.pending_approval:
+                            await ws.send_str(
+                                encode_message(
+                                    error("not_approved", "session is pending approval")
+                                )
+                            )
+                            continue
                         if "files.upload" not in self._session_permissions(session):
                             await ws.send_str(
                                 encode_message(error("forbidden", "permission denied"))
                             )
                             continue
-                        self._registry.touch(session)
-                        idle_handle.cancel()
-                        idle_handle = loop.call_later(
-                            session.idle_timeout_s,
-                            lambda: asyncio.create_task(self._close(ws, 4000)),
-                        )
-                        await self._files.handle_chunk(session, msg.data)
+                        accepted = await self._files.handle_chunk(session, msg.data)
+                        if accepted:
+                            self._registry.touch(session)
+                            self._arm_idle(session)
                     else:
                         await ws.send_str(
                             encode_message(error("bad_message", "unknown binary type"))
@@ -490,6 +561,9 @@ class WebSocketServer:
         finally:
             hello_handle.cancel()
             idle_handle.cancel()
+            self._cancel_handle(session.idle_handle)
+            self._cancel_handle(session.expiry_handle)
+            self._cancel_handle(session.approval_handle)
             self._arbiter.unregister(session)
             if session.session_id:
                 self._recent_drops[session.session_id] = self.clock.now()
@@ -673,16 +747,22 @@ class WebSocketServer:
         permissions = LEGACY_PERMISSIONS if legacy else record.permissions
         session.permissions = frozenset(permissions)
         internet = self._transport_profile() == "internet"
+        session.unattended = not legacy and record.trust == TRUST_TRUSTED_UNATTENDED
         session.pending_approval = record.trust == TRUST_ATTENDED_ONLY or (
             record.trust == TRUST_TRUSTED_ATTENDED and internet
         )
         import secrets
-        import time
 
+        now = self.clock.now()
         session.session_id = secrets.token_hex(16)
-        session.granted_at = time.time()
-        session.expires_at = session.granted_at + 7 * 24 * 3600
-        session.idle_timeout_s = 900.0
+        session.granted_at = now
+        if session.unattended:
+            # Unattended limits cannot be disabled (ADR-0005).
+            session.expires_at = now + float(self.settings.unattended_session_max_s)
+            session.idle_timeout_s = float(self.settings.unattended_idle_timeout_s)
+        else:
+            session.expires_at = 0.0
+            session.idle_timeout_s = _ATTENDED_IDLE_TIMEOUT_S
         digest = record.token_hash or record.device_id
         self._registry.register(session, record.name, digest)
         self._arbiter.register(session)
@@ -803,6 +883,8 @@ class WebSocketServer:
                     cancel()
                 session.approval_handle = None
             session.pending_approval = False
+            # Idle time starts when the session becomes active.
+            self._registry.touch(session)
             await session.ws.send_str(
                 encode_message(
                     SessionApproved(session=session.digest or session.device)
@@ -841,31 +923,7 @@ class WebSocketServer:
                 encode_message(error("controller_busy", "another session owns input"))
             )
             return
-        _IDLE_RESET = {
-            "move",
-            "click",
-            "down",
-            "up",
-            "scroll",
-            "zoom",
-            "tap_abs",
-            "pointer_abs",
-            "text",
-            "key",
-            "hotkey",
-            "media",
-            "present",
-            "system",
-            "screen_start",
-            "screen_update",
-            "screen_stop",
-            "file_begin",
-            "file_end",
-            "file_cancel",
-            "control_request",
-            "approve_request",
-        }
-        if getattr(message, "t", "") in _IDLE_RESET:
+        if getattr(message, "t", "") in _IDLE_ACTIVITY:
             self._registry.touch(session)
         if not isinstance(message, Move):
             session.moves.flush()

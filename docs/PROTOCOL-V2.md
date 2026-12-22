@@ -255,6 +255,13 @@ pass authentication, version, permission and controller checks first.
   idle timer starts when the session becomes active.
 - The 15 s transport traffic timeout still applies separately. `ping`/`pong`
   keeps the socket alive but does not change `last_activity`.
+- Server status (R7): `trusted_unattended` sessions get `expires_at` and
+  `idle_timeout_s` from `Settings.unattended_session_max_s` (default 7 days)
+  and `Settings.unattended_idle_timeout_s` (default 900 s); both must be
+  positive. Attended v2 sessions have no absolute limit and use 900 s idle.
+  The exact idle list is enforced in dispatch; absolute expiry closes
+  **4401** and idle closes **4000**. Turning unattended off closes live
+  sessions **4401** at once.
 
 ### 4.2 Permission names
 
