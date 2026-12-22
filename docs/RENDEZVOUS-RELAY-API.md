@@ -81,7 +81,10 @@ server_identity_public_key)` in lowercase hex. It is 34 characters:
 - Every token is single-use. `jti` values are kept in a bounded replay cache
   until expiry; reuse gets **4401 `token_reused`**. Expired tokens get
   **4401 `token_expired`**; a token used on the wrong endpoint role gets
-  **4401 `invalid_role`**.
+  **4401 `invalid_role`**. Live entries are never evicted for capacity. If the
+  cache is full, a new token attachment closes with **4413
+  `replay_cache_full`**. An actual reuse still closes with **4401
+  `token_reused`**; the two errors are distinct.
 - The relay service generates an Ed25519 signing key when no key is supplied.
   A hosted deployment must supply and protect a persistent key (decision in
   §10). The PC client can pin the relay public key and verify `pc_token`;
@@ -100,8 +103,13 @@ signing input = "pocketdesk-register-v1\n" +
 
 The signature is Ed25519 by the server identity private key; `route_id` is
 recomputed from `server_identity` and must match; `fingerprint` must equal
-SHA-256 of the public key; `timestamp` must be within ±300 s; `nonce` is
-single-use and cached for 300 s.
+SHA-256 of the public key; `timestamp` must be within ±300 s. A nonce is
+single-use until its signed timestamp can no longer pass validation
+(`timestamp + 300 s`, with a one-second pruning margin). This retains a nonce
+accepted with a future timestamp throughout its full validity window. Live
+entries are never evicted for capacity. A full cache returns **503
+`replay_cache_full`** for a new registration; actual reuse returns **401
+`replayed_nonce`**.
 
 ## 5. HTTP API
 
@@ -138,7 +146,7 @@ Response `200`:
 Errors: `400 bad_json`, `401 bad_signature` / `stale_timestamp` /
 `replayed_nonce`, `403 bad_route` (wrong derived id or fingerprint),
 `400 tls_required` for plain HTTP, `413 payload_too_large`,
-`429 rate_limited`, `503 relay_killed`.
+`429 rate_limited`, `503 relay_killed` / `replay_cache_full`.
 
 ### 5.2 `POST /match`
 
@@ -207,7 +215,7 @@ Relay close codes:
 | 4401 | Missing/invalid/expired/reused token, wrong role, old query auth, or route missing on phone attach. |
 | 4404 | PC offline (no live PC socket for the route). |
 | 4409 | Frame exceeds the 1 MiB transport guard, or a non-binary frame was sent. |
-| 4413 | Byte/rate/session cap, idle timeout, global/per-PC cap, too many PC sockets, TLS required, kill switch, or idle PC socket replaced. |
+| 4413 | Byte/rate/session cap, idle timeout, global/per-PC cap, too many PC sockets, TLS required, kill switch, replay cache full, or idle PC socket replaced. |
 
 ## 6. Limits and bounded state
 
@@ -228,8 +236,8 @@ approval):
 | Max PC sockets | 500 | Idle plus active PC sockets; close 4413. |
 | `pc_token` / `session_token` TTL | 300 s / 60 s | Single-use `jti`. |
 | Rate-limit keys | 4096 | Oldest key evicted; state stays bounded. |
-| Replay cache entries | 4096 | Entries expire with token TTL + 60 s; oldest evicted. |
-| Nonce cache entries | 4096 | 300 s skew window + 60 s. |
+| Replay cache entries | 4096 | Live entries expire at token `exp` and are never evicted. A full cache closes new attachments with 4413 `replay_cache_full`. |
+| Nonce cache entries | 4096 | Retained until the signed timestamp + 300 s validity boundary. A full cache returns 503 `replay_cache_full` for new registrations. |
 
 ### 6.1 Initial upload limit until R10 flow control
 

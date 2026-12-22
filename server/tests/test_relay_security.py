@@ -4,13 +4,19 @@ from __future__ import annotations
 
 import asyncio
 import time
+from types import SimpleNamespace
 
 import pytest
 from aiohttp import ClientSession, WSMsgType
 
-from pocketdesk.relay.limits import BoundedReplayCache, SlidingWindowLimiter
+from pocketdesk.relay.limits import (
+    BoundedReplayCache,
+    ReplayCacheFull,
+    SlidingWindowLimiter,
+)
 from pocketdesk.relay.tokens import (
     TokenError,
+    derive_route_id,
     issue_token,
     public_key_from_b64,
     verify_token,
@@ -28,13 +34,18 @@ from relay_support import (
 )
 
 
-async def _close_code(ws, timeout: float = 5.0) -> int | None:
+async def _close_details(ws, timeout: float = 5.0) -> tuple[int | None, str]:
     deadline = asyncio.get_running_loop().time() + timeout
     while asyncio.get_running_loop().time() < deadline:
         msg = await asyncio.wait_for(ws.receive(), timeout=timeout)
         if msg.type == WSMsgType.CLOSE:
-            return msg.data
+            return msg.data, str(msg.extra)
     raise AssertionError("no close received")
+
+
+async def _close_code(ws, timeout: float = 5.0) -> int | None:
+    code, _reason = await _close_details(ws, timeout)
+    return code
 
 
 @pytest.mark.asyncio
@@ -301,14 +312,25 @@ def test_client_rejects_public_plain_http_relay_url() -> None:
     assert _require_secure_url("http://10.0.0.5:8080")
 
 
-def test_bounded_limit_state_evicts_oldest() -> None:
-    cache = BoundedReplayCache(ttl_s=60, max_entries=2)
-    assert cache.check_and_add("a", 0.0) is True
-    assert cache.check_and_add("b", 0.0) is True
-    assert cache.check_and_add("c", 0.0) is True
+def test_bounded_limit_state_rejects_overflow_without_forgetting() -> None:
+    cache = BoundedReplayCache(max_entries=2)
+
+    def add(key: str, now: float) -> bool:
+        return cache.check_and_add(key, now, expires_at=60.0)
+
+    assert add("a", 0.0) is True
+    assert add("b", 0.0) is True
+    # A full cache must not evict a live replay entry.
+    with pytest.raises(ReplayCacheFull):
+        add("c", 0.0)
+    assert add("a", 0.1) is False
+    assert add("b", 0.1) is False
     assert len(cache) == 2
-    assert cache.check_and_add("a", 0.1) is True  # evicted, so allowed again
-    assert len(cache) == 2
+    # A full cache keeps rejecting new keys until an entry actually expires.
+    with pytest.raises(ReplayCacheFull):
+        add("c", 59.9)
+    assert add("a", 61.0) is True
+    assert add("b", 61.0) is True
 
     limiter = SlidingWindowLimiter(window_s=60, max_keys=2)
     assert limiter.allow("x", 5, 0.0)
@@ -316,6 +338,121 @@ def test_bounded_limit_state_evicts_oldest() -> None:
     assert limiter.allow("z", 5, 0.0)
     assert len(limiter) == 2
     assert not limiter.allow("z", 1, 0.1)
+
+
+@pytest.mark.asyncio
+async def test_registration_nonce_replay_survives_cache_overflow() -> None:
+    service = new_service(max_nonces=1)
+    runner, base = await start_relay(service)
+    try:
+        identity = new_identity()
+        first_nonce = "first-registration-nonce"
+        second_nonce = "second-registration-nonce"
+        async with ClientSession() as client:
+            status, _ = await register_pc(client, base, identity, nonce=first_nonce)
+            assert status == 200
+            # The second unique nonce cannot displace the first live nonce.
+            status, data = await register_pc(client, base, identity, nonce=second_nonce)
+            assert status == 503
+            assert data["error"] == "replay_cache_full"
+            status, data = await register_pc(client, base, identity, nonce=first_nonce)
+            assert status == 401
+            assert data["error"] == "replayed_nonce"
+    finally:
+        await runner.cleanup()
+
+
+@pytest.mark.asyncio
+async def test_future_timestamp_nonce_remains_single_use(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    service = new_service()
+    runner, base = await start_relay(service)
+    clock = {"now": int(time.time())}
+    fake_time = SimpleNamespace(
+        time=lambda: clock["now"], monotonic=lambda: clock["now"]
+    )
+    monkeypatch.setattr("pocketdesk.relay.rendezvous.time", fake_time)
+    try:
+        identity = new_identity()
+        nonce = "future-timestamp-registration-nonce"
+        timestamp = clock["now"] + 300
+        async with ClientSession() as client:
+            status, _ = await register_pc(
+                client, base, identity, nonce=nonce, timestamp=timestamp
+            )
+            assert status == 200
+
+            # Advance beyond the old monotonic retention period. The signed
+            # request is still valid, so its nonce must still be remembered.
+            clock["now"] += 361
+            status, data = await register_pc(
+                client, base, identity, nonce=nonce, timestamp=timestamp
+            )
+            assert status == 401
+            assert data["error"] == "replayed_nonce"
+
+            # At the last valid second the replay is still rejected. One second
+            # later the timestamp itself is stale.
+            clock["now"] = timestamp + 300
+            status, data = await register_pc(
+                client, base, identity, nonce=nonce, timestamp=timestamp
+            )
+            assert status == 401
+            assert data["error"] == "replayed_nonce"
+            clock["now"] += 1
+            status, data = await register_pc(
+                client, base, identity, nonce=nonce, timestamp=timestamp
+            )
+            assert status == 401
+            assert data["error"] == "stale_timestamp"
+    finally:
+        await runner.cleanup()
+
+
+@pytest.mark.asyncio
+async def test_token_replays_survive_cache_overflow() -> None:
+    service = new_service(max_token_replays=1)
+    runner, base = await start_relay(service)
+    sockets = []
+    try:
+        identity = new_identity()
+        route = derive_route_id(identity.public_bytes)
+        now = int(time.time())
+        original = issue_token(
+            service._signing_key,
+            typ="pc",
+            route_id=route,
+            iat=now,
+            exp=now + 300,
+            jti="original-token-replay-id",
+        )
+        other = issue_token(
+            service._signing_key,
+            typ="pc",
+            route_id=route,
+            iat=now,
+            exp=now + 300,
+            jti="other-token-replay-id",
+        )
+
+        async with ClientSession() as client:
+            first = await attach_pc(client, base, original)
+            sockets.append(first)
+            assert await wait_route(service, identity) == route
+
+            # A new token cannot displace the live replay entry.
+            new = await attach_pc(client, base, other)
+            sockets.append(new)
+            assert await _close_details(new) == (4413, "replay_cache_full")
+
+            replay = await attach_pc(client, base, original)
+            sockets.append(replay)
+            assert await _close_details(replay) == (4401, "token_reused")
+    finally:
+        for ws in sockets:
+            await ws.close()
+        await runner.cleanup()
 
 
 @pytest.mark.asyncio
@@ -330,12 +467,18 @@ async def test_bounded_runtime_state_and_cleanup() -> None:
     try:
         identity = new_identity()
         async with ClientSession() as client:
-            for _ in range(5):
-                await register_pc(client, base, identity)
+            registrations = [
+                await register_pc(client, base, identity) for _ in range(5)
+            ]
+            assert [status for status, _ in registrations] == [200, 200, 503, 503, 503]
+            assert all(
+                data["error"] == "replay_cache_full" for _, data in registrations[2:]
+            )
             assert len(service._limiter) <= 2
             assert len(service._nonces) <= 2
 
-            _s, reg = await register_pc(client, base, identity)
+            _s, reg = registrations[0]
+            assert _s == 200
             pc_ws = await attach_pc_reg(client, base, reg)
             _s, match = await match_phone(client, base, reg["route_id"])
             phone_ws = await attach_phone(client, base, match)

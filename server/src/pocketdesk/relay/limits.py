@@ -6,13 +6,16 @@ import collections
 from collections import OrderedDict
 
 
-class BoundedReplayCache:
-    """Remember keys until their TTL. Memory is capped at ``max_entries``."""
+class ReplayCacheFull(Exception):
+    """Raised when a new key cannot be remembered without eviction."""
 
-    def __init__(self, ttl_s: float, max_entries: int = 4096) -> None:
-        self._ttl = float(ttl_s)
+
+class BoundedReplayCache:
+    """Bounded replay cache with caller-supplied absolute expiry times."""
+
+    def __init__(self, max_entries: int = 4096) -> None:
         self._max = max(1, int(max_entries))
-        self._items: OrderedDict[str, float] = OrderedDict()
+        self._items: dict[str, float] = {}
 
     def __len__(self) -> int:
         return len(self._items)
@@ -22,19 +25,15 @@ class BoundedReplayCache:
         for key in expired:
             self._items.pop(key, None)
 
-    def check_and_add(self, key: str, now: float) -> bool:
-        """Return False when ``key`` was already seen and not expired."""
+    def check_and_add(self, key: str, now: float, *, expires_at: float) -> bool:
+        """Return False for a replay; raise ``ReplayCacheFull`` when full."""
         self._prune(now)
         if key in self._items:
             return False
         if len(self._items) >= self._max:
-            # Drop the oldest entry to keep memory bounded.
-            self._items.popitem(last=False)
-        self._items[key] = now + self._ttl
+            raise ReplayCacheFull
+        self._items[key] = expires_at
         return True
-
-    def clear(self) -> None:
-        self._items.clear()
 
 
 class SlidingWindowLimiter:

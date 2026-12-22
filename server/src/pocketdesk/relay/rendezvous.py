@@ -13,7 +13,11 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PublicKey,
 )
 
-from pocketdesk.relay.limits import BoundedReplayCache, SlidingWindowLimiter
+from pocketdesk.relay.limits import (
+    BoundedReplayCache,
+    ReplayCacheFull,
+    SlidingWindowLimiter,
+)
 from pocketdesk.relay.tokens import (
     TokenError,
     b64u_decode,
@@ -112,7 +116,18 @@ class RendezvousMixin:
             validated["signature"],
         ):
             return web.json_response({"error": "bad_signature"}, status=401)
-        if not self._nonces.check_and_add(validated["nonce"], time.monotonic()):
+        try:
+            nonce_added = self._nonces.check_and_add(
+                validated["nonce"],
+                now,
+                # The signed request remains valid through timestamp + 300 s.
+                # Keep the nonce one second beyond that boundary so pruning
+                # cannot make the same request valid again.
+                expires_at=validated["timestamp"] + MAX_CLOCK_SKEW_S + 1,
+            )
+        except ReplayCacheFull:
+            return web.json_response({"error": "replay_cache_full"}, status=503)
+        if not nonce_added:
             return web.json_response({"error": "replayed_nonce"}, status=401)
         expires = now + self._pc_ttl
         token = issue_token(

@@ -17,7 +17,11 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PublicKey,
 )
 
-from pocketdesk.relay.limits import BoundedReplayCache, SlidingWindowLimiter
+from pocketdesk.relay.limits import (
+    BoundedReplayCache,
+    ReplayCacheFull,
+    SlidingWindowLimiter,
+)
 from pocketdesk.relay.maintenance import RelayMaintenance, _PCConn
 from pocketdesk.relay.pump import Tunnel, force_close
 from pocketdesk.relay.rendezvous import RendezvousMixin
@@ -74,10 +78,8 @@ class RelayService(RendezvousMixin, RelayMaintenance):
         self._match_route_limit = int(match_route_rate_per_min)
         self._global_limit = int(global_rate_per_min)
         self._limiter = SlidingWindowLimiter(60.0, max_tracked_keys)
-        self._token_replays = BoundedReplayCache(
-            max(pc_token_ttl_s, session_token_ttl_s) + 60, max_token_replays
-        )
-        self._nonces = BoundedReplayCache(MAX_CLOCK_SKEW_S + 60, max_nonces)
+        self._token_replays = BoundedReplayCache(max_token_replays)
+        self._nonces = BoundedReplayCache(max_nonces)
         self._pc_ttl = int(pc_token_ttl_s)
         self._session_ttl = int(session_token_ttl_s)
         self._max_pc_sockets = int(max_pc_sockets)
@@ -140,9 +142,16 @@ class RelayService(RendezvousMixin, RelayMaintenance):
             if self._killed:
                 await force_close(ws, 4413, b"relay killed")
                 return ws
-            if not self._token_replays.check_and_add(
-                f"pc:{claims['jti']}", time.monotonic()
-            ):
+            try:
+                token_added = self._token_replays.check_and_add(
+                    f"pc:{claims['jti']}",
+                    time.time(),
+                    expires_at=claims["exp"],
+                )
+            except ReplayCacheFull:
+                await force_close(ws, 4413, b"replay_cache_full")
+                return ws
+            if not token_added:
                 await force_close(ws, 4401, b"token_reused")
                 return ws
             if len(self._routes) + self._active_relays >= self._max_pc_sockets:
@@ -197,9 +206,16 @@ class RelayService(RendezvousMixin, RelayMaintenance):
             if self._killed:
                 await force_close(ws, 4413, b"relay killed")
                 return ws
-            if not self._token_replays.check_and_add(
-                f"relay:{claims['jti']}", time.monotonic()
-            ):
+            try:
+                token_added = self._token_replays.check_and_add(
+                    f"relay:{claims['jti']}",
+                    time.time(),
+                    expires_at=claims["exp"],
+                )
+            except ReplayCacheFull:
+                await force_close(ws, 4413, b"replay_cache_full")
+                return ws
+            if not token_added:
                 await force_close(ws, 4401, b"token_reused")
                 return ws
             conn = self._routes.get(route_id)

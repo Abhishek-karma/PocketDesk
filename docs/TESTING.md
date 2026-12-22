@@ -151,12 +151,14 @@ disconnect propagation, concurrent sessions.
 idle timeout 4413, max relays, kill switch 503, duplicate PC replacement
 4413, max PC sockets, byte rate, session byte cap, per-PC relay cap,
 register rate limit.
-- `server/tests/test_relay_security.py` (9 passed): bad signature, bad
+- `server/tests/test_relay_security.py` (12 passed): bad signature, bad
 route/fingerprint, stale timestamp, replayed registration nonce, token
 expiry, wrong role, wrong route, token replay, unauthorized matching, old
 query-token rejection, TLS enforcement and trusted-proxy mode, Host header
 not trusted, payload validation/body cap, binary-only tunnel 4409, bounded
-cache/limiter eviction and runtime cleanup.
+cache overflow with distinct full/replay errors, registration-nonce retention
+after overflow, future-timestamp nonce retention through its validity window,
+PC token replay after overflow, and runtime cleanup with bounded state.
 - `server/tests/test_relay_client.py` (4 passed): PC registration, relay
 fields in `/pair`, relay down leaves LAN v1 pairing and `/ws` working.
 - `server/tests/test_relay_e2e.py` (6 passed): v2 handshake through relay,
@@ -171,8 +173,9 @@ multi-chunk file upload through relay, early `too_large` rejection above
 attempted again after a LAN reconnect, header token and no query string on
 `/relay/phone`, fake host key rejected 4426.
 
-Full checks on 2026-12-22: `ruff check .` and `mypy src` passed; all 314
-server tests passed; `flutter analyze` and all 26 Flutter tests passed.
+Replay-cache checks on 2026-12-22: `ruff check .`, `mypy src`, the 12
+security tests, and all 317 server tests passed. `flutter analyze` and all
+26 Flutter tests passed earlier in this R6 work.
 Windows CI was not available in this Linux workspace.
 
 Still open: hosted relay on two real networks with a physical phone (R6 exit

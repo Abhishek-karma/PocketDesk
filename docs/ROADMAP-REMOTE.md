@@ -1,7 +1,9 @@
 # Next-phase roadmap — LAN + internet remote access
 
-Work top to bottom. Do not start a milestone until the previous milestone's
-exit criteria pass. Tick a box in the same commit as the work. Update
+Work in this order: finish R6, validate R6 on two physical networks, then
+complete R10, then R11, and only then evaluate R8 and R9. Do not start a
+milestone until the previous milestone's exit criteria pass. Tick a box in
+the same commit as the work. Update
 `docs/PROTOCOL-V2.md` or `docs/PROTOCOL.md` before code when a wire message
 changes. Every milestone must keep the current LAN v1 path working.
 
@@ -69,19 +71,6 @@ Relay/TLS is the only internet path for v2.0. Direct connection is optional and 
 - [x] Flutter UI for trust, approval code, and permission-denied states. (Settings shows the saved trust state; `ApprovalScreen` asks for the 6-digit approval code while `hello_ok` is pending; `permission denied` errors show a readable banner even while connected; wrong approval codes do not un-pair. Tests in `mobile/test/pairing_approval_flow_test.dart` and `mobile/test/approval_screen_test.dart`; real-device check is still manual.)
 **Exit:** attended and unattended flows pass threat-model items 3–12; unattended is off by default.
 
-## Milestone R8 — Direct connection evaluation (optional; requires ADR)
-- [ ] Write an ADR that chooses the traversal method (for example TCP hole punching or a UDP transport) and security gate before code. Use no permanent public listener or firewall rule; relay stays the fallback.
-- [ ] Prototype candidate exchange through the rendezvous; allow only a temporary NAT mapping from outbound traffic; fall back to relay on timeout.
-- [ ] Keep the same TLS/session protocol on all paths with v2 device-key auth only (no v1/legacy fallback); classify transport in the session record; measure direct vs relay latency and reliability in `docs/PERF.md`.
-**Exit:** ADR approved; direct path works on common home NATs if adopted, with automatic fallback and no security regression. If not reliable, keep relay as the only internet path.
-
-## Milestone R9 — Screen media evaluation (WebRTC/H.264)
-- [ ] Prototype H.264/VP8 encode in the agent (hardware first, software fallback) and WebRTC transport (if approved dependencies are acceptable).
-- [ ] Benchmark against JPEG-over-TLS on CPU, bandwidth, latency, recovery on loss, and relay cost.
-- [ ] Adopt only if it meets the internet targets in `ARCHITECTURE-REMOTE.md` §8 and an ADR records the decision and dependencies.
-- [ ] Keep JPEG stream as fallback and for LAN.
-**Exit:** decision recorded with data; no LAN regression; human approval for any new dependency.
-
 ## Milestone R10 — File transfer hardening
 - [ ] Credit-based flow control (`file_credit` or agreed mechanism), larger off-loop writes, client backpressure in Flutter.
 - [ ] Per-PC concurrency, per-device/total quota, free-disk floor; early rejection at `file_begin`.
@@ -95,6 +84,19 @@ Relay/TLS is the only internet path for v2.0. Direct connection is optional and 
 - [ ] Android release signing, physical-device QA (camera QR, background, orientation, wake lock) and Windows 10/11 clean-machine install/uninstall.
 - [ ] Threat-model review sign-off; residual risks documented in `THREAT-MODEL.md`.
 **Exit:** measurable acceptance criteria are met or explicitly waived with recorded reasons.
+
+## Milestone R8 — Direct connection evaluation (optional; requires ADR)
+- [ ] Write an ADR that chooses the traversal method (for example TCP hole punching or a UDP transport) and security gate before code. Use no permanent public listener or firewall rule; relay stays the fallback.
+- [ ] Prototype candidate exchange through the rendezvous; allow only a temporary NAT mapping from outbound traffic; fall back to relay on timeout.
+- [ ] Keep the same TLS/session protocol on all paths with v2 device-key auth only (no v1/legacy fallback); classify transport in the session record; measure direct vs relay latency and reliability in `docs/PERF.md`.
+**Exit:** ADR approved; direct path works on common home NATs if adopted, with automatic fallback and no security regression. If not reliable, keep relay as the only internet path.
+
+## Milestone R9 — Screen media evaluation (WebRTC/H.264)
+- [ ] Prototype H.264/VP8 encode in the agent (hardware first, software fallback) and WebRTC transport (if approved dependencies are acceptable).
+- [ ] Benchmark against JPEG-over-TLS on CPU, bandwidth, latency, recovery on loss, and relay cost.
+- [ ] Adopt only if it meets the internet targets in `ARCHITECTURE-REMOTE.md` §8 and an ADR records the decision and dependencies.
+- [ ] Keep JPEG stream as fallback and for LAN.
+**Exit:** decision recorded with data; no LAN regression; human approval for any new dependency.
 
 ## Later / backlog
 Clipboard sync (security review first) · PC → phone transfer · audio streaming ·

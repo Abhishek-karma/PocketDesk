@@ -123,7 +123,12 @@ transport. Options evaluated:
 - **Binary-only tunnel and bounded state:** the relay forwards only binary
   WebSocket frames (text closes 4409) and caps message size, byte rate,
   session bytes, idle time, relays, PC sockets and rate/replay/nonce cache
-  entries. Match requires a live attached PC; no offline route lease queue.
+  entries. Replay caches prune expired entries but never evict live entries
+  for capacity. A full cache rejects new registrations or attachments with a
+  distinct `replay_cache_full` error, while actual reuse remains
+  `replayed_nonce` or `token_reused`. Nonces are retained through the full
+  signed timestamp validity window, including future timestamps. Match
+  requires a live attached PC; no offline route lease queue.
   A new PC attachment replaces the idle PC socket for the same route (4413
   `replaced`).
 - **Initial upload limit until R10:** relay sessions cap total bytes at
