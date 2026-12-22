@@ -65,7 +65,7 @@ class FakeScreen:
 
 @pytest.fixture
 async def relay_and_pc(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    service = RelayService()
+    service = RelayService(require_tls=False)
     runner = web.AppRunner(service.app())
     await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", 0)
@@ -96,10 +96,10 @@ async def relay_and_pc(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         rc = server._relay_client
         for _ in range(100):
             rc = server._relay_client
-            if rc is not None and rc.route_id and rc.route_id in service._pc_sockets:
+            if rc is not None and rc.route_id and rc.route_id in service.active_routes:
                 break
             await asyncio.sleep(0.1)
-        assert rc is not None and rc.route_id in service._pc_sockets
+        assert rc is not None and rc.route_id in service.active_routes
         yield relay_base, server, rc.route_id
     finally:
         await server.stop()
@@ -167,11 +167,17 @@ async def _authed_relay_ws(server: PocketDeskServer, relay_base: str, route_id: 
     codes: list[str] = []
     server.ws_server.on_approval_required = lambda _name, code: codes.append(code)
     async with ClientSession() as client:
-        resp = await client.post(f"{relay_base}/match", json={"route_id": route_id})
-        assert resp.status == 200
+        resp = None
+        for _ in range(100):
+            resp = await client.post(f"{relay_base}/match", json={"route_id": route_id})
+            if resp.status == 200:
+                break
+            await asyncio.sleep(0.05)
+        assert resp is not None and resp.status == 200
         match = await resp.json()
         phone_ws = await client.ws_connect(
-            f"{match['relay_url']}?token={match['session_token']}&role=phone"
+            match["relay_url"],
+            headers={"Authorization": f"Bearer {match['session_token']}"},
         )
         bridge_port, bridge_task, bridge_srv = await _start_bridge(phone_ws)
         try:
@@ -328,3 +334,24 @@ async def test_relay_file_upload(relay_and_pc, tmp_path: Path) -> None:
     saved = tmp_path / "Received" / "relay.txt"
     assert saved.read_bytes() == data
     assert reached == [("relay.txt", len(data))]
+
+
+@pytest.mark.asyncio
+async def test_relay_file_upload_over_limit_rejected_early(relay_and_pc) -> None:
+    relay_base, server, route_id = relay_and_pc
+    limit = server.ws_server.settings.relay_session_max_bytes
+    async with _authed_relay_ws(server, relay_base, route_id) as ws:
+        await ws.send_str(
+            json.dumps(
+                {
+                    "t": "file_begin",
+                    "id": "big1",
+                    "name": "big.bin",
+                    "size": limit + 1,
+                }
+            )
+        )
+        reply = await ws.receive_json()
+        assert reply["t"] == "error"
+        assert reply["code"] == "too_large"
+        assert reply["id"] == "big1"

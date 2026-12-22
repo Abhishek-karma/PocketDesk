@@ -52,12 +52,12 @@ Design inputs: `docs/AUDIT.md`, `docs/ARCHITECTURE-REMOTE.md`,
 **Exit:** security tests in `THREAT-MODEL.md` §6 items 1 and 2 pass; v1 clients still connect on LAN.
 ## Milestone R6 — Rendezvous + byte relay
 Relay/TLS is the only internet path for v2.0. Direct connection is optional and gated by R8.
-- [ ] Write a short rendezvous/relay API spec (registration, signed tokens, matching, limits) before code.
-- [x] Build a self-hostable rendezvous + relay service in Python/aiohttp (or approved equivalent): PC registers outbound, phone connects outbound, opaque byte forwarding only, kill switch.
+- [x] Write a short rendezvous/relay API spec (registration, signed tokens, matching, limits) before code. (`docs/RENDEZVOUS-RELAY-API.md` updated for R6 hardening: identity-derived route ids, signed registration proof and tokens, header auth, split relay paths, TLS requirement, limits and bounded state. Hosting decisions and open issues are listed in spec §10–§11.)
+- [x] Build a self-hostable rendezvous + relay service in Python/aiohttp (or approved equivalent): PC registers outbound, phone connects outbound, opaque byte forwarding only, kill switch. (Hardened: signed registration proof, signed single-use role/route-bound tokens, stable identity-derived `route_id`, stale-socket replacement, cleanup, binary-only tunnel, bounded state and payload validation; `relay/` modules: service, client, tokens, validation, limits, pump, maintenance.)
 - [x] PC and phone connect to the relay with TLS kept end-to-end; the relay never terminates TLS, holds no endpoint private key or identity key, and does not parse frames or versions; no public inbound port on the PC. Internet profiles accept v2 device-key auth only.
 - [x] Enforce protocol frame limits, per-session byte rate, idle timeouts, max relays, no payload logs; layered pairing/approval rate limits key on route id/device id and per PC globally; host identity verification uses the pinned PC key independent of the relay. (Layer limits in `auth/pairing.py`: per-source request bucket, per-source lockout, then per-PC global bucket that counts only requests passing the source layer; relay paths key on `route_id` before device binding and on the authenticated `device_id` after handshake, never the shared relay IP; third request while locked out sends `rate_limited` and closes **4413**. Tests in `test_pairing_rate_limits.py`; 30 tests passed in `test_pairing_rate_limits.py`, `test_auth.py` and `test_v2_handshake.py` on 2026-12-22.)
-- [ ] Tests: relay session works from a second network; relay logs, bytes and memory show no plaintext marker; relay swap/fake identity rejected by host pin; v1/legacy rejected over relay; oversize/abuse rejected; relay down leaves LAN working. (Done: relay logs/state show no plaintext marker for a TLS session through the relay; oversize, byte rate, session byte cap, per-PC relay cap, idle, duplicate PC and register rate limit; relay down leaves LAN v1 pairing and `/ws` working. v1/legacy rejected through the relay tunnel while LAN v1 still works; relay swap to a fake server identity key rejected with 4426 by the Flutter host pin (`mobile/test/relay_swap_test.dart`); relay session over the primary non-loopback interface with a real outbound socket (`test_relay_session_over_non_loopback_interface`; passes on 2026-12-22, see `docs/TESTING.md`; skips if no non-loopback IPv4). Limit: both ends share one host, so NAT and two physical networks remain a manual release check. Functional exit checks added in `test_relay_exit.py`: remote control (mouse/keyboard/text), screen JPEG frame, and multi-chunk file upload through the relay with a v2 device-key session; 3 passed on 2026-12-22, see `docs/TESTING.md`. Layered pairing/approval rate limits are covered by `test_pairing_rate_limits.py`. Still open for R6: hosted two-network check and relay API spec approval.)
-**Exit:** attended internet control, screen (JPEG) and file upload work through the relay; threat-model items 13–17 pass.
+- [ ] Tests: relay session works from a second network; relay logs, bytes and memory show no plaintext marker; relay swap/fake identity rejected by host pin; v1/legacy rejected over relay; oversize/abuse rejected; relay down leaves LAN working. (Done: relay logs/state show no plaintext marker for a TLS session through the relay; oversize, byte rate, session byte cap, per-PC relay cap, idle, duplicate PC and register rate limit; relay down leaves LAN v1 pairing and `/ws` working. v1/legacy rejected through the relay tunnel while LAN v1 still works; relay swap to a fake server identity key rejected with 4426 by the Flutter host pin (`mobile/test/relay_swap_test.dart`); relay session over the primary non-loopback interface with a real outbound socket (`test_relay_session_over_non_loopback_interface`; passes on 2026-12-22, see `docs/TESTING.md`; skips if no non-loopback IPv4). Limit: both ends share one host, so NAT and two physical networks remain a manual release check. Functional exit checks added in `test_relay_exit.py`: remote control (mouse/keyboard/text), screen JPEG frame, and multi-chunk file upload through the relay with a v2 device-key session; the early over-limit upload check also passes; 4 passed on 2026-12-22, see `docs/TESTING.md`. Layered pairing/approval rate limits are covered by `test_pairing_rate_limits.py`. Still open for R6: hosted two-network check on real networks with a physical phone. R6 hardening tests added in `test_relay_security.py`, `test_relay_hardening.py`, `test_relay_e2e.py`, `test_relay_exit.py`, `test_relay_client.py`, `test_relay.py` and `mobile/test/relay_fallback_test.dart`, `relay_retry_test.dart`, `relay_swap_test.dart`; see `docs/TESTING.md`. Initial relay uploads are capped at 100 MB (`relay_session_max_bytes`) and rejected early with `too_large` until R10 flow control.)
+**Exit:** attended internet control, screen (JPEG) and file upload work through the relay; threat-model items 13–17 pass. **Open:** hosted two-network release check with a physical phone, Windows CI run, and hosting decisions (provider, domain, budget, persistent signing key, remote kill-switch admin); R6 is not complete until those pass.
 
 ## Milestone R7 — Attended and unattended access UX
 - [x] Internet pairing code (approved rules: 6 digits, 120 s TTL default/max, single use, 5-attempt burn, one code per flow, layered per-flow/per-route-device/global rate limits, 5-minute lockout) over the end-to-end channel; multi-pairing store with existing lockout counters. (Server `pair_request`/`pair_ok`, key-only device records, per-flow codes, layered limits, multi-flow wrong-attempt burn; tray `Show pairing code` creates and shows the code in the menu; Flutter `PairingService.pairV2` sends `pair_request` over the pinned v2 WebSocket with the device key and stores no bearer token; old LAN servers may use the v1 `/pair` fallback. Tests in `test_r7_pairing.py`, `test_r7_devices_ui.py`, `mobile/test/pairing_approval_flow_test.dart`. Manual LAN phone pair with the tray code is still a release check.)
@@ -122,23 +122,27 @@ ADRs 0001–0008, all accepted):
   6-digit code first, JPEG over TLS for v2.0, optional service install, v1/v2
   coexistence.
 
-- `route_id` persistence decision (2026-12-22): `route_id` is currently
-  ephemeral. The relay generates it in memory on PC registration and
-  `RelayClient` holds it only for the process lifetime; the phone saves the
-  value it got at pairing. After a PC restart the old `route_id` no longer
-  matches, so relay match fails. Defect: paired phones lose unattended
-  internet access after a PC restart. A stable `route_id` is desired, but it
-  needs an approved relay API change (PC-claimed or identity-derived
-  `route_id` plus stale-socket cleanup). Until then, `DeskClient` falls back
-  to the direct LAN endpoint when relay match fails, so phones on the local
-  network keep working. Revisit with the relay API spec.
+- `route_id` persistence decision (2026-12-22, implemented): Option A is
+  approved and implemented. `route_id` is derived from the PC's persistent
+  server identity public key (`r_` + first 128 bits of SHA-256 over a
+  domain-separated public key), so it survives PC and relay restarts. PC
+  registration signs the route/nonce/timestamp with the server identity key;
+  tokens use `Authorization: Bearer` on `/relay/pc` and `/relay/phone`;
+  public deployments require HTTPS/WSS; pairing/approval codes stay inside
+  end-to-end TLS. `DeskClient` still falls back to LAN for a failed relay
+  attempt, and retries the relay on the next reconnect.
 
 Still needing explicit approval (no decision is made here):
 
-- Relay/rendezvous hosting provider, domain, owner and bandwidth budget
-  before R6. No provider, domain or spending budget is selected in these docs.
+- Relay/rendezvous hosting provider, domain, owner, bandwidth budget,
+  persistent rendezvous signing key/storage, relay key pinning in Flutter,
+  protected remote kill-switch admin and log retention before hosting. No
+  provider, domain or spending budget is selected in these docs.
 - The chosen crypto/key-storage dependency for device keys, after evaluation
   (and later WebRTC/TURN dependencies in R9).
 - R8 direct-connection ADR and R9 WebRTC/H.264 + TURN decision and costs.
-- Signature encoding/test vectors and the rendezvous/relay wire API spec
-  (`PROTOCOL-V2.md` §10).
+- Hosted two-network relay release check with a physical phone (R6 exit
+  criterion). The relay wire API spec is written in
+  `docs/RENDEZVOUS-RELAY-API.md`; its open values/issues are in §10–§11.
+  R10 flow control is still needed to lift the initial 100 MB relay upload
+  cap.

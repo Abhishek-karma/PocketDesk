@@ -93,3 +93,47 @@ transport. Options evaluated:
 - Rate limits for pairing and approval on the relay path cannot rely on the
   phone's source IP alone (it is the relay egress IP); they must key on the
   relay route id and device id as well (`docs/PROTOCOL-V2.md` §5.1).
+
+## Amendment 2026-12-22 — R6 hardening decisions
+
+- **Stable route id (Option A):** `route_id` is derived from the PC's
+  persistent server identity public key: `r_` plus the first 128 bits of
+  SHA-256("pocketdesk-route-v1" || public key). No relay route table is
+  needed. Rotating the PC identity key changes the route and requires a
+  re-pair (**4426**).
+- **Registration proof:** PC registration signs
+  `pocketdesk-register-v1\n<route_id>\n<nonce>\n<timestamp>` with the server
+  identity key; the service checks timestamp (±300 s), single-use nonce and
+  the derived route/fingerprint.
+- **Signed tokens:** Ed25519 over `pd1.<base64url payload>.<base64url sig>`;
+  claims bind role (`pc` or `relay`), route, `iat`, `exp` and single-use
+  `jti`. Default TTLs are 300 s for PC tokens and 60 s for session tokens.
+  Uses the existing vetted `cryptography` library; no new dependency.
+- **Header auth and split paths:** tokens travel only in
+  `Authorization: Bearer`, on `/relay/pc` and `/relay/phone`. Query-string
+  tokens and the old `/relay` path are rejected. Response URLs are built from
+  configured `public_url` or the local listening socket, never the `Host`
+  header.
+- **TLS required for public deployments:** `require_tls` defaults to on;
+  HTTP gets `tls_required`, plain WebSocket upgrades close 4413. Plain HTTP
+  is only for explicit tests/private development. Reverse-proxy header trust
+  is off by default.
+- **Pairing and approval codes:** remain exclusively inside end-to-end TLS;
+  the relay API never accepts or forwards them to rendezvous.
+- **Binary-only tunnel and bounded state:** the relay forwards only binary
+  WebSocket frames (text closes 4409) and caps message size, byte rate,
+  session bytes, idle time, relays, PC sockets and rate/replay/nonce cache
+  entries. Match requires a live attached PC; no offline route lease queue.
+  A new PC attachment replaces the idle PC socket for the same route (4413
+  `replaced`).
+- **Initial upload limit until R10:** relay sessions cap total bytes at
+  100,000,000 (~95 MiB) and `Settings.relay_session_max_bytes` matches it.
+  On internet profiles `file_begin` above that limit is rejected early with
+  `too_large`. Screen, control and file bytes share one session budget until
+  R10 flow control and quotas land.
+- **Phone retry/fallback:** a failed relay match falls back to LAN for that
+  attempt only; the next reconnect tries the relay again. PC relays retry
+  registration/attach with backoff and re-attach after session end or relay
+  restart.
+- Hosting provider, domain, persistent signing key, remote kill-switch admin
+  and budget remain unselected.

@@ -64,10 +64,11 @@ with a v2 device-key session:
 - `test_relay_file_upload`: a multi-chunk file upload finishes with `file_ok`,
   the saved file matches the sent bytes and the PC receives the notification.
 
-Ran on 2026-12-22 in the Linux dev VM: 3 passed. These tests check the
-functional part of the R6 exit criteria. They do not replace the manual
-release checks (hosted relay across two real networks, NAT/firewall, threat
-model items 13-17 on the deployed relay).
+Ran on 2026-12-22 in the Linux dev VM: 4 passed, including early rejection
+above the initial relay upload cap. These tests check the functional part of
+the R6 exit criteria. They do not replace the manual release checks (hosted
+relay across two real networks, NAT/firewall, threat model items 13-17 on the
+deployed relay).
 
 Layered pairing and approval limits are covered by
 `server/tests/test_pairing_rate_limits.py`: per-source request buckets and
@@ -139,6 +140,44 @@ phone pairing/approval run.
 - v1 `system` keeps the server-capability rule.
 - `trusted_unattended` without the `unattended` permission goes pending and
   gets `not_approved` until approved.
+
+## R6 relay security and reliability hardening tests
+
+Run on 2026-12-22 in the Linux workspace unless noted:
+
+- `server/tests/test_relay.py` (4 passed): binary forwarding, header auth,
+disconnect propagation, concurrent sessions.
+- `server/tests/test_relay_hardening.py` (10 passed): oversized frame 4409,
+idle timeout 4413, max relays, kill switch 503, duplicate PC replacement
+4413, max PC sockets, byte rate, session byte cap, per-PC relay cap,
+register rate limit.
+- `server/tests/test_relay_security.py` (9 passed): bad signature, bad
+route/fingerprint, stale timestamp, replayed registration nonce, token
+expiry, wrong role, wrong route, token replay, unauthorized matching, old
+query-token rejection, TLS enforcement and trusted-proxy mode, Host header
+not trusted, payload validation/body cap, binary-only tunnel 4409, bounded
+cache/limiter eviction and runtime cleanup.
+- `server/tests/test_relay_client.py` (4 passed): PC registration, relay
+fields in `/pair`, relay down leaves LAN v1 pairing and `/ws` working.
+- `server/tests/test_relay_e2e.py` (6 passed): v2 handshake through relay,
+v1/legacy rejected with LAN v1 still working, non-loopback outbound socket,
+no plaintext marker in logs/relay state, phone reconnect after drop, relay
+restart recovery with the same stable route id.
+- `server/tests/test_relay_exit.py` (4 passed): remote control, screen frame,
+multi-chunk file upload through relay, early `too_large` rejection above
+`relay_session_max_bytes`.
+- `mobile/test/relay_fallback_test.dart`, `relay_retry_test.dart`,
+`relay_swap_test.dart` (3 passed): LAN fallback after relay failure, relay
+attempted again after a LAN reconnect, header token and no query string on
+`/relay/phone`, fake host key rejected 4426.
+
+Full checks on 2026-12-22: `ruff check .` and `mypy src` passed; all 314
+server tests passed; `flutter analyze` and all 26 Flutter tests passed.
+Windows CI was not available in this Linux workspace.
+
+Still open: hosted relay on two real networks with a physical phone (R6 exit
+criterion), Windows CI run, and operator decisions in
+`docs/RENDEZVOUS-RELAY-API.md` §10.
 
 ## Failure-case coverage index
 The security cases are enumerated in `SECURITY.md` §12 items 1–18 (with milestone tags): no-hello timeout, bad token, version mismatch, lockout, path traversal, bad key, oversized text frame, unknown binary type, oversized chunk → 4409, checksum mismatch, executable rejection, system gating, foreign IP, fingerprint mismatch, rate limits, panic, revocation, log hygiene.

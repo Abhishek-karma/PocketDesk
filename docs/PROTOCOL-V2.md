@@ -62,14 +62,19 @@ The relay is addressed by opaque ids, not secrets. It must not parse or store
 application messages.
 
 ```
-Phone -> Relay: CONNECT <pc_rendezvous_id> <device_id> <relay_token>
-PC    -> Relay: ATTACH  <pc_rendezvous_id> <relay_token>
-Relay -> both : PAIRED
+Phone -> Relay: GET /relay/phone  Authorization: Bearer <session_token>
+PC    -> Relay: GET /relay/pc     Authorization: Bearer <pc_token>
+Relay -> both : PAIRED (binary frames only)
 ```
 
-- `relay_token` is a short-lived signed token issued by the rendezvous service;
-  it proves the device is allowed to reach that PC id, not that the device is
-  paired with the PC. The PC still authenticates the device in `hello_v2`.
+- `route_id` is stable and derived from the PC server identity public key
+  (`docs/RENDEZVOUS-RELAY-API.md` §3). It is public, not a secret.
+- `pc_token` and `session_token` are short-lived signed Ed25519 tokens bound
+  to role, route, expiry and a single-use `jti` (`docs/RENDEZVOUS-RELAY-API.md`
+  §4). They prove permission to route to that PC id, not that the device is
+  paired with the PC. Tokens travel only in the `Authorization` header; old
+  query-string tokens are rejected. The PC still authenticates the device in
+  `hello_v2`.
 - The relay matches one phone connection to one PC connection, then copies bytes
   both ways with per-session byte/rate limits and idle timeout.
 - A relay connection never starts a session by itself.
@@ -479,7 +484,11 @@ All v1 feature messages keep their v1 shape and rules unless listed here.
   `error: flow_control_required`.
 - Quotas: server may reject `file_begin` with `too_large` or `forbidden`
   (disk floor, per-device daily/total quota, per-PC active uploads). These are
-  server policy, not client-visible new message types.
+  server policy, not client-visible new message types. Initial relay limit
+  until R10 flow control: on internet/relay profiles `file_begin` with `size`
+  above `Settings.relay_session_max_bytes` (default 100,000,000 bytes) is
+  rejected early with `too_large`; screen, control and file bytes share the
+  relay session budget.
 - Progress cadence remains ≤ 1 message per 500 ms per transfer.
 
 ### 6.3 Input and system
@@ -548,10 +557,11 @@ Add:
 3. Crypto and key-storage dependency choice (evaluate before adoption; record
    in an ADR or milestone note).
 4. `file_credit` credit accounting details (bytes vs chunks, refill frequency).
-5. Rendezvous/relay wire API (registration, tokens, pairing, route-id rate
-   limit keys) needs its own short spec before implementation.
-6. Relay hosting, domain, owner and bandwidth budget (human decision before
-   R6; not selected in these docs).
+5. Rendezvous/relay wire API is specified in
+   `docs/RENDEZVOUS-RELAY-API.md`; open hosting and key-pinning decisions are
+   listed there.
+6. Relay hosting, domain, owner, signing key and bandwidth budget (human
+   decision before R6 hosting; not selected in these docs).
 7. Direct-path traversal method and deployment gate (separate ADR before R8).
 8. WebRTC/H.264/TURN decision and dependency approval (R9).
 

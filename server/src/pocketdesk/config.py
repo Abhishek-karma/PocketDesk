@@ -52,6 +52,10 @@ class Settings:
     unattended_idle_timeout_s: int = 900
     unattended_session_max_s: int = 7 * 24 * 3600
     max_file_size_bytes: int = 2 * 1024**3
+    # Initial relay-session byte cap (matches RelaxService default). Until R10
+    # flow control lands, uploads on internet-relay profiles are rejected
+    # early above this budget so they do not fail mid-transfer at the relay.
+    relay_session_max_bytes: int = 100_000_000
     allow_executables: bool = False
     allow_system_actions: bool = False
     single_controller: bool = False
@@ -67,6 +71,8 @@ class Settings:
             raise ValueError("port must be between 0 and 65535")
         if self.max_file_size_bytes < 0:
             raise ValueError("max_file_size_bytes must be non-negative")
+        if self.relay_session_max_bytes < 1:
+            raise ValueError("relay_session_max_bytes must be at least 1")
         if self.max_concurrent_transfers < 1:
             raise ValueError("max_concurrent_transfers must be at least 1")
         if self.log_level.upper() not in VALID_LEVELS:

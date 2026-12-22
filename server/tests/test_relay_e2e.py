@@ -25,7 +25,7 @@ WEB_DIR = Path(__file__).parents[1] / "web"
 
 @pytest.fixture
 async def relay_and_pc(tmp_path, monkeypatch):
-    service = RelayService()
+    service = RelayService(require_tls=False)
     app = service.app()
     runner = web.AppRunner(app)
     await runner.setup()
@@ -63,10 +63,10 @@ async def relay_and_pc(tmp_path, monkeypatch):
     assert rc is not None and rc.route_id
     # Wait for the PC socket to be live on the relay.
     for _ in range(100):
-        if rc.route_id in service._pc_sockets:
+        if rc.route_id in service.active_routes:
             break
         await asyncio.sleep(0.1)
-    assert rc.route_id in service._pc_sockets
+    assert rc.route_id in service.active_routes
     route_id = rc.route_id
 
     yield relay_base, server, service, route_id
@@ -151,11 +151,17 @@ async def _start_bridge(phone_ws, host: str = "127.0.0.1"):
 async def _relay_ws(relay_base: str, route_id: str, host: str = "127.0.0.1"):
     """Connect a TLS client to the PC through the relay like the phone app."""
     async with ClientSession() as client:
-        resp = await client.post(f"{relay_base}/match", json={"route_id": route_id})
-        assert resp.status == 200
+        resp = None
+        for _ in range(100):
+            resp = await client.post(f"{relay_base}/match", json={"route_id": route_id})
+            if resp.status == 200:
+                break
+            await asyncio.sleep(0.05)
+        assert resp is not None and resp.status == 200
         match = await resp.json()
         phone_ws = await client.ws_connect(
-            f"{match['relay_url']}?token={match['session_token']}&role=phone"
+            match["relay_url"],
+            headers={"Authorization": f"Bearer {match['session_token']}"},
         )
         bridge_port, bridge_task, bridge_srv = await _start_bridge(phone_ws, host)
         try:
@@ -249,7 +255,7 @@ async def test_relay_session_over_non_loopback_interface(tmp_path, monkeypatch) 
     host = _non_loopback_ipv4()
     if host is None:
         pytest.skip("no non-loopback IPv4 interface")
-    service = RelayService()
+    service = RelayService(require_tls=False)
     runner = web.AppRunner(service.app())
     await runner.setup()
     site = web.TCPSite(runner, "0.0.0.0", 0)
@@ -281,10 +287,10 @@ async def test_relay_session_over_non_loopback_interface(tmp_path, monkeypatch) 
         rc = server._relay_client
         assert rc is not None
         for _ in range(100):
-            if rc.route_id and rc.route_id in service._pc_sockets:
+            if rc.route_id and rc.route_id in service.active_routes:
                 break
             await asyncio.sleep(0.1)
-        assert rc.route_id in service._pc_sockets
+        assert rc.route_id in service.active_routes
         # The PC registered through the relay and got a non-loopback ws URL.
         assert rc.pc_relay_url.startswith(f"ws://{host}:{relay_port}/")
         record, key = _issue_key_device(server)
@@ -333,3 +339,95 @@ async def test_relay_logs_no_plaintext_marker(
 
     assert canary not in caplog.text
     assert canary not in repr(vars(service))
+
+
+@pytest.mark.asyncio
+async def test_phone_reconnect_after_drop(relay_and_pc):
+    relay_base, server, service, route_id = relay_and_pc
+    record, key = _issue_key_device(server)
+    for nonce in ("reconnect-nonce-1", "reconnect-nonce-2"):
+        for _ in range(200):
+            if route_id in service.active_routes:
+                break
+            await asyncio.sleep(0.05)
+        assert route_id in service.active_routes
+        async with _relay_ws(relay_base, route_id) as ws:
+            challenge = await ws.receive_json()
+            assert challenge["t"] == "challenge"
+            await ws.send_str(json.dumps(_signed_hello(server, record, key, nonce)))
+            reply = await ws.receive_json()
+            assert reply["t"] == "hello_ok"
+
+
+@pytest.mark.asyncio
+async def test_relay_restart_recovery(tmp_path, monkeypatch):
+    from relay_support import new_service
+
+    first = new_service()
+    runner1 = web.AppRunner(first.app(), access_log=None)
+    await runner1.setup()
+    site1 = web.TCPSite(runner1, "127.0.0.1", 0)
+    await site1.start()
+    port = site1._server.sockets[0].getsockname()[1]
+    base = f"http://127.0.0.1:{port}"
+
+    monkeypatch.setattr(PocketDeskServer, "show_qr", lambda self: None)
+    from pocketdesk.transport.discovery import Discovery
+
+    monkeypatch.setattr(Discovery, "start", lambda self: None)
+    settings = Settings(
+        config_dir=tmp_path,
+        port=0,
+        server_name="RESTART-PC",
+        pairing_global_rate_per_min=1000,
+        relay_url=base,
+    )
+    from pocketdesk.input.base import Injectors
+
+    server = PocketDeskServer(
+        settings,
+        web_dir=WEB_DIR,
+        injectors=Injectors(),
+        screen_source=None,
+    )
+    await server.start()
+    try:
+        rc = server._relay_client
+        assert rc is not None
+        for _ in range(100):
+            if rc.route_id and rc.route_id in first.active_routes:
+                break
+            await asyncio.sleep(0.1)
+        route_id = rc.route_id
+        assert route_id in first.active_routes
+
+        await runner1.cleanup()
+        second = new_service()
+        runner2 = web.AppRunner(second.app(), access_log=None)
+        await runner2.setup()
+        site2 = web.TCPSite(runner2, "127.0.0.1", port)
+        await site2.start()
+        try:
+            for _ in range(150):
+                if route_id in second.active_routes:
+                    break
+                await asyncio.sleep(0.1)
+            assert route_id in second.active_routes
+            # The relay is new, but the PC kept the same stable route id.
+            assert rc.route_id == route_id
+            async with _relay_ws(base, route_id) as ws:
+                challenge = await ws.receive_json()
+                assert challenge["t"] == "challenge"
+                record, key = _issue_key_device(server)
+                await ws.send_str(
+                    json.dumps(
+                        _signed_hello(server, record, key, "after-restart-nonce")
+                    )
+                )
+                reply = await ws.receive_json()
+                assert reply["t"] == "hello_ok"
+        finally:
+            await runner2.cleanup()
+    finally:
+        await server.stop()
+        await runner1.cleanup()

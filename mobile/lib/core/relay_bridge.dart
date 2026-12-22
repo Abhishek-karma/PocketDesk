@@ -15,6 +15,13 @@ class RelayBridge {
   Socket? _socket;
   bool _closed = false;
 
+  static const Duration _timeout = Duration(seconds: 5);
+
+  static bool _isLoopback(String host) {
+    final value = host.toLowerCase();
+    return value == '127.0.0.1' || value == 'localhost' || value == '::1';
+  }
+
   String _httpBase() {
     var value = relayUrl.trim();
     if (value.startsWith('ws://')) {
@@ -24,39 +31,69 @@ class RelayBridge {
     }
     final uri = Uri.tryParse(value);
     if (uri == null || uri.host.isEmpty) {
-      return value;
+      throw StateError('invalid relay URL');
     }
-    final port = uri.hasPort ? uri.port : (uri.scheme == 'https' ? 443 : 80);
-    return '${uri.scheme}://${uri.host}:$port';
+    final scheme = uri.scheme.toLowerCase();
+    if (scheme != 'https' && scheme != 'http') {
+      throw StateError('invalid relay URL');
+    }
+    if (scheme == 'http' && !_isLoopback(uri.host)) {
+      throw StateError('relay requires HTTPS/WSS');
+    }
+    final port = uri.hasPort ? uri.port : (scheme == 'https' ? 443 : 80);
+    return '$scheme://${uri.host}:$port';
+  }
+
+  void _validateWsUrl(String value) {
+    final uri = Uri.tryParse(value);
+    if (uri == null || uri.host.isEmpty) {
+      throw StateError('invalid relay WebSocket URL');
+    }
+    final scheme = uri.scheme.toLowerCase();
+    if (scheme == 'ws' && _isLoopback(uri.host)) return;
+    if (scheme == 'wss') return;
+    throw StateError('relay requires HTTPS/WSS');
   }
 
   Future<int> start() async {
     final base = _httpBase();
-    // Match with the relay to obtain a session token.
-    final client = HttpClient();
+    final client = HttpClient()..connectionTimeout = _timeout;
     try {
-      final request = await client.postUrl(Uri.parse('$base/match'));
+      final request = await client
+          .postUrl(Uri.parse('$base/match'))
+          .timeout(_timeout);
       request.headers.contentType = ContentType.json;
       request.write(jsonEncode({'route_id': routeId}));
-      final response = await request.close();
-      final body = await response.transform(utf8.decoder).join();
+      final response = await request.close().timeout(_timeout);
+      final body = await response.transform(utf8.decoder).join().timeout(_timeout);
+      if (response.statusCode != 200) {
+        throw StateError('relay match failed (${response.statusCode})');
+      }
       final payload = jsonDecode(body);
       if (payload is! Map<String, dynamic>) {
         throw StateError('bad relay response');
       }
       final sessionToken = payload['session_token'];
       final relayWsUrl = payload['relay_url'];
-      if (sessionToken is! String || relayWsUrl is! String) {
+      if (sessionToken is! String ||
+          sessionToken.isEmpty ||
+          relayWsUrl is! String ||
+          relayWsUrl.isEmpty) {
         throw StateError('missing relay session');
       }
-      // Connect to the relay as the phone.
-      final wsUrl = '$relayWsUrl?token=${Uri.encodeQueryComponent(sessionToken)}&role=phone';
-      _relaySocket = await WebSocket.connect(wsUrl);
-      // Open a local TCP port and bridge the first client connection.
+      _validateWsUrl(relayWsUrl);
+      // Tokens travel only in the Authorization header, never in the URL.
+      _relaySocket = await WebSocket.connect(
+        relayWsUrl,
+        headers: {'Authorization': 'Bearer $sessionToken'},
+      ).timeout(_timeout);
       _server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
       final port = _server!.port;
       unawaited(_acceptAndBridge());
       return port;
+    } catch (_) {
+      await close();
+      rethrow;
     } finally {
       client.close(force: true);
     }
@@ -84,7 +121,8 @@ class RelayBridge {
           if (data is List<int>) {
             socket.add(data);
           } else if (data is String) {
-            socket.write(data);
+            // Relay carries opaque binary bytes only.
+            relaySocket.close(4409, 'binary frames only');
           }
         } catch (_) {}
       },

@@ -1,281 +1,268 @@
-"""Self-hosted rendezvous and opaque byte relay (R6)."""
+"""Self-hostable rendezvous and opaque byte relay (R6, hardened).
+
+The relay authenticates PC registration with a server identity proof, issues
+signed short-lived role/route-bound tokens, and copies only binary WebSocket
+frames between one phone and one PC socket. It never inspects TLS payload.
+"""
 
 from __future__ import annotations
 
 import asyncio
-import collections
-import contextlib
-import secrets
 import time
-import uuid
 from typing import Any
 
 from aiohttp import WSMsgType, web
+from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+    Ed25519PrivateKey,
+    Ed25519PublicKey,
+)
+
+from pocketdesk.relay.limits import BoundedReplayCache, SlidingWindowLimiter
+from pocketdesk.relay.maintenance import RelayMaintenance, _PCConn
+from pocketdesk.relay.pump import Tunnel, force_close
+from pocketdesk.relay.rendezvous import RendezvousMixin
+from pocketdesk.relay.tokens import (
+    b64u_encode,
+)
+from pocketdesk.relay.validation import (
+    bearer_token,
+    validate_public_url,
+)
 
 __all__ = ["RelayService", "create_app"]
 
+MAX_CLOCK_SKEW_S = 300
+PC_TOKEN_TTL_S = 300
+SESSION_TOKEN_TTL_S = 60
 
-class RelayService:
+
+class RelayService(RendezvousMixin, RelayMaintenance):
     def __init__(
         self,
-        rate_limit: int = 20,
+        *,
+        signing_key: Ed25519PrivateKey | None = None,
+        require_tls: bool = True,
+        public_url: str = "",
+        trust_proxy_headers: bool = False,
+        register_rate_per_min: int = 20,
+        match_rate_per_min: int = 20,
+        match_route_rate_per_min: int = 10,
+        global_rate_per_min: int = 120,
+        max_tracked_keys: int = 4096,
+        max_token_replays: int = 4096,
+        max_nonces: int = 4096,
+        pc_token_ttl_s: int = PC_TOKEN_TTL_S,
+        session_token_ttl_s: int = SESSION_TOKEN_TTL_S,
+        max_pc_sockets: int = 500,
         max_relays: int = 100,
         max_relays_per_pc: int = 4,
         idle_timeout: float = 30.0,
         max_message_bytes: int = 1_048_576,
         max_session_bytes: int = 100_000_000,
         max_bytes_per_second: int = 5_000_000,
+        sweep_interval: float = 1.0,
     ) -> None:
-        self._pc_sockets: dict[str, web.WebSocketResponse] = {}
-        self._pc_events: dict[str, asyncio.Event] = {}
-        self._pc_tokens: dict[str, str] = {}
-        self._sessions: dict[str, str] = {}
-        self._rate_limit = rate_limit
-        self._rate_hits: dict[str, list[float]] = {}
-        self._max_relays = max_relays
-        self._max_relays_per_pc = max_relays_per_pc
-        self._idle_timeout = idle_timeout
-        self._max_message_bytes = max_message_bytes
-        self._max_session_bytes = max_session_bytes
-        self._max_bytes_per_second = max_bytes_per_second
+        self._signing_key = signing_key or Ed25519PrivateKey.generate()
+        self._public_key: Ed25519PublicKey = self._signing_key.public_key()
+        self._require_tls = bool(require_tls)
+        self._public_url = validate_public_url(public_url)
+        if self._require_tls and self._public_url.startswith("http://"):
+            raise ValueError("public_url must use https when require_tls is on")
+        self._trust_proxy_headers = bool(trust_proxy_headers)
+        self._register_limit = int(register_rate_per_min)
+        self._match_limit = int(match_rate_per_min)
+        self._match_route_limit = int(match_route_rate_per_min)
+        self._global_limit = int(global_rate_per_min)
+        self._limiter = SlidingWindowLimiter(60.0, max_tracked_keys)
+        self._token_replays = BoundedReplayCache(
+            max(pc_token_ttl_s, session_token_ttl_s) + 60, max_token_replays
+        )
+        self._nonces = BoundedReplayCache(MAX_CLOCK_SKEW_S + 60, max_nonces)
+        self._pc_ttl = int(pc_token_ttl_s)
+        self._session_ttl = int(session_token_ttl_s)
+        self._max_pc_sockets = int(max_pc_sockets)
+        self._max_relays = int(max_relays)
+        self._max_relays_per_pc = int(max_relays_per_pc)
+        self._idle_timeout = float(idle_timeout)
+        self._max_message_bytes = int(max_message_bytes)
+        self._max_session_bytes = int(max_session_bytes)
+        self._max_bytes_per_second = int(max_bytes_per_second)
+        self._sweep_interval = max(0.05, float(sweep_interval))
+        self._lock = asyncio.Lock()
+        self._routes: dict[str, _PCConn] = {}
         self._active_relays = 0
         self._route_relays: dict[str, int] = {}
+        self._active_pairs: set[web.WebSocketResponse] = set()
         self._killed = False
-        self._pc_tasks: dict[str, asyncio.Task[Any]] = {}
-        self._pc_watchers: dict[str, asyncio.Task[Any]] = {}
+        self._sweeper: asyncio.Task[Any] | None = None
 
-    def kill(self) -> None:
-        self._killed = True
-        for ws in list(self._pc_sockets.values()):
-            try:
-                asyncio.ensure_future(ws.close(code=4413, message=b"relay killed"))
-            except RuntimeError:
-                pass
+    @property
+    def public_key_b64(self) -> str:
+        return b64u_encode(self._public_key.public_bytes_raw())
 
-    def _allow(self, key: str) -> bool:
-        now = time.monotonic()
-        window = 60.0
-        hits = [h for h in self._rate_hits.get(key, []) if now - h < window]
-        if len(hits) >= self._rate_limit:
-            self._rate_hits[key] = hits
-            return False
-        hits.append(now)
-        self._rate_hits[key] = hits
-        return True
+    @property
+    def active_relays(self) -> int:
+        return self._active_relays
 
-    async def _watch_pc(self, ws: web.WebSocketResponse, route_id: str) -> None:
+    @property
+    def active_routes(self) -> tuple[str, ...]:
+        return tuple(self._routes)
+
+    async def _prepare_relay(
+        self, request: web.Request, expected_typ: str
+    ) -> tuple[web.WebSocketResponse, dict[str, Any] | None, str]:
+        ws = web.WebSocketResponse(
+            max_msg_size=self._max_message_bytes + 65_536, compress=False
+        )
+        await ws.prepare(request)
+        if request.query:
+            await force_close(ws, 4401, b"header auth required")
+            return ws, None, ""
+        if self._require_tls and not self._secure(request):
+            await force_close(ws, 4413, b"tls required")
+            return ws, None, ""
+        if self._killed:
+            await force_close(ws, 4413, b"relay killed")
+            return ws, None, ""
+        claims, error_code = self._authorize(bearer_token(request), expected_typ)
+        if claims is None:
+            await force_close(ws, 4401, error_code.encode())
+            return ws, None, ""
+        return ws, claims, ""
+
+    async def relay_pc(self, request: web.Request) -> web.WebSocketResponse:
+        ws, claims, _ = await self._prepare_relay(request, "pc")
+        if claims is None:
+            return ws
+        route_id = str(claims["route_id"])
+        old: _PCConn | None = None
+        async with self._lock:
+            if self._killed:
+                await force_close(ws, 4413, b"relay killed")
+                return ws
+            if not self._token_replays.check_and_add(
+                f"pc:{claims['jti']}", time.monotonic()
+            ):
+                await force_close(ws, 4401, b"token_reused")
+                return ws
+            if len(self._routes) + self._active_relays >= self._max_pc_sockets:
+                await force_close(ws, 4413, b"too many pc sockets")
+                return ws
+            old = self._routes.get(route_id)
+            if old is not None:
+                self._routes.pop(route_id, None)
+            conn = _PCConn(route_id=route_id, ws=ws)
+            self._routes[route_id] = conn
+        if old is not None:
+            await force_close(old.ws, 4413, b"replaced")
         try:
             while True:
-                msg = await ws.receive()
+                tunnel = conn.tunnel
+                try:
+                    if tunnel is None:
+                        msg = await ws.receive()
+                    else:
+                        msg = await asyncio.wait_for(
+                            ws.receive(), timeout=self._idle_timeout
+                        )
+                except TimeoutError:
+                    if tunnel is not None:
+                        await tunnel.fail(4413, b"idle timeout")
+                    break
                 if msg.type in (WSMsgType.CLOSE, WSMsgType.ERROR, WSMsgType.CLOSED):
                     break
-        except asyncio.CancelledError:
-            return
-        task = self._pc_tasks.get(route_id)
-        if task is not None and not task.done():
-            task.cancel()
-
-    async def register(self, request: web.Request) -> web.Response:
-        peer = request.remote or "unknown"
-        if self._killed:
-            return web.json_response({"error": "relay_killed"}, status=503)
-        if not self._allow(f"register:{peer}"):
-            return web.json_response({"error": "rate_limited"}, status=429)
-        try:
-            await request.json()
-        except (ValueError, TypeError, web.HTTPException):
-            return web.json_response({"error": "bad_json"}, status=400)
-        route_id = uuid.uuid4().hex
-        pc_token = secrets.token_urlsafe(32)
-        self._pc_tokens[pc_token] = route_id
-        self._pc_events[route_id] = asyncio.Event()
-        host = request.host or "127.0.0.1"
-        return web.json_response(
-            {
-                "route_id": route_id,
-                "pc_token": pc_token,
-                "pc_relay_url": f"ws://{host}/relay",
-            }
-        )
-
-    async def match(self, request: web.Request) -> web.Response:
-        peer = request.remote or "unknown"
-        if self._killed:
-            return web.json_response({"error": "relay_killed"}, status=503)
-        if not self._allow(f"match:{peer}"):
-            return web.json_response({"error": "rate_limited"}, status=429)
-        try:
-            payload = await request.json()
-        except (ValueError, TypeError, web.HTTPException):
-            return web.json_response({"error": "bad_json"}, status=400)
-        route_id = str(payload.get("route_id", ""))
-        if route_id not in self._pc_events:
-            return web.json_response({"error": "unknown_route"}, status=404)
-        token = secrets.token_urlsafe(32)
-        self._sessions[token] = route_id
-        host = request.host or "127.0.0.1"
-        return web.json_response(
-            {"session_token": token, "relay_url": f"ws://{host}/relay"}
-        )
-
-    async def relay(self, request: web.Request) -> web.WebSocketResponse:
-        ws = web.WebSocketResponse()
-        await ws.prepare(request)
-        if self._killed:
-            await ws.close(code=4413, message=b"relay killed")
-            return ws
-        token = request.query.get("token", "")
-        role = request.query.get("role", "phone")
-        if role == "pc":
-            route_id = self._pc_tokens.get(token)
-            if route_id is None:
-                await ws.close(code=4401, message=b"unknown token")
-                return ws
-            existing = self._pc_sockets.get(route_id)
-            if existing is not None and not existing.closed:
-                await ws.close(code=4413, message=b"duplicate pc")
-                return ws
-            self._pc_sockets[route_id] = ws
-            ev = self._pc_events.get(route_id)
-            if ev is not None:
-                ev.set()
-            watcher = asyncio.ensure_future(self._watch_pc(ws, route_id))
-            self._pc_watchers[route_id] = watcher
-            _current = asyncio.current_task()
-            assert _current is not None
-            self._pc_tasks[route_id] = _current
-            try:
-                await asyncio.Event().wait()
-            except asyncio.CancelledError:
-                pass
-            finally:
-                watcher.cancel()
-                with contextlib.suppress(asyncio.CancelledError, Exception):
-                    await watcher
-                self._pc_watchers.pop(route_id, None)
-                self._pc_tasks.pop(route_id, None)
-                self._pc_sockets.pop(route_id, None)
-                with contextlib.suppress(Exception):
-                    await ws.close()
-            return ws
-
-        route_id = self._sessions.get(token)
-        if route_id is None:
-            await ws.close(code=4401, message=b"unknown token")
-            return ws
-        ev = self._pc_events.get(route_id)
-        if ev is not None:
-            try:
-                await asyncio.wait_for(ev.wait(), timeout=10.0)
-            except TimeoutError:
-                await ws.close(code=4404, message=b"pc offline")
-                return ws
-        pc_ws = self._pc_sockets.get(route_id)
-        if pc_ws is None or pc_ws.closed:
-            await ws.close(code=4404, message=b"pc offline")
-            return ws
-        pc_watcher: asyncio.Task[Any] | None = self._pc_watchers.get(route_id)
-        if pc_watcher is not None:
-            self._pc_watchers.pop(route_id, None)
-            pc_watcher.cancel()
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await pc_watcher
-        if self._active_relays >= self._max_relays:
-            await ws.close(code=4413)
-            return ws
-        if self._route_relays.get(route_id, 0) >= self._max_relays_per_pc:
-            await ws.close(code=4413, message=b"too many relays for pc")
-            return ws
-        self._active_relays += 1
-        self._route_relays[route_id] = self._route_relays.get(route_id, 0) + 1
-        try:
-            await self._pair(route_id, pc_ws, ws)
+                tunnel = conn.tunnel
+                if tunnel is None:
+                    await force_close(ws, 4413, b"unexpected frame")
+                    break
+                if not await tunnel.forward(ws, tunnel.phone_ws, msg):
+                    break
         finally:
-            self._active_relays = max(0, self._active_relays - 1)
-            self._route_relays[route_id] = max(
-                0, self._route_relays.get(route_id, 0) - 1
-            )
-            pc_task = self._pc_tasks.get(route_id)
-            if pc_task is not None:
-                self._pc_tasks.pop(route_id, None)
-                if not pc_task.done():
-                    pc_task.cancel()
-            with contextlib.suppress(Exception):
-                await ws.close()
+            if conn.tunnel is not None:
+                await conn.tunnel.fail(1000, b"")
+            async with self._lock:
+                if self._routes.get(route_id) is conn:
+                    self._routes.pop(route_id, None)
+            await force_close(ws)
         return ws
 
-    async def _pair(
-        self, route_id: str, pc_ws: web.WebSocketResponse, phone_ws: web.WebSocketResponse
-    ) -> None:
-        recent: collections.deque[tuple[float, int]] = collections.deque()
-        total_bytes = 0
-
-        async def pump(src: web.WebSocketResponse, dst: web.WebSocketResponse) -> None:
-            nonlocal total_bytes
-            try:
-                while not src.closed and not dst.closed:
-                    try:
-                        msg = await asyncio.wait_for(
-                            src.receive(), timeout=self._idle_timeout
-                        )
-                    except TimeoutError:
-                        await dst.close(code=4413)
-                        return
-                    if msg.type == WSMsgType.BINARY:
-                        if len(msg.data) > self._max_message_bytes:
-                            await dst.close(code=4409)
-                            return
-                        now = time.monotonic()
-                        recent.append((now, len(msg.data)))
-                        while recent and now - recent[0][0] > 1.0:
-                            recent.popleft()
-                        recent_bytes = sum(item[1] for item in recent)
-                        total_bytes += len(msg.data)
-                        if recent_bytes > self._max_bytes_per_second:
-                            await dst.close(code=4413)
-                            return
-                        if total_bytes > self._max_session_bytes:
-                            await dst.close(code=4413)
-                            return
-                        await dst.send_bytes(msg.data)
-                    elif msg.type == WSMsgType.TEXT:
-                        if len(msg.data) > self._max_message_bytes:
-                            await dst.close(code=4409)
-                            return
-                        now = time.monotonic()
-                        recent.append((now, len(msg.data)))
-                        while recent and now - recent[0][0] > 1.0:
-                            recent.popleft()
-                        recent_bytes = sum(item[1] for item in recent)
-                        total_bytes += len(msg.data)
-                        if recent_bytes > self._max_bytes_per_second:
-                            await dst.close(code=4413)
-                            return
-                        if total_bytes > self._max_session_bytes:
-                            await dst.close(code=4413)
-                            return
-                        await dst.send_str(msg.data)
-                    elif msg.type in (WSMsgType.CLOSE, WSMsgType.ERROR, WSMsgType.CLOSED):
-                        break
-                    else:
-                        break
-            except (ConnectionError, RuntimeError, asyncio.IncompleteReadError):
-                pass
-            try:
-                await dst.close()
-            except (ConnectionError, RuntimeError):
-                pass
-
-        await asyncio.gather(pump(pc_ws, phone_ws), pump(phone_ws, pc_ws))
-        for _ws in (pc_ws, phone_ws):
-            with contextlib.suppress(Exception):
-                await _ws.close()
+    async def relay_phone(self, request: web.Request) -> web.WebSocketResponse:
+        ws, claims, _ = await self._prepare_relay(request, "relay")
+        if claims is None:
+            return ws
+        route_id = str(claims["route_id"])
+        conn: _PCConn | None = None
+        tunnel: Tunnel | None = None
+        async with self._lock:
+            if self._killed:
+                await force_close(ws, 4413, b"relay killed")
+                return ws
+            if not self._token_replays.check_and_add(
+                f"relay:{claims['jti']}", time.monotonic()
+            ):
+                await force_close(ws, 4401, b"token_reused")
+                return ws
+            conn = self._routes.get(route_id)
+            if conn is None or conn.ws.closed:
+                if conn is not None:
+                    self._routes.pop(route_id, None)
+                await force_close(ws, 4404, b"pc offline")
+                return ws
+            if self._active_relays >= self._max_relays:
+                await force_close(ws, 4413, b"max relays")
+                return ws
+            if self._route_relays.get(route_id, 0) >= self._max_relays_per_pc:
+                await force_close(ws, 4413, b"too many relays for pc")
+                return ws
+            self._routes.pop(route_id, None)
+            tunnel = Tunnel(
+                conn.ws,
+                ws,
+                idle_timeout=self._idle_timeout,
+                max_message_bytes=self._max_message_bytes,
+                max_session_bytes=self._max_session_bytes,
+                max_bytes_per_second=self._max_bytes_per_second,
+            )
+            conn.tunnel = tunnel
+            self._active_relays += 1
+            self._route_relays[route_id] = self._route_relays.get(route_id, 0) + 1
+            self._active_pairs.add(ws)
+            self._active_pairs.add(conn.ws)
+        try:
+            while True:
+                try:
+                    msg = await asyncio.wait_for(
+                        ws.receive(), timeout=self._idle_timeout
+                    )
+                except TimeoutError:
+                    await tunnel.fail(4413, b"idle timeout")
+                    break
+                if msg.type in (WSMsgType.CLOSE, WSMsgType.ERROR, WSMsgType.CLOSED):
+                    break
+                if not await tunnel.forward(ws, conn.ws, msg):
+                    break
+        finally:
+            await tunnel.fail(1000, b"")
+            self._active_pairs.discard(ws)
+            self._active_pairs.discard(conn.ws)
+            async with self._lock:
+                self._active_relays = max(0, self._active_relays - 1)
+                remaining = self._route_relays.get(route_id, 0) - 1
+                if remaining > 0:
+                    self._route_relays[route_id] = remaining
+                else:
+                    self._route_relays.pop(route_id, None)
+            await force_close(ws)
+        return ws
 
     def app(self) -> web.Application:
         application = web.Application()
+        application.on_startup.append(self._on_startup)
+        application.on_cleanup.append(self._on_cleanup)
         application.router.add_post("/register", self.register)
         application.router.add_post("/match", self.match)
-        application.router.add_get("/relay", self.relay)
+        application.router.add_get("/relay/pc", self.relay_pc)
+        application.router.add_get("/relay/phone", self.relay_phone)
         return application
 
 

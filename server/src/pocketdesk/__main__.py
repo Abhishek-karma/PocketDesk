@@ -187,6 +187,9 @@ async def run(
     relay: bool = False,
     relay_port: int = 8767,
     relay_url: str = "",
+    relay_cert: str = "",
+    relay_key: str = "",
+    relay_public_url: str = "",
 ) -> None:
     """Start the server, tray and panic hotkey until the tray asks to quit."""
     agent_port = 8766 if service_mode else 0
@@ -199,17 +202,30 @@ async def run(
     await server.start()
     relay_runner = None
     if relay:
+        import ssl
+
         from aiohttp import web
 
         from pocketdesk.relay.service import RelayService
 
-        relay_service = RelayService()
+        if not relay_cert or not relay_key:
+            raise RuntimeError(
+                "--relay requires --relay-cert and --relay-key (HTTPS/WSS only)"
+            )
+        tls_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls_context.minimum_version = ssl.TLSVersion.TLSv1_2
+        tls_context.load_cert_chain(relay_cert, relay_key)
+        relay_service = RelayService(
+            require_tls=True, public_url=relay_public_url
+        )
         relay_app = relay_service.app()
         relay_runner = web.AppRunner(relay_app)
         await relay_runner.setup()
-        relay_site = web.TCPSite(relay_runner, "0.0.0.0", relay_port)
+        relay_site = web.TCPSite(
+            relay_runner, "0.0.0.0", relay_port, ssl_context=tls_context
+        )
         await relay_site.start()
-        LOGGER.info("relay listening on port %d", relay_port)
+        LOGGER.info("relay listening with TLS on port %d", relay_port)
     actions = TrayActions(
         show_qr=server.display_qr,
         show_pair_code=server.show_pairing_code,
@@ -297,6 +313,9 @@ def main() -> None:
     parser.add_argument("--relay", action="store_true")
     parser.add_argument("--relay-port", type=int, default=8767)
     parser.add_argument("--relay-url", default="")
+    parser.add_argument("--relay-cert", default="")
+    parser.add_argument("--relay-key", default="")
+    parser.add_argument("--relay-public-url", default="")
     parser.add_argument("--service-host", default="127.0.0.1")
     parser.add_argument("--service-port", type=int, default=8766)
     args, _ = parser.parse_known_args()
@@ -329,6 +348,9 @@ def main() -> None:
                     relay=args.relay,
                     relay_port=args.relay_port,
                     relay_url=args.relay_url,
+                    relay_cert=args.relay_cert,
+                    relay_key=args.relay_key,
+                    relay_public_url=args.relay_public_url,
                 )
             )
         else:
@@ -338,6 +360,9 @@ def main() -> None:
                     relay=args.relay,
                     relay_port=args.relay_port,
                     relay_url=args.relay_url,
+                    relay_cert=args.relay_cert,
+                    relay_key=args.relay_key,
+                    relay_public_url=args.relay_public_url,
                 )
             )
     except KeyboardInterrupt:

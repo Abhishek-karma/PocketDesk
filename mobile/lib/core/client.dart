@@ -67,13 +67,11 @@ class DeskClient {
   bool _pendingApproval = false;
   bool _manualClose = false;
   bool _disposed = false;
-  bool _relayFailed = false;
   int _attempt = 0;
   final Random _random = Random();
 
   Future<void> connect() async {
     _manualClose = false;
-    _relayFailed = false;
     _attempt = 0;
     await _open();
   }
@@ -87,9 +85,7 @@ class DeskClient {
     _ready = false;
     onStatus(_attempt == 0 ? LinkStatus.connecting : LinkStatus.reconnecting);
     int? proxyPort;
-    if (!_relayFailed &&
-        credentials.relayUrl.isNotEmpty &&
-        credentials.routeId.isNotEmpty) {
+    if (credentials.relayUrl.isNotEmpty && credentials.routeId.isNotEmpty) {
       await _closeRelayBridge();
       _relayBridge = RelayBridge(
         relayUrl: credentials.relayUrl,
@@ -98,10 +94,9 @@ class DeskClient {
       try {
         proxyPort = await _relayBridge!.start();
       } catch (_) {
-        // Relay match failed (stale route or relay down). Try the LAN
-        // endpoint directly so a paired phone on the local network still works.
+        // This attempt fails over to LAN. The next reconnect tries the relay
+        // again, so a temporary relay outage does not disable it forever.
         await _closeRelayBridge();
-        _relayFailed = true;
       }
     }
     final targetHost = proxyPort == null ? credentials.endpoint.host : '127.0.0.1';

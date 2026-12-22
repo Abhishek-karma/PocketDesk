@@ -1070,7 +1070,22 @@ class WebSocketServer:
         elif isinstance(message, ScreenAck):
             self._screen.ack(session, message.seq)
         elif isinstance(message, FileBegin):
-            await self._files.begin(session, message)
+            if (
+                self._transport_profile() == "internet"
+                and message.size > self.settings.relay_session_max_bytes
+            ):
+                # Initial relay upload cap until R10 flow control + quotas.
+                await session.ws.send_str(
+                    encode_message(
+                        error(
+                            "too_large",
+                            "file exceeds the relay session limit",
+                            message.id,
+                        )
+                    )
+                )
+            else:
+                await self._files.begin(session, message)
         elif isinstance(message, FileEnd):
             await self._files.end(session, message)
         elif isinstance(message, FileCancel):

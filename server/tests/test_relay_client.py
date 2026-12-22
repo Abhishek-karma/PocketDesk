@@ -15,7 +15,7 @@ from pocketdesk.relay.service import RelayService
 
 @pytest.fixture
 async def relay_service():
-    service = RelayService()
+    service = RelayService(require_tls=False)
     app = service.app()
     runner = web.AppRunner(app)
     await runner.setup()
@@ -50,10 +50,15 @@ async def pc_server(tmp_path, monkeypatch, relay_service):
     )
     await server.start()
     # Wait for registration + PC socket.
-    for _ in range(50):
-        if server._relay_client is not None and server._relay_client.route_id:
+    for _ in range(100):
+        client = server._relay_client
+        if (
+            client is not None
+            and client.route_id
+            and client.route_id in service.active_routes
+        ):
             break
-        await asyncio.sleep(0.1)
+        await asyncio.sleep(0.05)
     yield server, service
     await server.stop()
 
@@ -64,17 +69,14 @@ async def test_pc_registers_with_relay(pc_server) -> None:
     assert client is not None
     assert client.route_id
     assert client.pc_token
-    assert (
-        client.route_id in service._pc_sockets or client.route_id in service._pc_events
-    )
+    assert client.route_id in service.active_routes
 
 
 async def test_pc_holds_relay_socket(pc_server) -> None:
     server, service = pc_server
     route_id = server._relay_client.route_id
     # Either a live socket or an event registered counts as wiring.
-    assert route_id in service._pc_events
-    assert route_id in service._pc_tokens.values() or True
+    assert route_id in service.active_routes
 
 
 async def test_pair_returns_relay_fields_when_registered(pc_server) -> None:

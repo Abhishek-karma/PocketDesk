@@ -71,6 +71,8 @@ void main() {
     final relayServer = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final relayPort = relayServer.port;
     var matchRequests = 0;
+    String? seenAuth;
+    String? seenQuery;
     final relaySubs = <StreamSubscription<dynamic>>[];
     final relaySub = relayServer.listen((request) async {
       if (request.uri.path == '/match') {
@@ -80,17 +82,19 @@ void main() {
         request.response.write(
           jsonEncode({
             'session_token': 'test-session',
-            'relay_url': 'ws://127.0.0.1:$relayPort/relay',
+            'relay_url': 'ws://127.0.0.1:$relayPort/relay/phone',
           }),
         );
         await request.response.close();
         return;
       }
-      if (request.uri.path != '/relay') {
+      if (request.uri.path != '/relay/phone') {
         request.response.statusCode = HttpStatus.notFound;
         await request.response.close();
         return;
       }
+      seenAuth = request.headers.value('authorization');
+      seenQuery = request.uri.query;
       final ws = await WebSocketTransformer.upgrade(request);
       final socket = await Socket.connect(
         InternetAddress.loopbackIPv4,
@@ -142,6 +146,8 @@ void main() {
 
       expect(closeCode, 4426);
       expect(matchRequests, 1);
+      expect(seenAuth, 'Bearer test-session');
+      expect(seenQuery, isEmpty);
       expect(hellos, isEmpty);
       expect(
         errors.any((message) => message.contains('Server identity key changed')),
