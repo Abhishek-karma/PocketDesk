@@ -85,12 +85,14 @@ Wi-Fi or physical-phone benchmark.
 | 500 MB relay upload | 511 s, SHA-256 verified | R10 in-process relay test, paced at about 1 MB/s | Test-paced, not throughput; CPU not measured |
 | Peak RSS, 500 MB relay upload | about 106 MiB | R10 in-process relay test | No 30-minute stream soak |
 | Relay functional checks | 4 passed in `test_relay_exit.py` | In-process relay, v2 device-key session | No hosted two-network or physical phone |
+| 30-minute stream soak | 26,488 frames, 14.7 fps; RSS 103.5 -> 105.8 MiB (+2.2%); CPU 6.0% of one core; 0 errors; no stuck input | `test_soak.py` on Linux VM, fake 40 KB frames, loopback client, 1800 s | In-process server and fake capture; not Windows, Wi-Fi or a physical phone |
 
 ### Not measured
 
 - Relay RTT, screen start latency, touchpad rate, and relay throughput on a real network.
 - CPU for the 500 MB relay upload (skipped by owner decision on 2026-12-22).
-- 30-minute stream soak and 8-hour unattended soak.
+- 8-hour unattended soak with idle expiry and reconnect cycles.
+- 30-minute stream soak on a physical phone and on Windows.
 - Android physical-device QA and Windows 10/11 clean-machine install/uninstall.
 - Threat-model review sign-off.
 
@@ -98,3 +100,18 @@ Wi-Fi or physical-phone benchmark.
 
 - R10 hosted physical-device check: skipped by owner decision on 2026-12-22.
 - R10 local 500 MB/CPU rerun: skipped by owner decision on 2026-12-22.
+
+### R11 soak test
+
+The opt-in soak test ran on 2026-12-23 in the Linux dev VM:
+
+```bash
+cd server && POCKETDESK_SOAK_SECONDS=1800 .venv/bin/python -m pytest tests/test_soak.py -s -q
+```
+
+It streams changing 320x180 frames (40 KB JPEG) at 15 fps with pointer drag,
+clicks, taps, key presses and pings mixed in. It fails on server ERROR logs,
+stuck input, a stalled stream, or RSS growth above 10% after warm-up. Result:
+passed in 1800 s (26,488 frames, 14.7 fps, RSS +2.2%, 6.0% of one core,
+zero errors). The default test run skips it unless `POCKETDESK_SOAK_SECONDS`
+is set; the 8-hour unattended soak is still open.

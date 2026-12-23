@@ -190,5 +190,21 @@ Still open: hosted relay on two real networks with a physical phone (R6 exit
 criterion), Windows CI run, and operator decisions in
 `docs/RENDEZVOUS-RELAY-API.md` §10.
 
+## R11 soak test
+
+`server/tests/test_soak.py` is an opt-in stream soak. It skips in normal test
+runs unless `POCKETDESK_SOAK_SECONDS` is set:
+
+```bash
+cd server && POCKETDESK_SOAK_SECONDS=1800 .venv/bin/python -m pytest tests/test_soak.py -s -q
+```
+
+It mixes pointer, key, tap and ping messages into a 15 fps changing screen
+stream and fails on server ERROR logs, stuck input, a stalled stream or RSS
+growth above 10% after warm-up. Ran on 2026-12-23 in the Linux dev VM:
+1800 s, 26,488 frames, 14.7 fps, RSS 103.5 -> 105.8 MiB, 6.0% of one core,
+zero errors. This uses fake capture and a loopback client; the 8-hour
+unattended soak and physical-device/Windows checks remain manual.
+
 ## Failure-case coverage index
 The security cases are enumerated in `SECURITY.md` §12 items 1–18 (with milestone tags): no-hello timeout, bad token, version mismatch, lockout, path traversal, bad key, oversized text frame, unknown binary type, oversized chunk → 4409, checksum mismatch, executable rejection, system gating, foreign IP, fingerprint mismatch, rate limits, panic, revocation, log hygiene.
