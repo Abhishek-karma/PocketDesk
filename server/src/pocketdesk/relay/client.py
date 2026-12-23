@@ -218,9 +218,11 @@ class RelayClient:
                 reader, writer = await asyncio.open_connection(
                     "127.0.0.1", self.local_port
                 )
-            except OSError:
+            except OSError as exc:
                 await ws.close()
-                return
+                # Raise so the retry loop treats this as a failure and keeps
+                # its exponential backoff instead of resetting to base_retry.
+                raise RuntimeError("local bridge connection failed") from exc
             try:
                 await self._bridge(ws, reader, writer)
             finally:

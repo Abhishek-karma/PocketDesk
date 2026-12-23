@@ -10,6 +10,7 @@ from aiohttp import ClientSession, web
 
 from pocketdesk.app import PocketDeskServer
 from pocketdesk.config import Settings
+from pocketdesk.relay.client import RelayClient
 from pocketdesk.relay.service import RelayService
 
 
@@ -96,6 +97,70 @@ async def test_pair_returns_relay_fields_when_registered(pc_server) -> None:
         assert data["relay_url"] == server.relay_url
         assert data["route_id"] == client.route_id
         assert data["route_id"]
+
+
+class _FakeWS:
+    def __init__(self) -> None:
+        self.closed = False
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+class _FakeSession:
+    last_ws: _FakeWS | None = None
+
+    def __init__(self, *args, **kwargs) -> None:
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args) -> None:
+        return None
+
+    async def ws_connect(self, *args, **kwargs) -> _FakeWS:
+        ws = _FakeWS()
+        _FakeSession.last_ws = ws
+        return ws
+
+
+async def test_session_once_raises_when_local_bridge_fails(monkeypatch) -> None:
+    client = RelayClient(object(), "http://127.0.0.1:1")
+
+    async def fake_register() -> None:
+        client.pc_token = "token"
+        client.pc_relay_url = "ws://127.0.0.1:1/relay/pc"
+
+    async def fail_open(*args, **kwargs):
+        raise OSError("connection refused")
+
+    monkeypatch.setattr(client, "_register", fake_register)
+    monkeypatch.setattr("pocketdesk.relay.client.ClientSession", _FakeSession)
+    monkeypatch.setattr(asyncio, "open_connection", fail_open)
+    with pytest.raises(RuntimeError, match="local bridge connection failed"):
+        await client._session_once()
+    assert _FakeSession.last_ws is not None
+    assert _FakeSession.last_ws.closed
+
+
+async def test_session_loop_keeps_backoff_after_failure(monkeypatch) -> None:
+    client = RelayClient(object(), "http://127.0.0.1:1", base_retry=1, max_retry=10)
+    client._running = True
+    sleeps: list[float] = []
+
+    async def failing_once() -> None:
+        raise RuntimeError("failed")
+
+    async def fake_sleep(delay: float) -> None:
+        sleeps.append(delay)
+        if len(sleeps) >= 3:
+            client._running = False
+
+    monkeypatch.setattr(client, "_session_once", failing_once)
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+    await client._session_loop()
+    assert sleeps == [1.0, 2.0, 4.0]
 
 
 async def test_relay_down_leaves_lan_working(tmp_path, monkeypatch) -> None:
