@@ -160,8 +160,7 @@ class RelayService(RendezvousMixin, RelayMaintenance):
                     if not token_added:
                         close = (4401, b"token_reused")
                     elif (
-                        len(self._routes) + self._active_relays
-                        >= self._max_pc_sockets
+                        len(self._routes) + self._active_relays >= self._max_pc_sockets
                     ):
                         close = (4413, b"too many pc sockets")
                     else:

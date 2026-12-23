@@ -32,7 +32,9 @@ def _call(server: Any, method: str, args: dict[str, Any] | None = None) -> Any:
     if loop is None:
         return None
     try:
-        future = asyncio.run_coroutine_threadsafe(session.call(method, args or {}), loop)
+        future = asyncio.run_coroutine_threadsafe(
+            session.call(method, args or {}), loop
+        )
         return future.result(timeout=10.0)
     except Exception as exc:  # noqa: BLE001
         LOGGER.debug("agent RPC failed for %s: %s", method, exc)
@@ -61,7 +63,9 @@ class RemoteMouse(MouseInjector):
     def zoom(self, steps: int) -> None:
         _call(self.server, "mouse.zoom", {"steps": steps})
 
-    def tap_abs(self, x: float, y: float, button: str, rect: Rect | None = None) -> None:
+    def tap_abs(
+        self, x: float, y: float, button: str, rect: Rect | None = None
+    ) -> None:
         _call(
             self.server,
             "mouse.tap_abs",
@@ -142,7 +146,9 @@ class RemoteScreenSource(ScreenSource):
             desktop_width=int(result["desktop_width"]),
             desktop_height=int(result["desktop_height"]),
             monitors=int(result["monitors"]),
-            cursor=tuple(result["cursor"]) if result.get("cursor") is not None else None,
+            cursor=tuple(result["cursor"])
+            if result.get("cursor") is not None
+            else None,
         )
         self._handles[id(raw)] = str(result["handle"])
         return raw

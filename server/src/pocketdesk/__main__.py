@@ -57,7 +57,10 @@ async def _run_agent(host: str, port: int, token: str | None = None) -> None:
             return None
         if method == "mouse.tap_abs":
             injectors.mouse.tap_abs(
-                float(args["x"]), float(args["y"]), str(args["button"]), args.get("rect")
+                float(args["x"]),
+                float(args["y"]),
+                str(args["button"]),
+                args.get("rect"),
             )
             return None
         if method == "mouse.pointer_abs":
@@ -114,7 +117,9 @@ async def _run_agent(host: str, port: int, token: str | None = None) -> None:
             if raw is None or screen_source is None:
                 raise ScreenError("screen capture is unavailable")
             assert screen_source is not None
-            frame = screen_source.encode(raw, float(args["scale"]), int(args["quality"]))
+            frame = screen_source.encode(
+                raw, float(args["scale"]), int(args["quality"])
+            )
             return {
                 "jpeg": base64.b64encode(frame.jpeg).decode("ascii"),
                 "width": frame.width,

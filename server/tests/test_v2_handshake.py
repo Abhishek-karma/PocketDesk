@@ -94,7 +94,9 @@ async def test_hello_v2_replay_rejected(
     record = next(iter(store._devices.values()))
 
     def sign(nonce: str) -> str:
-        data = f"{record.device_id}:{nonce}:{server.server_identity.fingerprint}".encode()
+        data = (
+            f"{record.device_id}:{nonce}:{server.server_identity.fingerprint}".encode()
+        )
         return base64.b64encode(private_key.sign(data)).decode()
 
     nonce = "replay-nonce"
@@ -134,6 +136,8 @@ async def test_hello_v2_replay_rejected(
     reply2 = await ws2.receive_json()
     assert reply2["code"] == "auth_failed"
     await ws2.close()
+
+
 async def test_hello_v2_version_mismatch_rejected(
     client: ClientSession, server: PocketDeskServer
 ) -> None:
@@ -185,9 +189,7 @@ async def test_hello_v2_revoked_key_rejected(
 ) -> None:
     store = server.tokens.devices
     private_key = Ed25519PrivateKey.generate()
-    public_b64 = base64.b64encode(
-        private_key.public_key().public_bytes_raw()
-    ).decode()
+    public_b64 = base64.b64encode(private_key.public_key().public_bytes_raw()).decode()
     token = store.issue_token("RevokedPhone", public_key=public_b64)
     record = next(iter(store._devices.values()))
     server.tokens.revoke(token)
@@ -250,9 +252,7 @@ async def test_hello_v2_wrong_server_key_rejected(
 ) -> None:
     store = server.tokens.devices
     private_key = Ed25519PrivateKey.generate()
-    public_b64 = base64.b64encode(
-        private_key.public_key().public_bytes_raw()
-    ).decode()
+    public_b64 = base64.b64encode(private_key.public_key().public_bytes_raw()).decode()
     store.issue_token("WrongHost", public_key=public_b64)
     record = next(iter(store._devices.values()))
     nonce = "wrong-host-nonce"
@@ -284,18 +284,14 @@ async def test_pending_approval_timeout_closes(
     object.__setattr__(server.settings, "pairing_code_ttl_s", 1)
     store = server.tokens.devices
     private_key = Ed25519PrivateKey.generate()
-    public_b64 = base64.b64encode(
-        private_key.public_key().public_bytes_raw()
-    ).decode()
+    public_b64 = base64.b64encode(private_key.public_key().public_bytes_raw()).decode()
     store.issue_token("PendingPhone", public_key=public_b64)
     record = next(iter(store._devices.values()))
     from dataclasses import replace
 
     from pocketdesk.auth.devices import TRUST_ATTENDED_ONLY
 
-    store._devices[record.device_id] = replace(
-        record, trust=TRUST_ATTENDED_ONLY
-    )
+    store._devices[record.device_id] = replace(record, trust=TRUST_ATTENDED_ONLY)
     nonce = "pending-nonce"
     data = f"{record.device_id}:{nonce}:{server.server_identity.fingerprint}".encode()
     sig = base64.b64encode(private_key.sign(data)).decode()
@@ -336,9 +332,7 @@ async def test_no_downgrade_device_with_key_rejects_legacy_token(
 ) -> None:
     store = server.tokens.devices
     private_key = Ed25519PrivateKey.generate()
-    public_b64 = base64.b64encode(
-        private_key.public_key().public_bytes_raw()
-    ).decode()
+    public_b64 = base64.b64encode(private_key.public_key().public_bytes_raw()).decode()
     token = store.issue_token("NoDowngrade", public_key=public_b64)
     ws = await client.ws_connect(url(server, "/ws"), ssl=False)
     await ws.receive_json()  # challenge
@@ -364,9 +358,7 @@ async def test_resume_session_grace_accepted(
 ) -> None:
     store = server.tokens.devices
     private_key = Ed25519PrivateKey.generate()
-    public_b64 = base64.b64encode(
-        private_key.public_key().public_bytes_raw()
-    ).decode()
+    public_b64 = base64.b64encode(private_key.public_key().public_bytes_raw()).decode()
     store.issue_token("ResumePhone", public_key=public_b64)
     record = next(iter(store._devices.values()))
     nonce1 = "resume-nonce-1"
@@ -388,9 +380,9 @@ async def test_resume_session_grace_accepted(
     )
     reply1 = await ws1.receive_json()
     assert reply1["t"] == "hello_ok"
-    session_id = reply1.get("session") if isinstance(
-        reply1.get("session"), str
-    ) else None
+    session_id = (
+        reply1.get("session") if isinstance(reply1.get("session"), str) else None
+    )
     await ws1.close()
     # Reconnect within grace using resume_session.
     nonce2 = "resume-nonce-2"
@@ -441,7 +433,9 @@ async def test_v1_hello_rejected_on_internet_profile(
         async with ClientSession() as client:
             ws = await client.ws_connect(url(server, "/ws"), ssl=False)
             await ws.receive_json()  # challenge
-            await ws.send_str(json.dumps({"t": "hello", "v": 1, "token": "x", "device": "d"}))
+            await ws.send_str(
+                json.dumps({"t": "hello", "v": 1, "token": "x", "device": "d"})
+            )
             reply = await ws.receive_json()
             assert reply.get("code") == "forbidden"
             await ws.close()
@@ -559,7 +553,9 @@ async def test_rejected_message_does_not_reset_idle(
             ws = await client.ws_connect(url(server, "/ws"), ssl=False)
             await ws.receive_json()  # challenge
             await ws.send_str(
-                json.dumps({"t": "hello", "v": 1, "token": token, "device": "RejectedDevice"})
+                json.dumps(
+                    {"t": "hello", "v": 1, "token": token, "device": "RejectedDevice"}
+                )
             )
             reply = await ws.receive_json()
             assert reply["t"] == "hello_ok"

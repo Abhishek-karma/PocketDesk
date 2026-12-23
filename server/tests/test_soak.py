@@ -193,8 +193,20 @@ async def test_stream_soak(
                 x = (step % 100) / 100.0
                 if step % 4 == 0:
                     pointer = [
-                        {"t": "pointer_abs", "a": "down", "x": x, "y": 0.5, "b": "left"},
-                        {"t": "pointer_abs", "a": "move", "x": x, "y": 0.6, "b": "left"},
+                        {
+                            "t": "pointer_abs",
+                            "a": "down",
+                            "x": x,
+                            "y": 0.5,
+                            "b": "left",
+                        },
+                        {
+                            "t": "pointer_abs",
+                            "a": "move",
+                            "x": x,
+                            "y": 0.6,
+                            "b": "left",
+                        },
                         {"t": "pointer_abs", "a": "up", "x": x, "y": 0.6, "b": "left"},
                         {"t": "key", "k": "a", "a": "down"},
                         {"t": "key", "k": "a", "a": "up"},

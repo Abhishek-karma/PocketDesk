@@ -189,9 +189,7 @@ async def test_frame_rate_limit_closes() -> None:
 @pytest.mark.asyncio
 async def test_rate_window_expires(monkeypatch: pytest.MonkeyPatch) -> None:
     now = [0.0]
-    monkeypatch.setattr(
-        pump_module, "time", SimpleNamespace(monotonic=lambda: now[0])
-    )
+    monkeypatch.setattr(pump_module, "time", SimpleNamespace(monotonic=lambda: now[0]))
     pc_ws = _FakeWS()
     phone_ws = _FakeWS()
     tunnel = Tunnel(
@@ -278,9 +276,7 @@ async def test_slow_close_does_not_hold_global_lock(
     entered = asyncio.Event()
     release = asyncio.Event()
 
-    async def slow_close(
-        ws, code: int = 1000, message: bytes = b""
-    ) -> None:
+    async def slow_close(ws, code: int = 1000, message: bytes = b"") -> None:
         entered.set()
         await release.wait()
         await real_close(ws, code, message)

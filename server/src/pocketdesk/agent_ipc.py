@@ -15,7 +15,9 @@ LOGGER = logging.getLogger("pocketdesk.agent_ipc")
 
 
 class AgentSession:
-    def __init__(self, server: Any, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    def __init__(
+        self, server: Any, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
         self.server = server
         self.reader = reader
         self.writer = writer
@@ -60,7 +62,9 @@ class AgentSession:
         finally:
             await self.close()
 
-    async def call(self, method: str, args: dict[str, Any] | None = None, timeout: float = 10.0) -> Any:
+    async def call(
+        self, method: str, args: dict[str, Any] | None = None, timeout: float = 10.0
+    ) -> Any:
         if self._closed:
             raise RuntimeError("agent is not connected")
         async with self._lock:
@@ -68,7 +72,12 @@ class AgentSession:
             request_id = self._next_id
         future = self._loop.create_future()
         self.pending[request_id] = future
-        request = {"t": "request", "id": request_id, "method": method, "args": args or {}}
+        request = {
+            "t": "request",
+            "id": request_id,
+            "method": method,
+            "args": args or {},
+        }
         self.writer.write((json.dumps(request) + "\n").encode("utf-8"))
         await self.writer.drain()
         try:
@@ -97,7 +106,11 @@ class AgentSession:
 
 class AgentIPCServer:
     def __init__(
-        self, server: Any, host: str = "127.0.0.1", port: int = 8766, token: str | None = None
+        self,
+        server: Any,
+        host: str = "127.0.0.1",
+        port: int = 8766,
+        token: str | None = None,
     ) -> None:
         self.server = server
         self.host = host
@@ -119,7 +132,9 @@ class AgentIPCServer:
             await self.session.close()
             self.session = None
 
-    async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    async def _handle(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
         try:
             first = await asyncio.wait_for(reader.readline(), timeout=5.0)
         except TimeoutError:
@@ -128,7 +143,9 @@ class AgentIPCServer:
             hello = json.loads(first.decode("utf-8")) if first else {}
         except (json.JSONDecodeError, UnicodeDecodeError):
             hello = {}
-        if hello.get("t") != "hello" or (self.token is not None and hello.get("token") != self.token):
+        if hello.get("t") != "hello" or (
+            self.token is not None and hello.get("token") != self.token
+        ):
             writer.close()
             with contextlib.suppress(Exception):
                 await writer.wait_closed()

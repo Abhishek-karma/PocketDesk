@@ -105,9 +105,7 @@ class Tunnel:
             await self.fail(4413, b"session byte limit")
             return False
         try:
-            await asyncio.wait_for(
-                dst.send_bytes(data), timeout=self._send_timeout
-            )
+            await asyncio.wait_for(dst.send_bytes(data), timeout=self._send_timeout)
         except TimeoutError:
             await self.fail(4413, b"send timeout")
             return False

@@ -53,12 +53,17 @@ if _HAS_PYWIN32:  # pragma: no cover - Windows-only
 
             async def _wait_stop() -> None:
                 await loop.run_in_executor(
-                    None, win32event.WaitForSingleObject, self._stop_event, win32event.INFINITE
+                    None,
+                    win32event.WaitForSingleObject,
+                    self._stop_event,
+                    win32event.INFINITE,
                 )
                 task.cancel()
 
             try:
-                loop.run_until_complete(asyncio.gather(task, _wait_stop(), return_exceptions=True))
+                loop.run_until_complete(
+                    asyncio.gather(task, _wait_stop(), return_exceptions=True)
+                )
             except Exception:
                 LOGGER.exception("PocketDesk service failed")
             finally:

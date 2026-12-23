@@ -43,9 +43,7 @@ class ServerIdentity:
             private_key = Ed25519PrivateKey.from_private_bytes(raw)
             return ServerIdentity(private_key)
         private_key = Ed25519PrivateKey.generate()
-        raw = private_key.private_bytes(
-            Encoding.Raw, PrivateFormat.Raw, NoEncryption()
-        )
+        raw = private_key.private_bytes(Encoding.Raw, PrivateFormat.Raw, NoEncryption())
         path.write_bytes(raw)
         try:
             os.chmod(path, 0o600)

@@ -186,9 +186,7 @@ def test_idle_upload_expires_and_releases_quota(tmp_path: Path) -> None:
         max_concurrent_transfers=1,
         file_transfer_idle_timeout_s=10,
     )
-    service = FileTransferService(
-        settings, tmp_path / "Received", clock=lambda: now[0]
-    )
+    service = FileTransferService(settings, tmp_path / "Received", clock=lambda: now[0])
     connection = object()
     service.begin("u1", "x.bin", 5, session_key=connection, owner="dev")
     assert service.chunk("u1", b"ab", session_key=connection) == 2
@@ -215,9 +213,7 @@ def test_credit_request_refreshes_idle_activity(tmp_path: Path) -> None:
         free_disk_floor_bytes=0,
         file_transfer_idle_timeout_s=5,
     )
-    service = FileTransferService(
-        settings, tmp_path / "Received", clock=lambda: now[0]
-    )
+    service = FileTransferService(settings, tmp_path / "Received", clock=lambda: now[0])
     connection = object()
     service.begin("u1", "x.bin", 4, session_key=connection, credit=True)
     now[0] = 3.0
@@ -423,9 +419,7 @@ async def test_abandoned_upload_expires_while_session_is_active(
     try:
         ws = await auth_ws(client, instance, await pair_token(client, instance))
         await ws.send_str(
-            json.dumps(
-                {"t": "file_begin", "id": "u1", "name": "old.bin", "size": 4}
-            )
+            json.dumps({"t": "file_begin", "id": "u1", "name": "old.bin", "size": 4})
         )
         received = tmp_path / "Received"
         deadline = asyncio.get_running_loop().time() + 4.0
@@ -443,9 +437,7 @@ async def test_abandoned_upload_expires_while_session_is_active(
         error_msg = await receive_type(ws, "error")
         assert error_msg["code"] == "bad_message"
         await ws.send_str(
-            json.dumps(
-                {"t": "file_begin", "id": "u2", "name": "new.bin", "size": 4}
-            )
+            json.dumps({"t": "file_begin", "id": "u2", "name": "new.bin", "size": 4})
         )
         await ws.send_bytes(encode_file_chunk("u2", b"okay"))
         await ws.send_str(

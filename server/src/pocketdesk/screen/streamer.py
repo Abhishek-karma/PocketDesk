@@ -232,7 +232,10 @@ class ScreenStreamer:
                     self._force_next = False
                     if decision != SKIP or force:
                         frame = await self._encode_fitting(raw)
-                        if self._resend_info and self._grab_monitor == self._settings.monitor:
+                        if (
+                            self._resend_info
+                            and self._grab_monitor == self._settings.monitor
+                        ):
                             await self._emit_info(frame)
                         sequence = self._sequence
                         self._sequence = (self._sequence + 1) & 0xFFFFFFFF
