@@ -19,8 +19,10 @@ jobs:
         run: |
           python -m pip install --upgrade pip "setuptools==84.2.1"
           pip install -e ".[dev]"
-      - name: Lint
-        run: ruff check .
+      - name: Lint and format
+        run: |
+          ruff check .
+          ruff format --check .
       - name: Type check
         run: mypy src
       - name: Web client syntax
@@ -54,10 +56,15 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
-      - name: Test protocol, auth, WS and files
+      - name: Test protocol, auth, WS, files and Windows-specific modules
         run: >-
-          pytest tests/test_protocol.py tests/test_auth.py
-          tests/test_ws.py tests/test_files.py
+          pytest tests/test_protocol.py tests/test_protocol_golden.py
+          tests/test_auth.py tests/test_ws.py tests/test_files.py
+          tests/test_security_fixes.py tests/test_service_agent.py
+          tests/test_tray.py tests/test_packaging.py tests/test_config.py
+          tests/test_rate_limit.py tests/test_pairing_rate_limits.py
+          tests/test_relay_hardening.py tests/test_relay_security.py
+          tests/test_v2_handshake.py
 
   mobile:
     runs-on: ubuntu-latest
@@ -83,4 +90,73 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: pocketdesk-debug-apk
-          path: build/app/outputs/flutter-apk/app-debug.apk
+          path: mobile/build/app/outputs/flutter-apk/app-debug.apk
+
+  android-release-verify:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: "3.50.3"
+          cache: true
+      - name: Install
+        run: flutter pub get
+      - name: Build release APK with a temporary CI-only keystore
+        run: |
+          test_keystore="$RUNNER_TEMP/ci-release.jks"
+          keytool -genkeypair -keystore "$test_keystore" -storepass testpass123 \
+            -keypass testpass123 -alias ci-release -keyalg RSA -keysize 2048 \
+            -validity 1 -dname "CN=PocketDesk CI, O=PocketDesk, C=US"
+          export POCKETDESK_KEYSTORE_PATH="$test_keystore"
+          export POCKETDESK_KEYSTORE_PASSWORD=testpass123
+          export POCKETDESK_KEY_ALIAS=ci-release
+          export POCKETDESK_KEY_PASSWORD=testpass123
+          flutter build apk --release
+      - name: Verify release signature
+        run: |
+          apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          "$apksigner" verify --verbose --print-certs "$apk"
+          echo "Signing certificate SHA-256 fingerprints:"
+          "$apksigner" verify --print-certs "$apk" | grep "SHA-256"
+
+  windows-package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Install packaging tools
+        working-directory: server
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev,packaging]"
+      - name: Install Inno Setup 6
+        run: choco install innosetup --no-progress -y
+      - name: Build EXE and installer
+        run: powershell -ExecutionPolicy Bypass -File packaging/build_windows.ps1 -SkipTests
+      - name: Verify artifacts and checksums
+        shell: pwsh
+        run: |
+          Get-ChildItem dist
+          $sums = Get-Content dist/SHA256SUMS.txt
+          if ($sums.Count -lt 2) { throw "Expected EXE and installer checksums" }
+          $sums
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: pocketdesk-windows
+          path: |
+            dist/PocketDesk.exe
+            dist/PocketDesk-*-Setup.exe
+            dist/SHA256SUMS.txt
