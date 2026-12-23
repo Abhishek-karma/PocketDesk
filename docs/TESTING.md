@@ -17,6 +17,13 @@
 - Coverage target **≥ 80%** on `auth/`, `protocol/`, `transport/`, and `files/` (sanitizer and hashing paths).
 - Every protocol change requires updating `PROTOCOL.md` first and adding a matching test in the same commit.
 
+## Dependency audit
+CI runs `pip-audit` in the `server` job. It ignores `CVE-2026-137940`
+(Pillow 13.0.0 ImageMath integer overflow) because Pillow 13.0.0 is the latest
+release and no fixed release exists yet. PocketDesk does not call
+`PIL.ImageMath`. Remove the ignore in `.github/workflows/ci.yml` when a fixed
+Pillow release is on PyPI and update the pinned version.
+
 ## Latency measurement
 Client sends `ping` with `n` = epoch ms; RTT = `now_ms - n` displayed in the UI. Record typical values (idle, streaming, gaming) in `docs/PERF.md`. Targets: RTT < 20 ms idle on 5 GHz Wi-Fi; input-to-cursor < 50 ms; screen view ≥ 10 fps at 1080p; PC CPU < 25% at defaults.
 

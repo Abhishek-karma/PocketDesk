@@ -35,7 +35,10 @@ jobs:
       - name: Test
         run: pytest
       - name: Audit dependencies
-        run: pip-audit
+        # Pillow 13.0.0 is the latest release. CVE-2026-137940 has no fixed
+        # release yet; PocketDesk does not use ImageMath. Remove the ignore when
+        # a fixed Pillow release is available (see docs/TESTING.md).
+        run: pip-audit --ignore-vuln CVE-2026-137940
 
   server-windows:
     runs-on: windows-latest
