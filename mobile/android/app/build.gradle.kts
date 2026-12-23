@@ -14,11 +14,20 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    val releaseKeystorePath = System.getenv("POCKETDESK_KEYSTORE_PATH").orEmpty()
+    val releaseKeystorePassword = System.getenv("POCKETDESK_KEYSTORE_PASSWORD").orEmpty()
+    val releaseKeyAlias = System.getenv("POCKETDESK_KEY_ALIAS").orEmpty()
+    val releaseKeyPassword = System.getenv("POCKETDESK_KEY_PASSWORD").orEmpty()
+    val hasReleaseSigning =
+        releaseKeystorePath.isNotBlank() &&
+            releaseKeystorePassword.isNotBlank() &&
+            releaseKeyAlias.isNotBlank() &&
+            releaseKeyPassword.isNotBlank()
+    val releaseTaskRequested =
+        gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }
+
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "com.pocketdesk.pocketdesk"
-        // You can update the following values to match your application needs.
-        // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
@@ -29,11 +38,30 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseKeystorePath)
+                storePassword = releaseKeystorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            // Release builds must use the externally supplied keystore. Never
+            // fall back to the debug key for a release build.
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            } else if (releaseTaskRequested) {
+                throw GradleException(
+                    "Release signing is not configured. Set POCKETDESK_KEYSTORE_PATH, " +
+                        "POCKETDESK_KEYSTORE_PASSWORD, POCKETDESK_KEY_ALIAS and " +
+                        "POCKETDESK_KEY_PASSWORD."
+                )
+            }
         }
     }
 }

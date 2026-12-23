@@ -36,6 +36,10 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         available: state.caps.contains('screen'),
         connected: connected,
         haptics: settings.haptics,
+        settings: settings,
+        rttMs: state.rttMs,
+        onSettingsChanged: (next) =>
+            ref.read(settingsProvider.notifier).replace(next),
         onFullscreenChanged: (fullscreen) {
           if (_screenFullscreen == fullscreen) return;
           WidgetsBinding.instance.addPostFrameCallback((_) {

@@ -2,7 +2,21 @@
 
 const TOKEN_KEY = "pocketdesk.token";
 const DEVICE_KEY = "pocketdesk.device";
-const SETTINGS_KEYS = ["sensitivity", "scrollSpeed", "naturalScroll", "haptics"];
+const SETTINGS_KEYS = [
+  "sensitivity",
+  "scrollSpeed",
+  "naturalScroll",
+  "haptics",
+  "scrollRailSpeed",
+  "scrollRailInertia",
+  "scrollRailVisible",
+  "screenPreset",
+  "screenFps",
+  "screenQuality",
+  "screenScale",
+  "screenPrecisionLoupe",
+  "screenShowStats",
+];
 
 const params = new URLSearchParams(location.search);
 let qrCode = params.get("code") || "";
@@ -29,6 +43,27 @@ const elements = {
   scrollSpeedValue: document.getElementById("scrollSpeedValue"),
   naturalScroll: document.getElementById("naturalScroll"),
   haptics: document.getElementById("haptics"),
+  scrollRailSpeed: document.getElementById("scrollRailSpeed"),
+  scrollRailSpeedValue: document.getElementById("scrollRailSpeedValue"),
+  scrollRailInertia: document.getElementById("scrollRailInertia"),
+  scrollRailVisible: document.getElementById("scrollRailVisible"),
+  scrollRail: document.getElementById("scrollRail"),
+  screenPrecisionLoupe: document.getElementById("screenPrecisionLoupe"),
+  screenShowStats: document.getElementById("screenShowStats"),
+  screenFps: document.getElementById("screenFps"),
+  screenFpsValue: document.getElementById("screenFpsValue"),
+  screenQuality: document.getElementById("screenQuality"),
+  screenQualityValue: document.getElementById("screenQualityValue"),
+  screenScale: document.getElementById("screenScale"),
+  screenScaleValue: document.getElementById("screenScaleValue"),
+  screenMode: document.getElementById("screenMode"),
+  screenPreset: document.getElementById("screenPreset"),
+  screenLoupe: document.getElementById("screenLoupe"),
+  screenFullscreen: document.getElementById("screenFullscreen"),
+  screenLoupeBox: document.getElementById("screenLoupeBox"),
+  screenLoupeCanvas: document.getElementById("screenLoupeCanvas"),
+  screenStats: document.getElementById("screenStats"),
+  screenToolbar: document.getElementById("screenToolbar"),
   forgetButton: document.getElementById("forgetButton"),
   screenButton: document.getElementById("screenButton"),
   screenMonitor: document.getElementById("screenMonitor"),
@@ -51,8 +86,18 @@ const defaults = {
   scrollSpeed: 1.0,
   naturalScroll: true,
   haptics: true,
+  scrollRailSpeed: 1.0,
+  scrollRailInertia: true,
+  scrollRailVisible: true,
+  screenPreset: "balanced",
+  screenFps: 15,
+  screenQuality: 60,
+  screenScale: 0.5,
+  screenPrecisionLoupe: false,
+  screenShowStats: false,
 };
 const settings = { ...defaults };
+let lastRttMs = null;
 
 let client = null;
 let keyboard = null;
@@ -71,6 +116,7 @@ function setStatus(text) {
 }
 
 function setRtt(milliseconds) {
+  lastRttMs = milliseconds;
   if (milliseconds === null || milliseconds === undefined) {
     elements.rtt.textContent = "— ms";
     elements.rtt.classList.remove("poor");
@@ -102,7 +148,7 @@ function setReady(value) {
   elements.textInput.disabled = !value;
   if (!value) {
     if (keyboard) keyboard.clearText();
-    if (screenView) screenView.reset();
+    if (screenView) screenView.disconnect();
     if (fileUploader) fileUploader.abortAll();
     elements.presentStatus.textContent = "";
     setRtt(null);
@@ -132,16 +178,30 @@ function loadSettings() {
     if (stored === null) continue;
     if (typeof defaults[key] === "boolean") {
       settings[key] = stored === "true";
-    } else {
+    } else if (typeof defaults[key] === "number") {
       const number = Number(stored);
       if (Number.isFinite(number)) settings[key] = number;
+    } else {
+      settings[key] = stored;
     }
+  }
+  if (!["smooth", "balanced", "sharp", "custom"].includes(settings.screenPreset)) {
+    settings.screenPreset = "balanced";
   }
   elements.sensitivity.value = String(settings.sensitivity);
   elements.scrollSpeed.value = String(settings.scrollSpeed);
   elements.naturalScroll.checked = settings.naturalScroll;
   elements.haptics.checked = settings.haptics;
-  updateSettingLabels();
+  elements.scrollRailSpeed.value = String(settings.scrollRailSpeed);
+  elements.scrollRailInertia.checked = settings.scrollRailInertia;
+  elements.scrollRailVisible.checked = settings.scrollRailVisible;
+  elements.screenPrecisionLoupe.checked = settings.screenPrecisionLoupe;
+  elements.screenShowStats.checked = settings.screenShowStats;
+  elements.screenFps.value = String(settings.screenFps);
+  elements.screenQuality.value = String(settings.screenQuality);
+  elements.screenScale.value = String(settings.screenScale);
+  elements.scrollRail.hidden = !settings.scrollRailVisible;
+  syncSettingControls();
 }
 
 function saveSetting(key) {
@@ -151,6 +211,31 @@ function saveSetting(key) {
 function updateSettingLabels() {
   elements.sensitivityValue.textContent = `${settings.sensitivity.toFixed(1)}×`;
   elements.scrollSpeedValue.textContent = `${settings.scrollSpeed.toFixed(1)}×`;
+  elements.scrollRailSpeedValue.textContent = `${settings.scrollRailSpeed.toFixed(1)}×`;
+  elements.screenFpsValue.textContent = String(settings.screenFps);
+  elements.screenQualityValue.textContent = String(settings.screenQuality);
+  elements.screenScaleValue.textContent = `${settings.screenScale.toFixed(2)}×`;
+}
+
+function syncSettingControls() {
+  elements.scrollRailSpeed.value = String(settings.scrollRailSpeed);
+  elements.scrollRailInertia.checked = settings.scrollRailInertia;
+  elements.scrollRailVisible.checked = settings.scrollRailVisible;
+  elements.scrollRail.hidden = !settings.scrollRailVisible;
+  elements.screenPrecisionLoupe.checked = settings.screenPrecisionLoupe;
+  elements.screenShowStats.checked = settings.screenShowStats;
+  elements.screenFps.value = String(settings.screenFps);
+  elements.screenQuality.value = String(settings.screenQuality);
+  elements.screenScale.value = String(settings.screenScale);
+  elements.screenPreset.value = settings.screenPreset;
+  updateSettingLabels();
+}
+
+function updateScreenSetting(key, value) {
+  settings[key] = value;
+  saveSetting(key);
+  syncSettingControls();
+  if (screenView) screenView.refresh();
 }
 
 function startClient(token, device) {
@@ -166,6 +251,7 @@ function startClient(token, device) {
       setCaps(message.caps || []);
       connectedLabel = `connected to ${message.server}`;
       setStatus(connectedLabel);
+      if (screenView) screenView.resumeAfterReconnectIfActive();
     },
     onRtt: setRtt,
     onMessage: (message) => {
@@ -307,6 +393,38 @@ function setupSettings() {
     settings.haptics = elements.haptics.checked;
     saveSetting("haptics");
   });
+  elements.scrollRailSpeed.addEventListener("input", () => {
+    settings.scrollRailSpeed = Number(elements.scrollRailSpeed.value);
+    updateSettingLabels();
+    saveSetting("scrollRailSpeed");
+  });
+  elements.scrollRailInertia.addEventListener("change", () => {
+    settings.scrollRailInertia = elements.scrollRailInertia.checked;
+    saveSetting("scrollRailInertia");
+  });
+  elements.scrollRailVisible.addEventListener("change", () => {
+    settings.scrollRailVisible = elements.scrollRailVisible.checked;
+    elements.scrollRail.hidden = !settings.scrollRailVisible;
+    saveSetting("scrollRailVisible");
+  });
+  elements.screenPrecisionLoupe.addEventListener("change", () => {
+    updateScreenSetting("screenPrecisionLoupe", elements.screenPrecisionLoupe.checked);
+  });
+  elements.screenShowStats.addEventListener("change", () => {
+    updateScreenSetting("screenShowStats", elements.screenShowStats.checked);
+  });
+  elements.screenFps.addEventListener("input", () => {
+    updateScreenSetting("screenFps", Number(elements.screenFps.value));
+    updateScreenSetting("screenPreset", "custom");
+  });
+  elements.screenQuality.addEventListener("input", () => {
+    updateScreenSetting("screenQuality", Number(elements.screenQuality.value));
+    updateScreenSetting("screenPreset", "custom");
+  });
+  elements.screenScale.addEventListener("input", () => {
+    updateScreenSetting("screenScale", Number(elements.screenScale.value));
+    updateScreenSetting("screenPreset", "custom");
+  });
   elements.forgetButton.addEventListener("click", () => {
     if (client) client.stop();
     if (screenView) screenView.reset();
@@ -322,6 +440,11 @@ function setupSettings() {
 
 function setupTouchpad() {
   new Touchpad(elements.touchpad, {
+    send: (message) => Boolean(client && client.send(message)),
+    getSettings: () => settings,
+    haptic,
+  });
+  new ScrollRail(elements.scrollRail, {
     send: (message) => Boolean(client && client.send(message)),
     getSettings: () => settings,
     haptic,
@@ -343,15 +466,26 @@ function init() {
   screenView = new ScreenView({
     elements: {
       button: elements.screenButton,
+      mode: elements.screenMode,
       monitor: elements.screenMonitor,
+      preset: elements.screenPreset,
+      loupeToggle: elements.screenLoupe,
+      fullscreen: elements.screenFullscreen,
       reset: elements.screenReset,
       viewport: elements.screenViewport,
       canvas: elements.screenCanvas,
+      loupeBox: elements.screenLoupeBox,
+      loupeCanvas: elements.screenLoupeCanvas,
       status: elements.screenStatus,
+      statsLine: elements.screenStats,
+      toolbar: elements.screenToolbar,
     },
     send: (message) => Boolean(client && client.send(message)),
     isReady: () => ready,
     haptic,
+    getSettings: () => settings,
+    onSettingChange: updateScreenSetting,
+    getRtt: () => lastRttMs,
   });
   screenView.setAvailable(false);
   fileUploader = new FileUploader({

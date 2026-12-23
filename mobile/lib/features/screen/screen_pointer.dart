@@ -18,6 +18,7 @@ class ScreenPointerController {
     required this.sendTapAbs,
     required this.sendPointerAbs,
     required this.buzz,
+    this.mapPosition,
   });
 
   final bool Function() canControl;
@@ -30,6 +31,12 @@ class ScreenPointerController {
     String? button,
   }) sendPointerAbs;
   final VoidCallback buzz;
+
+  /// Optional crosshair mapping (precision loupe) applied to every pointer.
+  final Offset Function(Offset local, Size size)? mapPosition;
+
+  Offset _map(Offset local, Size size) =>
+      mapPosition?.call(local, size) ?? local;
 
   final Map<int, Offset> _touches = {};
   int? _primaryPointer;
@@ -66,16 +73,17 @@ class ScreenPointerController {
       return;
     }
     _canvasSize = size;
-    _touches[event.pointer] = event.localPosition;
+    final local = _map(event.localPosition, size);
+    _touches[event.pointer] = local;
     _primaryPointer = event.pointer;
-    _dragStart = event.localPosition;
-    _lastPointer = event.localPosition;
+    _dragStart = local;
+    _lastPointer = local;
     _dragMoved = false;
     _dragging = false;
     _longPressed = false;
     _longTimer?.cancel();
     final pointer = event.pointer;
-    final start = event.localPosition;
+    final start = local;
     _longTimer = Timer(const Duration(milliseconds: 500), () {
       if (_primaryPointer != pointer ||
           _dragMoved ||
@@ -91,11 +99,11 @@ class ScreenPointerController {
 
   void handleMove(PointerMoveEvent event, Size size) {
     if (!controlMode() || !_touches.containsKey(event.pointer)) return;
-    _touches[event.pointer] = event.localPosition;
+    final position = _map(event.localPosition, size);
+    _touches[event.pointer] = position;
     if (_touches.length != 1 || event.pointer != _primaryPointer) return;
     final start = _dragStart;
     if (start == null) return;
-    final position = event.localPosition;
     if (!_dragMoved && (position - start).distance > 8) {
       _dragMoved = true;
       _dragging = true;
@@ -114,10 +122,11 @@ class ScreenPointerController {
     _touches.remove(event.pointer);
     if (!controlMode()) return;
     if (wasPrimary && _touches.isEmpty) {
+      final local = _map(event.localPosition, size);
       if (_dragging) {
-        sendPointerAbs('up', event.localPosition, size, button: 'left');
+        sendPointerAbs('up', local, size, button: 'left');
       } else if (!_dragMoved && !_longPressed && canControl()) {
-        sendTapAbs(event.localPosition, size, 'left');
+        sendTapAbs(local, size, 'left');
         buzz();
       }
       _dragging = false;

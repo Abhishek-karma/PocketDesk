@@ -238,4 +238,143 @@ class Touchpad {
   }
 }
 
+/** Relative scroll rail: drag changes wheel steps, fling glides, no move. */
+class ScrollRail {
+  constructor(element, options) {
+    this.element = element;
+    this.thumb = element.querySelector(".scroll-rail-thumb");
+    this.send = options.send;
+    this.getSettings = options.getSettings;
+    this.haptic = options.haptic;
+    this.pending = 0;
+    this.hapticSteps = 0;
+    this.startY = 0;
+    this.lastY = 0;
+    this.lastTime = 0;
+    this.velocity = 0;
+    this.pointerId = null;
+    this.flingTimer = null;
+    this.maxThumbTravel = 36;
+
+    element.addEventListener("pointerdown", (event) => this._down(event));
+    element.addEventListener("pointermove", (event) => this._move(event));
+    element.addEventListener("pointerup", (event) => this._up(event));
+    element.addEventListener("pointercancel", (event) => this._cancel(event));
+    element.addEventListener("keydown", (event) => {
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        this._sendSteps(3);
+      } else if (event.key === "ArrowUp") {
+        event.preventDefault();
+        this._sendSteps(-3);
+      }
+    });
+  }
+
+  _buzz() {
+    if (this.haptic) this.haptic(8);
+  }
+
+  _sendSteps(steps) {
+    if (!steps) return;
+    this.send({ t: "scroll", dx: 0, dy: -steps });
+    this.hapticSteps += Math.abs(steps);
+    if (this.hapticSteps >= 3) {
+      this.hapticSteps %= 3;
+      this._buzz();
+    }
+  }
+
+  _addTravel(dy, speed) {
+    this.pending += (dy / 14) * speed;
+    const whole = Math.trunc(this.pending);
+    this.pending -= whole;
+    return whole;
+  }
+
+  _setThumb(offset) {
+    if (this.thumb) {
+      this.thumb.style.transform = `translateY(${offset}px)`;
+    }
+  }
+
+  _stopFling() {
+    if (this.flingTimer !== null) {
+      clearInterval(this.flingTimer);
+      this.flingTimer = null;
+    }
+    this.velocity = 0;
+    this.pointerId = null;
+  }
+
+  _startFling(velocity) {
+    const settings = this.getSettings();
+    if (settings.scrollRailInertia === false || Math.abs(velocity) < 60) return;
+    this._stopFling();
+    this.velocity = velocity;
+    const startedAt = performance.now();
+    this.flingTimer = setInterval(() => {
+      if (performance.now() - startedAt > 1200) {
+        this._stopFling();
+        return;
+      }
+      this.velocity *= 0.92;
+      if (Math.abs(this.velocity) < 20) {
+        this._stopFling();
+        return;
+      }
+      const speed = Number(this.getSettings().scrollRailSpeed) || 1;
+      this._sendSteps(this._addTravel(this.velocity * 16, speed));
+    }, 16);
+  }
+
+  _down(event) {
+    event.preventDefault();
+    this._stopFling();
+    this.pointerId = event.pointerId;
+    this.startY = event.clientY;
+    this.lastY = event.clientY;
+    this.lastTime = performance.now();
+    this.pending = 0;
+    this._setThumb(0);
+    if (this.element.setPointerCapture) {
+      this.element.setPointerCapture(event.pointerId);
+    }
+  }
+
+  _move(event) {
+    if (this.pointerId !== event.pointerId) return;
+    event.preventDefault();
+    const now = performance.now();
+    const dy = event.clientY - this.lastY;
+    const dt = Math.max(1, now - this.lastTime);
+    this.velocity = (dy / dt) * 1000;
+    this.lastY = event.clientY;
+    this.lastTime = now;
+    const offset = Math.max(
+      -this.maxThumbTravel,
+      Math.min(this.maxThumbTravel, event.clientY - this.startY)
+    );
+    this._setThumb(offset);
+    const speed = Number(this.getSettings().scrollRailSpeed) || 1;
+    this._sendSteps(this._addTravel(dy, speed));
+  }
+
+  _up(event) {
+    if (this.pointerId !== event.pointerId) return;
+    event.preventDefault();
+    this._setThumb(0);
+    const velocity = this.velocity;
+    this.pointerId = null;
+    this._startFling(velocity);
+  }
+
+  _cancel(event) {
+    if (this.pointerId !== event.pointerId) return;
+    this._stopFling();
+    this._setThumb(0);
+  }
+}
+
 window.Touchpad = Touchpad;
+window.ScrollRail = ScrollRail;

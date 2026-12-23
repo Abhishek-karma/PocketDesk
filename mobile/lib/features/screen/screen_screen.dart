@@ -2,12 +2,14 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../../core/client.dart';
 import '../../core/models.dart';
 import '../../core/protocol.dart';
 import 'screen_controls.dart';
 import 'screen_input.dart';
+import 'screen_loupe.dart';
 import 'screen_pointer.dart';
 import 'screen_system_ui.dart';
 import 'screen_viewer.dart';
@@ -19,20 +21,27 @@ class ScreenScreen extends StatefulWidget {
     required this.available,
     this.connected = true,
     this.haptics = true,
+    this.settings = const AppSettings(),
+    this.rttMs,
     this.onFullscreenChanged,
+    this.onSettingsChanged,
   });
 
   final DeskClient? client;
   final bool available;
   final bool connected;
   final bool haptics;
+  final AppSettings settings;
+  final int? rttMs;
   final ValueChanged<bool>? onFullscreenChanged;
+  final ValueChanged<AppSettings>? onSettingsChanged;
 
   @override
   State<ScreenScreen> createState() => _ScreenScreenState();
 }
 
-class _ScreenScreenState extends State<ScreenScreen> {
+class _ScreenScreenState extends State<ScreenScreen>
+    with WidgetsBindingObserver {
   StreamSubscription<Uint8List>? _framesSubscription;
   StreamSubscription<ScreenInfo>? _infoSubscription;
   StreamSubscription<Map<String, dynamic>>? _errorSubscription;
@@ -52,12 +61,23 @@ class _ScreenScreenState extends State<ScreenScreen> {
   String _sentText = '';
   bool _resettingText = false;
   final Set<String> _stickyKeys = {};
+  bool _manualStop = false;
+  bool _resumeOnReconnect = false;
+  bool _resumeOnForeground = false;
+  Offset? _loupePoint;
+  final List<(DateTime, int)> _recentFrames = [];
+  DateTime? _lastFrameAt;
+  int _droppedFrames = 0;
+  int _frameWidth = 0;
+  int _frameHeight = 0;
+  Timer? _statsTimer;
 
   bool get _canControl => _active && widget.connected && widget.client != null;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _input = PacedInputQueue(
       send: (message) => widget.client?.send(message) ?? false,
       canSend: () => _canControl,
@@ -69,9 +89,34 @@ class _ScreenScreenState extends State<ScreenScreen> {
       sendTapAbs: _sendTapAbs,
       sendPointerAbs: _sendPointerAbs,
       buzz: _buzz,
+      mapPosition: (local, size) =>
+          widget.settings.screenPrecisionLoupe && _controlMode
+              ? loupeTarget(local, size)
+              : local,
     );
     _textController.addListener(_onTextChanged);
     _attach(widget.client);
+    if (widget.settings.screenShowStats) _startStatsTimer();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      if (_active) {
+        _resumeOnForeground = true;
+        _stopStream(manual: false, keepConnection: true);
+      }
+    } else if (state == AppLifecycleState.resumed) {
+      if (_resumeOnForeground &&
+          widget.connected &&
+          widget.available &&
+          widget.client != null) {
+        _resumeOnForeground = false;
+        _start();
+      }
+    }
   }
 
   @override
@@ -80,22 +125,64 @@ class _ScreenScreenState extends State<ScreenScreen> {
     final clientChanged = oldWidget.client != widget.client;
     final connectionChanged = oldWidget.connected != widget.connected;
     final availabilityChanged = oldWidget.available != widget.available;
+    final settingsChanged = oldWidget.settings.screenShowStats !=
+            widget.settings.screenShowStats ||
+        oldWidget.settings.screenPrecisionLoupe !=
+            widget.settings.screenPrecisionLoupe;
+    if (settingsChanged) {
+      if (widget.settings.screenShowStats) {
+        _startStatsTimer();
+      } else {
+        _stopStatsTimer();
+      }
+      if (!widget.settings.screenPrecisionLoupe) _loupePoint = null;
+    }
+    final streamConfigChanged = oldWidget.settings.screenFps !=
+            widget.settings.screenFps ||
+        oldWidget.settings.screenQuality != widget.settings.screenQuality ||
+        oldWidget.settings.screenScale != widget.settings.screenScale;
     if (clientChanged) {
       _attach(widget.client);
     }
-    if ((connectionChanged || availabilityChanged) && _landscape) {
-      _landscape = false;
-      widget.onFullscreenChanged?.call(false);
-      restoreSystemUi();
+    if (streamConfigChanged && _active && widget.connected) {
+      widget.client?.send({
+        't': 'screen_update',
+        'fps': widget.settings.screenFps,
+        'quality': widget.settings.screenQuality,
+        'scale': widget.settings.screenScale,
+      });
     }
     if (clientChanged || connectionChanged || availabilityChanged) {
-      _pointer.cancel();
-      _resetStreamState(clearInfo: clientChanged || !widget.connected);
+      final shouldResume = _active || _resumeOnReconnect;
+      if (!widget.connected || !widget.available) {
+        if (_active) _resumeOnReconnect = widget.available && !_manualStop;
+        _pointer.cancel();
+        _stopStream(manual: false, keepConnection: false, sendStop: false);
+        if (!widget.available) _resumeOnReconnect = false;
+        if (_landscape) {
+          _landscape = false;
+          widget.onFullscreenChanged?.call(false);
+          restoreSystemUi();
+        }
+        if (clientChanged || !widget.connected) {
+          _resetStreamState(clearInfo: clientChanged || !widget.connected);
+        }
+      } else if (shouldResume && !_manualStop && widget.client != null) {
+        _pointer.cancel();
+        _resetStreamState(clearInfo: clientChanged);
+        _resumeOnReconnect = false;
+        _start();
+      } else {
+        _pointer.cancel();
+        _resetStreamState(clearInfo: clientChanged);
+      }
     }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _stopStatsTimer();
     _textController.removeListener(_onTextChanged);
     _textController.dispose();
     _textFocus.dispose();
@@ -105,11 +192,38 @@ class _ScreenScreenState extends State<ScreenScreen> {
     unawaited(_infoSubscription?.cancel());
     unawaited(_errorSubscription?.cancel());
     if (_active) widget.client?.send({'t': 'screen_stop'});
+    _setWakeLock(false);
     if (_landscape) widget.onFullscreenChanged?.call(false);
     _landscape = false;
     restoreSystemUi();
     _transform.dispose();
     super.dispose();
+  }
+
+  void _setWakeLock(bool enabled) {
+    unawaited(() async {
+      try {
+        if (enabled) {
+          await WakelockPlus.enable();
+        } else {
+          await WakelockPlus.disable();
+        }
+      } catch (_) {
+        // Platform may not support the wake lock; streaming still works.
+      }
+    }());
+  }
+
+  void _startStatsTimer() {
+    _statsTimer?.cancel();
+    _statsTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted && widget.settings.screenShowStats) setState(() {});
+    });
+  }
+
+  void _stopStatsTimer() {
+    _statsTimer?.cancel();
+    _statsTimer = null;
   }
 
   Future<void> _toggleLandscape() async {
@@ -149,6 +263,10 @@ class _ScreenScreenState extends State<ScreenScreen> {
     _active = false;
     _jpeg = null;
     _statusMessage = '';
+    _loupePoint = null;
+    _recentFrames.clear();
+    _lastFrameAt = null;
+    _droppedFrames = 0;
     if (clearInfo) {
       _info = null;
       _monitor = 1;
@@ -171,7 +289,18 @@ class _ScreenScreenState extends State<ScreenScreen> {
   void _onFrame(Uint8List data) {
     if (!_active || !widget.connected) return;
     final frame = decodeScreenFrame(data);
-    if (frame == null) return;
+    if (frame == null) {
+      _droppedFrames += 1;
+      return;
+    }
+    final now = DateTime.now();
+    _recentFrames.add((now, frame.jpeg.length));
+    _recentFrames.removeWhere(
+      (entry) => now.difference(entry.$1) > const Duration(seconds: 1),
+    );
+    _lastFrameAt = now;
+    _frameWidth = frame.width;
+    _frameHeight = frame.height;
     if (!mounted) return;
     setState(() => _jpeg = Uint8List.fromList(frame.jpeg));
     widget.client?.ackScreen(frame.sequence);
@@ -190,6 +319,8 @@ class _ScreenScreenState extends State<ScreenScreen> {
     if (code != 'not_available' && code != 'internal') return;
     if (!mounted) return;
     setState(() {
+      _pointer.cancel();
+      _stopStream(manual: false, keepConnection: true, sendStop: false);
       _resetStreamState();
       _statusMessage = message['msg'] is String
           ? message['msg'] as String
@@ -200,36 +331,77 @@ class _ScreenScreenState extends State<ScreenScreen> {
   void _start() {
     final client = widget.client;
     if (client == null || !widget.connected) return;
+    final settings = widget.settings;
     final sent = client.send({
       't': 'screen_start',
-      'fps': 15,
-      'quality': 60,
-      'scale': 0.5,
+      'fps': settings.screenFps,
+      'quality': settings.screenQuality,
+      'scale': settings.screenScale,
       'monitor': _monitor,
     });
     if (!sent) return;
+    _manualStop = false;
+    _resumeOnReconnect = false;
+    _resumeOnForeground = false;
+    _setWakeLock(true);
+    if (!(_statsTimer?.isActive ?? false) && widget.settings.screenShowStats) {
+      _startStatsTimer();
+    }
     setState(() {
       _active = true;
       _jpeg = null;
       _statusMessage = '';
+      _loupePoint = null;
+      _recentFrames.clear();
+      _lastFrameAt = null;
+      _droppedFrames = 0;
     });
   }
 
-  void _stop() {
+  void _stopStream({
+    required bool manual,
+    required bool keepConnection,
+    bool sendStop = true,
+  }) {
     _pointer.cancel();
     _resetTextInput();
     _stickyKeys.clear();
-    if (_active) widget.client?.send({'t': 'screen_stop'});
-    setState(() {
+    if (sendStop && _active && keepConnection) {
+      widget.client?.send({'t': 'screen_stop'});
+    }
+    _setWakeLock(false);
+    if (manual) {
+      _manualStop = true;
+      _resumeOnReconnect = false;
+      _resumeOnForeground = false;
+    }
+    if (mounted) {
+      setState(() {
+        _active = false;
+        _jpeg = null;
+        _statusMessage = '';
+        _loupePoint = null;
+        _recentFrames.clear();
+        _lastFrameAt = null;
+      });
+    } else {
       _active = false;
-      _jpeg = null;
-      _statusMessage = '';
-    });
+    }
+  }
+
+  void _stop() {
+    _stopStream(manual: true, keepConnection: true);
     if (_landscape) unawaited(_toggleLandscape());
   }
 
   void _buzz() {
     if (widget.haptics) unawaited(HapticFeedback.selectionClick());
+  }
+
+  void _updateLoupe(Offset local, Size size) {
+    if (!widget.settings.screenPrecisionLoupe || !_controlMode) return;
+    final point = loupeTarget(local, size);
+    if (_loupePoint != point) setState(() => _loupePoint = point);
   }
 
   void _sendTapAbs(Offset local, Size size, String button) {
@@ -305,6 +477,41 @@ class _ScreenScreenState extends State<ScreenScreen> {
     }
   }
 
+  void _updateSettings(AppSettings next) {
+    widget.onSettingsChanged?.call(next);
+  }
+
+  void _onPresetChanged(String preset) {
+    final next = widget.settings.applyPreset(preset);
+    _updateSettings(next);
+    if (_active && widget.connected) {
+      widget.client?.send({
+        't': 'screen_update',
+        'fps': next.screenFps,
+        'quality': next.screenQuality,
+        'scale': next.screenScale,
+      });
+    }
+  }
+
+  String _statsText() {
+    final now = DateTime.now();
+    final idle = _lastFrameAt == null ||
+        now.difference(_lastFrameAt!) > const Duration(seconds: 1);
+    final info = _info;
+    final width = _frameWidth > 0 ? _frameWidth : (info?.sw ?? 0);
+    final height = _frameHeight > 0 ? _frameHeight : (info?.sh ?? 0);
+    final rtt = widget.rttMs == null ? '—' : '${widget.rttMs} ms';
+    if (idle) {
+      return 'idle · $width×$height · $rtt · dropped $_droppedFrames';
+    }
+    final bytes = _recentFrames.fold<int>(0, (sum, e) => sum + e.$2);
+    final fps = _recentFrames.length;
+    final kbps = (bytes * 8 / 1000).round();
+    return '$fps fps · $kbps kbps · $width×$height · $rtt'
+        ' · dropped $_droppedFrames';
+  }
+
   @override
   Widget build(BuildContext context) {
     if (!widget.available) {
@@ -339,13 +546,33 @@ class _ScreenScreenState extends State<ScreenScreen> {
                   widget.client?.send({'t': 'screen_update', 'monitor': value});
                 },
                 controlMode: _controlMode,
-                onModeChanged: (value) => setState(() => _controlMode = value),
+                onModeChanged: (value) => setState(() {
+                  _controlMode = value;
+                  _loupePoint = null;
+                }),
                 landscape: _landscape,
                 onToggleLandscape: () => unawaited(_toggleLandscape()),
                 onResetZoom: () => _transform.value = Matrix4.identity(),
                 showKeys: _showKeys,
                 onShowKeysChanged: _onShowKeysChanged,
+                preset: widget.settings.screenPreset,
+                onPresetChanged: _onPresetChanged,
+                loupe: widget.settings.screenPrecisionLoupe,
+                onLoupeChanged: (value) => _updateSettings(
+                  widget.settings.copyWith(screenPrecisionLoupe: value),
+                ),
+                stats: widget.settings.screenShowStats,
+                onStatsChanged: (value) => _updateSettings(
+                  widget.settings.copyWith(screenShowStats: value),
+                ),
               ),
+              if (widget.settings.screenShowStats && _active) ...[
+                const SizedBox(height: 4),
+                Text(
+                  _statsText(),
+                  style: Theme.of(context).textTheme.labelSmall,
+                ),
+              ],
               const SizedBox(height: 6),
               Expanded(
                 child: ScreenViewer(
@@ -353,10 +580,24 @@ class _ScreenScreenState extends State<ScreenScreen> {
                   aspectRatio: aspect,
                   transform: _transform,
                   controlMode: _controlMode,
+                  loupeEnabled:
+                      widget.settings.screenPrecisionLoupe && _active,
+                  loupePoint: _loupePoint,
                   onSizeChanged: _pointer.setCanvasSize,
-                  onPointerDown: _pointer.handleDown,
-                  onPointerMove: _pointer.handleMove,
-                  onPointerUp: _pointer.handleUp,
+                  onPointerDown: (event, size) {
+                    _updateLoupe(event.localPosition, size);
+                    _pointer.handleDown(event, size);
+                  },
+                  onPointerMove: (event, size) {
+                    _updateLoupe(event.localPosition, size);
+                    _pointer.handleMove(event, size);
+                  },
+                  onPointerUp: (event, size) {
+                    _pointer.handleUp(event, size);
+                    if (!widget.settings.screenPrecisionLoupe) {
+                      _loupePoint = null;
+                    }
+                  },
                   onPointerCancel: _pointer.handleCancel,
                 ),
               ),

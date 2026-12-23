@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models.dart';
@@ -31,6 +33,12 @@ class ScreenToolbar extends StatelessWidget {
     required this.onResetZoom,
     required this.showKeys,
     required this.onShowKeysChanged,
+    required this.preset,
+    required this.onPresetChanged,
+    required this.loupe,
+    required this.onLoupeChanged,
+    required this.stats,
+    required this.onStatsChanged,
   });
 
   final bool canStart;
@@ -46,6 +54,12 @@ class ScreenToolbar extends StatelessWidget {
   final VoidCallback onResetZoom;
   final bool showKeys;
   final ValueChanged<bool> onShowKeysChanged;
+  final String preset;
+  final ValueChanged<String> onPresetChanged;
+  final bool loupe;
+  final ValueChanged<bool> onLoupeChanged;
+  final bool stats;
+  final ValueChanged<bool> onStatsChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -117,6 +131,34 @@ class ScreenToolbar extends StatelessWidget {
             selected: showKeys,
             onSelected: onShowKeysChanged,
           ),
+          const SizedBox(width: 4),
+          DropdownButton<String>(
+            value: preset,
+            isDense: true,
+            onChanged: (value) {
+              if (value != null) onPresetChanged(value);
+            },
+            items: const [
+              DropdownMenuItem(value: 'smooth', child: Text('Smooth')),
+              DropdownMenuItem(value: 'balanced', child: Text('Balanced')),
+              DropdownMenuItem(value: 'sharp', child: Text('Sharp')),
+              DropdownMenuItem(value: 'custom', child: Text('Custom')),
+            ],
+          ),
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            tooltip: 'Precision loupe',
+            onPressed: () => onLoupeChanged(!loupe),
+            isSelected: loupe,
+            icon: const Icon(Icons.zoom_in),
+          ),
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            tooltip: 'Streaming statistics',
+            onPressed: () => onStatsChanged(!stats),
+            isSelected: stats,
+            icon: const Icon(Icons.bar_chart),
+          ),
           if (info != null) ...[
             const SizedBox(width: 6),
             Text(
@@ -125,6 +167,59 @@ class ScreenToolbar extends StatelessWidget {
             ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+class _RepeatIconButton extends StatefulWidget {
+  const _RepeatIconButton({
+    required this.tooltip,
+    required this.enabled,
+    required this.icon,
+    required this.onRepeat,
+  });
+
+  final String tooltip;
+  final bool enabled;
+  final IconData icon;
+  final VoidCallback onRepeat;
+
+  @override
+  State<_RepeatIconButton> createState() => _RepeatIconButtonState();
+}
+
+class _RepeatIconButtonState extends State<_RepeatIconButton> {
+  Timer? _timer;
+
+  void _start() {
+    _timer?.cancel();
+    _timer = Timer.periodic(const Duration(milliseconds: 120), (_) {
+      if (mounted && widget.enabled) widget.onRepeat();
+    });
+  }
+
+  void _stop() {
+    _timer?.cancel();
+    _timer = null;
+  }
+
+  @override
+  void dispose() {
+    _stop();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onLongPressStart: widget.enabled ? (_) => _start() : null,
+      onLongPressEnd: widget.enabled ? (_) => _stop() : null,
+      onLongPressCancel: _stop,
+      child: IconButton(
+        tooltip: widget.tooltip,
+        onPressed: widget.enabled ? widget.onRepeat : null,
+        icon: Icon(widget.icon),
       ),
     );
   }
@@ -184,15 +279,17 @@ class ScreenControlBar extends StatelessWidget {
                   ),
                 ),
               ),
-            IconButton(
+            _RepeatIconButton(
               tooltip: 'Scroll up',
-              onPressed: canControl ? () => onScroll(3) : null,
-              icon: const Icon(Icons.keyboard_arrow_up),
+              enabled: canControl,
+              icon: Icons.keyboard_arrow_up,
+              onRepeat: () => onScroll(3),
             ),
-            IconButton(
+            _RepeatIconButton(
               tooltip: 'Scroll down',
-              onPressed: canControl ? () => onScroll(-3) : null,
-              icon: const Icon(Icons.keyboard_arrow_down),
+              enabled: canControl,
+              icon: Icons.keyboard_arrow_down,
+              onRepeat: () => onScroll(-3),
             ),
           ],
         ),

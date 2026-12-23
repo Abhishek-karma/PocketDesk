@@ -64,6 +64,120 @@ class SettingsScreen extends ConsumerWidget {
             ),
           ),
           const Divider(height: 32),
+          Text('Scroll rail', style: Theme.of(context).textTheme.titleMedium),
+          ListTile(
+            title: const Text('Rail speed'),
+            subtitle: Slider(
+              value: settings.scrollRailSpeed,
+              min: 0.5,
+              max: 2,
+              divisions: 15,
+              label: '${settings.scrollRailSpeed.toStringAsFixed(1)}×',
+              onChanged: (value) => controller.replace(
+                settings.copyWith(scrollRailSpeed: value),
+              ),
+            ),
+            trailing: Text('${settings.scrollRailSpeed.toStringAsFixed(1)}×'),
+          ),
+          SwitchListTile(
+            title: const Text('Fling momentum'),
+            value: settings.scrollRailInertia,
+            onChanged: (value) => controller.replace(
+              settings.copyWith(scrollRailInertia: value),
+            ),
+          ),
+          SwitchListTile(
+            title: const Text('Show scroll rail'),
+            value: settings.scrollRailVisible,
+            onChanged: (value) => controller.replace(
+              settings.copyWith(scrollRailVisible: value),
+            ),
+          ),
+          const Divider(height: 32),
+          Text('Screen view', style: Theme.of(context).textTheme.titleMedium),
+          ListTile(
+            title: const Text('Quality preset'),
+            subtitle: SegmentedButton<String>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(value: 'smooth', label: Text('Smooth')),
+                ButtonSegment(value: 'balanced', label: Text('Balanced')),
+                ButtonSegment(value: 'sharp', label: Text('Sharp')),
+                ButtonSegment(value: 'custom', label: Text('Custom')),
+              ],
+              selected: {settings.screenPreset},
+              onSelectionChanged: (selection) {
+                controller.replace(settings.applyPreset(selection.first));
+              },
+            ),
+          ),
+          ListTile(
+            title: const Text('Frames per second'),
+            subtitle: Slider(
+              value: settings.screenFps.toDouble(),
+              min: 1,
+              max: 30,
+              divisions: 29,
+              label: '${settings.screenFps} fps',
+              onChanged: (value) => controller.replace(
+                settings.copyWith(
+                  screenFps: value.round(),
+                  screenPreset: 'custom',
+                ),
+              ),
+            ),
+            trailing: Text('${settings.screenFps} fps'),
+          ),
+          ListTile(
+            title: const Text('JPEG quality'),
+            subtitle: Slider(
+              value: settings.screenQuality.toDouble(),
+              min: 10,
+              max: 100,
+              divisions: 18,
+              label: '${settings.screenQuality}',
+              onChanged: (value) => controller.replace(
+                settings.copyWith(
+                  screenQuality: value.round(),
+                  screenPreset: 'custom',
+                ),
+              ),
+            ),
+            trailing: Text('${settings.screenQuality}'),
+          ),
+          ListTile(
+            title: const Text('Scale'),
+            subtitle: Slider(
+              value: settings.screenScale,
+              min: 0.1,
+              max: 1.0,
+              divisions: 18,
+              label: '${settings.screenScale.toStringAsFixed(2)}×',
+              onChanged: (value) => controller.replace(
+                settings.copyWith(
+                  screenScale: value,
+                  screenPreset: 'custom',
+                ),
+              ),
+            ),
+            trailing: Text('${settings.screenScale.toStringAsFixed(2)}×'),
+          ),
+          SwitchListTile(
+            title: const Text('Precision loupe'),
+            subtitle: const Text('2× magnifier and crosshair while controlling'),
+            value: settings.screenPrecisionLoupe,
+            onChanged: (value) => controller.replace(
+              settings.copyWith(screenPrecisionLoupe: value),
+            ),
+          ),
+          SwitchListTile(
+            title: const Text('Show streaming statistics'),
+            value: settings.screenShowStats,
+            onChanged: (value) => controller.replace(
+              settings.copyWith(screenShowStats: value),
+            ),
+          ),
+          const Divider(height: 32),
           Text('Appearance', style: Theme.of(context).textTheme.titleMedium),
           ListTile(
             title: const Text('Theme'),

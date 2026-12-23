@@ -28,24 +28,25 @@ class TouchpadScreen extends StatelessWidget {
         child: Column(
           children: [
             Expanded(
-              child: Stack(
+              child: Row(
                 children: [
-                  Positioned.fill(
+                  Expanded(
                     child: _TouchpadSurface(
                       client: client,
                       settings: settings,
                       connected: connected,
                     ),
                   ),
-                  Positioned(
-                    top: 12,
-                    bottom: 12,
-                    right: 4,
-                    child: ScrollRail(
-                      client: client,
-                      settings: settings,
+                  if (settings.scrollRailVisible) ...[
+                    const SizedBox(width: 4),
+                    SizedBox(
+                      width: 48,
+                      child: ScrollRail(
+                        client: client,
+                        settings: settings,
+                      ),
                     ),
-                  ),
+                  ],
                 ],
               ),
             ),

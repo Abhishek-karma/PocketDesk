@@ -42,16 +42,63 @@
           <button id="screenButton" type="button" class="chip" hidden>
             Share screen
           </button>
+          <button id="screenMode" type="button" class="chip" hidden>
+            Control
+          </button>
           <select id="screenMonitor" aria-label="Monitor" hidden></select>
-          <button id="screenReset" type="button" class="chip" hidden>1×</button>
+          <select id="screenPreset" aria-label="Quality preset" hidden>
+            <option value="smooth">Smooth</option>
+            <option value="balanced" selected>Balanced</option>
+            <option value="sharp">Sharp</option>
+            <option value="custom">Custom</option>
+          </select>
+          <button id="screenLoupe" type="button" class="chip" hidden>
+            Loupe
+          </button>
+          <button id="screenFullscreen" type="button" class="chip" hidden>
+            Full
+          </button>
+          <button id="screenReset" type="button" class="chip" hidden>Fit</button>
         </div>
         <div id="screenViewport" class="screen-viewport" hidden>
           <canvas id="screenCanvas"></canvas>
+          <div id="screenLoupeBox" class="screen-loupe" hidden>
+            <canvas id="screenLoupeCanvas" width="120" height="120"></canvas>
+          </div>
         </div>
+        <p id="screenStats" class="muted" hidden></p>
         <p id="screenStatus" class="muted"></p>
+        <div id="screenToolbar" class="screen-toolbar" hidden>
+          <button type="button" data-screen-click="left">L</button>
+          <button type="button" data-screen-click="middle">M</button>
+          <button type="button" data-screen-click="right">R</button>
+          <button type="button" data-screen-scroll="3">Scroll ↑</button>
+          <button type="button" data-screen-scroll="-3">Scroll ↓</button>
+          <button type="button" data-screen-key="esc">Esc</button>
+          <button type="button" data-screen-key="tab">Tab</button>
+          <button type="button" data-screen-key="enter">Enter</button>
+          <button type="button" data-screen-key="backspace">Bksp</button>
+          <button type="button" data-screen-mod="ctrl">Ctrl</button>
+          <button type="button" data-screen-mod="alt">Alt</button>
+          <button type="button" data-screen-mod="shift">Shift</button>
+          <button type="button" data-screen-mod="win">Win</button>
+        </div>
 
-        <div id="touchpad" class="touchpad" aria-label="Touchpad">
-          <span>drag to move · tap to click · two fingers to scroll</span>
+        <div class="touchpad-wrap">
+          <div id="touchpad" class="touchpad" aria-label="Touchpad">
+            <span>drag to move · tap to click · two fingers to scroll</span>
+          </div>
+          <div
+            id="scrollRail"
+            class="scroll-rail"
+            role="slider"
+            tabindex="0"
+            aria-label="Vertical scroll"
+            aria-orientation="vertical"
+          >
+            <div class="scroll-rail-track"></div>
+            <div class="scroll-rail-thumb"></div>
+          </div>
         </div>
 
         <div class="mouse-row">
@@ -143,6 +190,49 @@
           <label class="check">
             <input type="checkbox" id="haptics" checked />
             Haptics
+          </label>
+          <label class="range">
+            Rail speed
+            <input
+              id="scrollRailSpeed"
+              type="range"
+              min="0.5"
+              max="2"
+              step="0.1"
+              value="1"
+            />
+            <span id="scrollRailSpeedValue">1.0×</span>
+          </label>
+          <label class="check">
+            <input type="checkbox" id="scrollRailInertia" checked />
+            Rail fling momentum
+          </label>
+          <label class="check">
+            <input type="checkbox" id="scrollRailVisible" checked />
+            Show scroll rail
+          </label>
+          <label class="check">
+            <input type="checkbox" id="screenPrecisionLoupe" />
+            Precision loupe
+          </label>
+          <label class="check">
+            <input type="checkbox" id="screenShowStats" />
+            Streaming statistics
+          </label>
+          <label class="range">
+            Screen fps
+            <input id="screenFps" type="range" min="1" max="30" step="1" value="15" />
+            <span id="screenFpsValue">15</span>
+          </label>
+          <label class="range">
+            Screen quality
+            <input id="screenQuality" type="range" min="10" max="100" step="5" value="60" />
+            <span id="screenQualityValue">60</span>
+          </label>
+          <label class="range">
+            Screen scale
+            <input id="screenScale" type="range" min="0.1" max="1" step="0.05" value="0.5" />
+            <span id="screenScaleValue">0.50×</span>
           </label>
           <button id="forgetButton" type="button" class="secondary">
             Forget this PC
