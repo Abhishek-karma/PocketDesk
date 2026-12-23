@@ -47,6 +47,58 @@ does not fall back to the debug key. The signing certificate SHA-256 fingerprint
 is printed by the release job and recorded in its step summary. No production
 keystore is committed.
 
+### Android release signing secrets
+
+The tag release workflow (`.github/workflows/release.yml`) needs these four
+GitHub Actions repository secrets:
+
+| Secret name | Value |
+|---|---|
+| `POCKETDESK_KEYSTORE_BASE64` | Base64 text of the production `.jks` keystore file |
+| `POCKETDESK_KEYSTORE_PASSWORD` | Keystore password |
+| `POCKETDESK_KEY_ALIAS` | Key alias inside the keystore |
+| `POCKETDESK_KEY_PASSWORD` | Password of that key alias |
+
+Setup steps (do these once, on a trusted PC, before the first release tag):
+
+1. Create a production keystore and keep it outside the repository:
+
+   ```bash
+   keytool -genkeypair -v -keystore pocketdesk-release.jks \
+     -alias pocketdesk -keyalg RSA -keysize 2048 -validity 10000
+   ```
+
+   Use a strong password and store the keystore and passwords in a password
+   manager with a backup. Losing the keystore blocks updates to the same app.
+2. Encode the keystore as one line of Base64. On Windows PowerShell:
+
+   ```powershell
+   [Convert]::ToBase64String([IO.File]::ReadAllBytes("C:\secure\pocketdesk-release.jks"))
+   ```
+
+   On Linux or macOS:
+
+   ```bash
+   base64 -w 0 pocketdesk-release.jks
+   ```
+3. In the GitHub repository, open **Settings → Secrets and variables →
+   Actions**, then add the four secrets from the table above under
+   **Repository secrets**. Do not paste any of them into a file, issue or pull
+   request.
+4. Push a tag that matches both `server/pyproject.toml` and
+   `mobile/pubspec.yaml` (for example `v0.1.0`). The workflow checks the tag,
+   builds the signed APK with the secrets, compares the APK certificate
+   SHA-256 with the keystore, and publishes the GitHub Release only when all
+   jobs pass.
+5. Open the release workflow log and confirm the signing job passed and the
+   certificate SHA-256 fingerprint step summary matches the production key.
+   Delete the temporary keystore and Base64 text from any local shell history
+   or temporary file after upload.
+
+For local release builds, set `POCKETDESK_KEYSTORE_PATH` to the `.jks` file path
+and set the other three environment variables. Never commit the keystore,
+passwords or `key.properties`.
+
 ## Artifacts
 
 | Artifact | Produced by | Purpose |

@@ -62,6 +62,33 @@ release builds. Release builds read the keystore from environment variables
 `POCKETDESK_KEY_ALIAS`, `POCKETDESK_KEY_PASSWORD`); the build fails instead of
 falling back to debug signing.
 
+The tag release workflow needs four GitHub Actions repository secrets:
+
+- `POCKETDESK_KEYSTORE_BASE64`: Base64 text of the production `.jks` keystore.
+- `POCKETDESK_KEYSTORE_PASSWORD`: keystore password.
+- `POCKETDESK_KEY_ALIAS`: key alias inside the keystore.
+- `POCKETDESK_KEY_PASSWORD`: password of that key alias.
+
+Setup steps:
+
+1. On a trusted PC, create a production keystore outside the repository:
+   `keytool -genkeypair -v -keystore pocketdesk-release.jks -alias pocketdesk -keyalg RSA -keysize 2048 -validity 10000`.
+   Back up the keystore and passwords in a password manager.
+2. Encode the keystore as one Base64 line: run
+   `[Convert]::ToBase64String([IO.File]::ReadAllBytes("C:\secure\pocketdesk-release.jks"))`
+   in PowerShell, or `base64 -w 0 pocketdesk-release.jks` on Linux/macOS.
+3. In GitHub, open **Settings → Secrets and variables → Actions** and add the
+   four secrets above under **Repository secrets**. Never put them in a file,
+   issue or pull request.
+4. Push a tag that matches both `server/pyproject.toml` and
+   `mobile/pubspec.yaml` (for example `v0.1.0`). The workflow checks the tag,
+   builds the signed APK, compares the APK certificate SHA-256 with the
+   keystore, and publishes the release only when all jobs pass.
+5. Check that the signing job passed and that the certificate SHA-256 in its
+   step summary matches the production key.
+
+See [`docs/PACKAGING.md`](docs/PACKAGING.md) for more detail.
+
 ### Build from source
 
 ```bash

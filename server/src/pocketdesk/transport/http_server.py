@@ -86,6 +86,8 @@ def create_app(ctx: HttpContext) -> web.Application:
             "touchpad.js",
             "keyboard.js",
             "screen.js",
+            "screen_toolbar.js",
+            "screen_gestures.js",
             "sha256.js",
             "files.js",
             "style.css",
