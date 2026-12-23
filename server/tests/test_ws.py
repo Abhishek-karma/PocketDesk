@@ -435,13 +435,17 @@ async def test_web_client_assets_are_served(
     for path in (
         "/",
         "/app.js",
+        "/app_actions.js",
         "/protocol.js",
         "/touchpad.js",
         "/keyboard.js",
         "/screen.js",
+        "/screen_toolbar.js",
+        "/screen_gestures.js",
         "/sha256.js",
         "/files.js",
         "/style.css",
+        "/style-panels.css",
     ):
         response = await client.get(url(server, path), ssl=False)
         assert response.status == 200, path

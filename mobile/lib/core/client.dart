@@ -12,6 +12,8 @@ import 'pinning.dart';
 import 'protocol.dart';
 import 'relay_bridge.dart';
 
+part 'client_transport.dart';
+
 class DeskClient {
   DeskClient({
     required this.credentials,
@@ -99,10 +101,17 @@ class DeskClient {
         await _closeRelayBridge();
       }
     }
-    final targetHost = proxyPort == null ? credentials.endpoint.host : '127.0.0.1';
+    final targetHost = proxyPort == null
+        ? credentials.endpoint.host
+        : '127.0.0.1';
     final targetPort = proxyPort ?? credentials.endpoint.port;
     final baseUri = Uri(scheme: 'https', host: targetHost, port: targetPort);
-    final wsUri = Uri(scheme: 'wss', host: targetHost, port: targetPort, path: '/ws');
+    final wsUri = Uri(
+      scheme: 'wss',
+      host: targetHost,
+      port: targetPort,
+      path: '/ws',
+    );
     _http = pinnedHttpClient(credentials.fingerprint);
     try {
       // Force the TLS handshake before the WebSocket upgrade so a changed
@@ -128,7 +137,8 @@ class DeskClient {
         onDone: _onDone,
         cancelOnError: false,
       );
-      final usesV2 = credentials.deviceId.isNotEmpty &&
+      final usesV2 =
+          credentials.deviceId.isNotEmpty &&
           credentials.serverIdentityFingerprint.isNotEmpty &&
           deviceKey != null;
       if (!usesV2) {
@@ -187,8 +197,7 @@ class DeskClient {
       if (deviceKey != null &&
           credentials.deviceId.isNotEmpty &&
           credentials.serverIdentityFingerprint.isNotEmpty) {
-        if (v != 2 ||
-            (methods is List && !methods.contains('device_key'))) {
+        if (v != 2 || (methods is List && !methods.contains('device_key'))) {
           _manualClose = true;
           onError('Server does not support v2 device keys.');
           _socket?.close(4402);
@@ -219,7 +228,10 @@ class DeskClient {
           ? (message['permissions'] as List).whereType<String>().toList()
           : <String>[];
       final caps = _caps(message['caps']);
-      onHello(message['server'] is String ? message['server'] as String : '', caps);
+      onHello(
+        message['server'] is String ? message['server'] as String : '',
+        caps,
+      );
       onPermissions?.call(permissions);
       onPending?.call(pending);
       onStatus(LinkStatus.connected);
@@ -261,9 +273,7 @@ class DeskClient {
         return;
       }
       _serverErrors.add(message);
-      final text = message['msg'] is String
-          ? message['msg'] as String
-          : code;
+      final text = message['msg'] is String ? message['msg'] as String : code;
       if (_pendingApproval &&
           (code == 'auth_failed' ||
               code == 'rate_limited' ||
@@ -308,68 +318,6 @@ class DeskClient {
   List<String> _caps(dynamic value) =>
       value is List ? value.whereType<String>().toList() : <String>[];
 
-  void _onStreamError(Object error) {
-    if (!_manualClose) onError('Connection error');
-  }
-
-  void _onDone() {
-    final closeCode = _socket?.closeCode;
-    _ready = false;
-    _pendingApproval = false;
-    _handshakeTimer?.cancel();
-    _stopPing();
-    _subscription = null;
-    _socket = null;
-    _channel = null;
-    _http?.close(force: true);
-    _http = null;
-    if (_manualClose || _disposed) return;
-    if (closeCode == 4401) {
-      _manualClose = true;
-      onAuthFailed('Device revoked or token expired');
-      return;
-    }
-    if (closeCode == 4402) {
-      _manualClose = true;
-      onFatal('Unsupported protocol version');
-      return;
-    }
-    onStatus(LinkStatus.reconnecting);
-    _scheduleReconnect();
-  }
-
-  void _scheduleReconnect() {
-    if (_manualClose || _disposed) return;
-    _reconnectTimer?.cancel();
-    const seconds = [1, 2, 4, 8, 10];
-    final base = seconds[min(_attempt, seconds.length - 1)];
-    final jitter = 0.8 + _random.nextDouble() * 0.4;
-    _attempt += 1;
-    _reconnectTimer = Timer(
-      Duration(milliseconds: (base * 1000 * jitter).round()),
-      _open,
-    );
-  }
-
-  void _startPing() {
-    _stopPing();
-    _sendPing();
-    _pingTimer = Timer.periodic(const Duration(seconds: 5), (_) => _sendPing());
-  }
-
-  void _sendPing() {
-    send({'t': 'ping', 'n': DateTime.now().millisecondsSinceEpoch});
-  }
-
-  void _stopPing() {
-    _pingTimer?.cancel();
-    _pingTimer = null;
-  }
-
-  void _sendRaw(Map<String, dynamic> message) {
-    _channel?.sink.add(jsonEncode(message));
-  }
-
   bool send(Map<String, dynamic> message) {
     if (!_ready || _channel == null) return false;
     _channel!.sink.add(jsonEncode(message));
@@ -390,23 +338,6 @@ class DeskClient {
 
   void ackScreen(int sequence) {
     send({'t': 'screen_ack', 'seq': sequence});
-  }
-
-  Future<void> _closeRelayBridge() async {
-    final bridge = _relayBridge;
-    _relayBridge = null;
-    if (bridge != null) await bridge.close();
-  }
-
-  Future<void> _closeTransport() async {
-    await _subscription?.cancel();
-    _subscription = null;
-    _socket?.close();
-    _socket = null;
-    _channel = null;
-    _http?.close(force: true);
-    _http = null;
-    await _closeRelayBridge();
   }
 
   Future<void> close() async {

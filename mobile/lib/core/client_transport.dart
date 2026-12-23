@@ -1,0 +1,82 @@
+part of 'client.dart';
+
+extension DeskClientTransport on DeskClient {
+  void _onStreamError(Object error) {
+    if (!_manualClose) onError('Connection error');
+  }
+
+  void _onDone() {
+    final closeCode = _socket?.closeCode;
+    _ready = false;
+    _pendingApproval = false;
+    _handshakeTimer?.cancel();
+    _stopPing();
+    _subscription = null;
+    _socket = null;
+    _channel = null;
+    _http?.close(force: true);
+    _http = null;
+    if (_manualClose || _disposed) return;
+    if (closeCode == 4401) {
+      _manualClose = true;
+      onAuthFailed('Device revoked or token expired');
+      return;
+    }
+    if (closeCode == 4402) {
+      _manualClose = true;
+      onFatal('Unsupported protocol version');
+      return;
+    }
+    onStatus(LinkStatus.reconnecting);
+    _scheduleReconnect();
+  }
+
+  void _scheduleReconnect() {
+    if (_manualClose || _disposed) return;
+    _reconnectTimer?.cancel();
+    const seconds = [1, 2, 4, 8, 10];
+    final base = seconds[min(_attempt, seconds.length - 1)];
+    final jitter = 0.8 + _random.nextDouble() * 0.4;
+    _attempt += 1;
+    _reconnectTimer = Timer(
+      Duration(milliseconds: (base * 1000 * jitter).round()),
+      _open,
+    );
+  }
+
+  void _startPing() {
+    _stopPing();
+    _sendPing();
+    _pingTimer = Timer.periodic(const Duration(seconds: 5), (_) => _sendPing());
+  }
+
+  void _sendPing() {
+    send({'t': 'ping', 'n': DateTime.now().millisecondsSinceEpoch});
+  }
+
+  void _stopPing() {
+    _pingTimer?.cancel();
+    _pingTimer = null;
+  }
+
+  void _sendRaw(Map<String, dynamic> message) {
+    _channel?.sink.add(jsonEncode(message));
+  }
+
+  Future<void> _closeRelayBridge() async {
+    final bridge = _relayBridge;
+    _relayBridge = null;
+    if (bridge != null) await bridge.close();
+  }
+
+  Future<void> _closeTransport() async {
+    await _subscription?.cancel();
+    _subscription = null;
+    _socket?.close();
+    _socket = null;
+    _channel = null;
+    _http?.close(force: true);
+    _http = null;
+    await _closeRelayBridge();
+  }
+}

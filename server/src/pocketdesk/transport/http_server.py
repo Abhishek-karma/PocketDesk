@@ -82,6 +82,7 @@ def create_app(ctx: HttpContext) -> web.Application:
         name = request.match_info["name"]
         if name not in {
             "app.js",
+            "app_actions.js",
             "protocol.js",
             "touchpad.js",
             "keyboard.js",
@@ -91,6 +92,7 @@ def create_app(ctx: HttpContext) -> web.Application:
             "sha256.js",
             "files.js",
             "style.css",
+            "style-panels.css",
         }:
             return _error_response(404, "bad_message", "not found")
         return web.FileResponse(ctx.web_dir / name)
