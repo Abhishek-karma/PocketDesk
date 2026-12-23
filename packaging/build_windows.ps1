@@ -10,8 +10,10 @@ $Root = Split-Path -Parent $PSScriptRoot
 $Server = Join-Path $Root "server"
 $Python = if ($env:POCKETDESK_PYTHON) {
     $env:POCKETDESK_PYTHON
-} else {
+} elseif (Test-Path (Join-Path $Server ".venv\Scripts\python.exe")) {
     Join-Path $Server ".venv\Scripts\python.exe"
+} else {
+    "python"
 }
 
 function Invoke-Native {
@@ -25,7 +27,11 @@ function Invoke-Native {
     }
 }
 
-if (-not (Test-Path $Python)) {
+if ($Python -eq "python") {
+    if (-not (Get-Command python -ErrorAction SilentlyContinue)) {
+        throw "Python not found. Create server\.venv and install '.[dev,packaging]' first."
+    }
+} elseif (-not (Test-Path $Python)) {
     throw "Python not found at $Python. Create server\.venv and install '.[dev,packaging]' first."
 }
 
