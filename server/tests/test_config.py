@@ -33,6 +33,7 @@ def test_defaults_match_architecture() -> None:
     assert settings.total_quota_bytes == 100 * 1024**3
     assert settings.free_disk_floor_bytes == 5 * 1024**3
     assert settings.file_credit_window_bytes == 256 * 1024
+    assert settings.file_transfer_idle_timeout_s == 300
     assert settings.relay_session_max_bytes == 600_000_000
     assert settings.panic_hotkey == "ctrl+alt+shift+p"
     assert settings.log_level == "INFO"
@@ -108,6 +109,8 @@ def test_invalid_values_are_rejected() -> None:
         Settings(log_level="VERBOSE")
     with pytest.raises(ValueError, match="max_file_size_bytes"):
         Settings(max_file_size_bytes=-1)
+    with pytest.raises(ValueError, match="file_transfer_idle_timeout_s"):
+        Settings(file_transfer_idle_timeout_s=0)
 
 
 def test_setup_logging_sets_level() -> None:

@@ -196,6 +196,7 @@ Backpressure and adaptation:
 - Success → server replies `{"t":"file_ok","id":"u1","size":1234567}`; failure → `error` with the applicable code.
 - `{"t":"file_cancel","id":"u1"}` aborts a transfer; the server deletes the partial file, replies `error: cancelled`, and sends no completion notification. Same cleanup on disconnect.
 - Multiple concurrent transfers are allowed, up to `max_concurrent_transfers` (default 2), across the PC rather than separately per connection. `per_device_quota_bytes` limits each device's active and stored uploads, `total_quota_bytes` limits all uploads in `Received/`, and `free_disk_floor_bytes` reserves free space on the destination drive. Quota and disk-floor failures are rejected at `file_begin` with `too_large`. Existing files count toward quotas; quota changes do not delete files. PC → phone transfer and upload resume remain out of scope.
+- An active upload with no accepted chunk or granted credit request for `file_transfer_idle_timeout_s` (default 300 s, minimum 1 s) is abandoned. The server closes its file handle, deletes the `.part` file, and releases its quota reservation. Later messages for that transfer `id` get `bad_message` (`unknown transfer id`). The timeout is checked on incoming file messages and by a periodic sweep.
 
 ## 5. Error messages
 ```json

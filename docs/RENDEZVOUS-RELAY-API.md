@@ -190,13 +190,15 @@ Relay behaviour:
    PC socket already exists for the same route, it is closed with
    **4413 `replaced`** and the new socket takes its place. This cleans stale
    sockets after a PC restart. The PC socket then waits, reading for close,
-   until a phone attaches.
+   until a phone attaches. An idle PC socket with no frames for the idle
+   timeout is closed with **4413 `idle timeout`** and releases its route slot.
 2. **Phone attach:** verify token and single-use `jti`. Pop the route's idle
    PC socket under a lock. No PC of the same route can race with another
    phone: the second phone gets **4404 `pc offline`**. Check global and
    per-PC relay caps before pairing.
 3. **Pair and forward:** forward **binary WebSocket frames only**, unchanged,
-   both directions, with idle, size, byte-rate and total-byte limits. Text
+   both directions, with idle, size, frame-rate, byte-rate, total-byte and
+   slow-receiver send-timeout limits. Text
    frames or other frame kinds close both sides with **4409 `binary frames
    only`**. One WebSocket pair carries one inner TLS connection.
 4. **End and cleanup:** when either side closes or a limit is hit, close both
@@ -215,7 +217,7 @@ Relay close codes:
 | 4401 | Missing/invalid/expired/reused token, wrong role, old query auth, or route missing on phone attach. |
 | 4404 | PC offline (no live PC socket for the route). |
 | 4409 | Frame exceeds the 1 MiB transport guard, or a non-binary frame was sent. |
-| 4413 | Byte/rate/session cap, idle timeout, global/per-PC cap, too many PC sockets, TLS required, kill switch, replay cache full, or idle PC socket replaced. |
+| 4413 | Frame/byte/rate/session cap, idle timeout, slow-receiver send timeout, global/per-PC cap, too many PC sockets, TLS required, kill switch, replay cache full, or idle PC socket replaced. |
 
 ## 6. Limits and bounded state
 
@@ -229,8 +231,10 @@ approval):
 | Max body | 16 KiB | 413 `payload_too_large`. |
 | Max relay frame | 1 MiB | Larger frames close 4409. Endpoints also enforce protocol caps. |
 | Max bytes per second | 5 MB/s | 1 s sliding window, shared across both directions. |
+| Max frames per second | 1000 | 1 s sliding window, shared across both directions; close 4413. |
 | Max session bytes | 600,000,000 | R10 default; shared across both directions; close 4413. Configurable by the operator. |
-| Idle timeout | 30 s | No traffic in either direction; close 4413. |
+| Idle timeout | 30 s | No traffic in either direction, including idle PC sockets; close 4413. |
+| Send timeout | min(idle, 10 s) | One peer write that cannot drain closes the pair with 4413 `send timeout`. |
 | Max relays total | 100 | Close 4413. |
 | Max relays per PC | 4 | Counted while relays are active; close 4413. |
 | Max PC sockets | 500 | Idle plus active PC sockets; close 4413. |
@@ -267,9 +271,9 @@ quota approval. LAN v1 file uploads keep the existing 2 GiB setting.
   admin control for the kill switch is still an operator decision (§10).
 - Threat-model mapping: T-03/T-04 host pin and relay swap; T-13 no plaintext
   at relay; T-14 authenticated registration, signed tokens, bounded state,
-  rate limits and kill switch; T-15 no PC inbound listener; T-16 size and
-  byte caps and binary-only tunnel; T-17 no downgrade because inner TLS is
-  opaque.
+  rate limits and kill switch; T-15 no PC inbound listener; T-16 size,
+  frame-rate and byte caps, slow-receiver timeout and binary-only tunnel;
+  T-17 no downgrade because inner TLS is opaque.
 
 ## 8. Client and server behaviour outside the relay
 
@@ -294,14 +298,16 @@ quota approval. LAN v1 file uploads keep the existing 2 GiB setting.
 
 - `server/tests/test_relay.py`: forwarding, bad token, disconnect
   propagation, concurrent sessions.
-- `server/tests/test_relay_hardening.py`: oversized frame, idle timeout,
+- `server/tests/test_relay_hardening.py`: oversized frame, idle timeout
+  (including idle PC socket), frame-rate cap, slow-receiver send timeout,
   max relays, kill switch, duplicate PC replacement, max PC sockets, byte
-  rate, session byte cap, per-PC relay cap, register rate limit.
+  rate, session byte cap, per-PC relay cap, register rate limit, and lock
+  release while a slow close is pending.
 - `server/tests/test_relay_security.py`: bad/stale/replayed registration
   proofs, token expiry/role/route/replay, unauthorized matching, query
   token rejection, TLS enforcement and proxy mode, Host-header safety,
   payload validation, binary-only tunnel, bounded cache/limiter state,
-  cleanup of counters and routes.
+  cleanup of counters and routes (including active pairs).
 - `server/tests/test_relay_client.py`: PC registration, LAN works with relay
   down.
 - `server/tests/test_relay_e2e.py`: end-to-end v2 handshake through relay,

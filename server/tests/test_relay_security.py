@@ -493,6 +493,7 @@ async def test_bounded_runtime_state_and_cleanup() -> None:
                 await asyncio.sleep(0.02)
             assert service.active_relays == 0
             assert service._route_relays == {}
+            assert not service._active_pairs
             await pc_ws.close()
             for _ in range(100):
                 if not service.active_routes:

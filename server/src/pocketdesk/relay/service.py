@@ -64,6 +64,7 @@ class RelayService(RendezvousMixin, RelayMaintenance):
         max_message_bytes: int = 1_048_576,
         max_session_bytes: int = 600_000_000,
         max_bytes_per_second: int = 5_000_000,
+        max_frames_per_second: int = 1000,
         sweep_interval: float = 1.0,
     ) -> None:
         self._signing_key = signing_key or Ed25519PrivateKey.generate()
@@ -89,6 +90,9 @@ class RelayService(RendezvousMixin, RelayMaintenance):
         self._max_message_bytes = int(max_message_bytes)
         self._max_session_bytes = int(max_session_bytes)
         self._max_bytes_per_second = int(max_bytes_per_second)
+        if int(max_frames_per_second) < 1:
+            raise ValueError("max_frames_per_second must be at least 1")
+        self._max_frames_per_second = int(max_frames_per_second)
         self._sweep_interval = max(0.05, float(sweep_interval))
         self._lock = asyncio.Lock()
         self._routes: dict[str, _PCConn] = {}
@@ -138,45 +142,50 @@ class RelayService(RendezvousMixin, RelayMaintenance):
             return ws
         route_id = str(claims["route_id"])
         old: _PCConn | None = None
+        conn: _PCConn | None = None
+        close: tuple[int, bytes] | None = None
         async with self._lock:
             if self._killed:
-                await force_close(ws, 4413, b"relay killed")
-                return ws
-            try:
-                token_added = self._token_replays.check_and_add(
-                    f"pc:{claims['jti']}",
-                    time.time(),
-                    expires_at=claims["exp"],
-                )
-            except ReplayCacheFull:
-                await force_close(ws, 4413, b"replay_cache_full")
-                return ws
-            if not token_added:
-                await force_close(ws, 4401, b"token_reused")
-                return ws
-            if len(self._routes) + self._active_relays >= self._max_pc_sockets:
-                await force_close(ws, 4413, b"too many pc sockets")
-                return ws
-            old = self._routes.get(route_id)
-            if old is not None:
-                self._routes.pop(route_id, None)
-            conn = _PCConn(route_id=route_id, ws=ws)
-            self._routes[route_id] = conn
-        if old is not None:
-            await force_close(old.ws, 4413, b"replaced")
+                close = (4413, b"relay killed")
+            else:
+                try:
+                    token_added = self._token_replays.check_and_add(
+                        f"pc:{claims['jti']}",
+                        time.time(),
+                        expires_at=claims["exp"],
+                    )
+                except ReplayCacheFull:
+                    close = (4413, b"replay_cache_full")
+                else:
+                    if not token_added:
+                        close = (4401, b"token_reused")
+                    elif (
+                        len(self._routes) + self._active_relays
+                        >= self._max_pc_sockets
+                    ):
+                        close = (4413, b"too many pc sockets")
+                    else:
+                        old = self._routes.pop(route_id, None)
+                        conn = _PCConn(route_id=route_id, ws=ws)
+                        self._routes[route_id] = conn
+        if close is not None:
+            await force_close(ws, close[0], close[1])
+            return ws
+        assert conn is not None
         try:
+            if old is not None:
+                await force_close(old.ws, 4413, b"replaced")
             while True:
                 tunnel = conn.tunnel
                 try:
-                    if tunnel is None:
-                        msg = await ws.receive()
-                    else:
-                        msg = await asyncio.wait_for(
-                            ws.receive(), timeout=self._idle_timeout
-                        )
+                    msg = await asyncio.wait_for(
+                        ws.receive(), timeout=self._idle_timeout
+                    )
                 except TimeoutError:
                     if tunnel is not None:
                         await tunnel.fail(4413, b"idle timeout")
+                    else:
+                        await force_close(ws, 4413, b"idle timeout")
                     break
                 if msg.type in (WSMsgType.CLOSE, WSMsgType.ERROR, WSMsgType.CLOSED):
                     break
@@ -187,12 +196,15 @@ class RelayService(RendezvousMixin, RelayMaintenance):
                 if not await tunnel.forward(ws, tunnel.phone_ws, msg):
                     break
         finally:
-            if conn.tunnel is not None:
-                await conn.tunnel.fail(1000, b"")
-            async with self._lock:
-                if self._routes.get(route_id) is conn:
-                    self._routes.pop(route_id, None)
-            await force_close(ws)
+            try:
+                if conn.tunnel is not None:
+                    await conn.tunnel.fail(1000, b"")
+            finally:
+                self._active_pairs.discard(ws)
+                async with self._lock:
+                    if self._routes.get(route_id) is conn:
+                        self._routes.pop(route_id, None)
+                await force_close(ws)
         return ws
 
     async def relay_phone(self, request: web.Request) -> web.WebSocketResponse:
@@ -202,48 +214,57 @@ class RelayService(RendezvousMixin, RelayMaintenance):
         route_id = str(claims["route_id"])
         conn: _PCConn | None = None
         tunnel: Tunnel | None = None
+        close: tuple[int, bytes] | None = None
         async with self._lock:
             if self._killed:
-                await force_close(ws, 4413, b"relay killed")
-                return ws
-            try:
-                token_added = self._token_replays.check_and_add(
-                    f"relay:{claims['jti']}",
-                    time.time(),
-                    expires_at=claims["exp"],
-                )
-            except ReplayCacheFull:
-                await force_close(ws, 4413, b"replay_cache_full")
-                return ws
-            if not token_added:
-                await force_close(ws, 4401, b"token_reused")
-                return ws
-            conn = self._routes.get(route_id)
-            if conn is None or conn.ws.closed:
-                if conn is not None:
-                    self._routes.pop(route_id, None)
-                await force_close(ws, 4404, b"pc offline")
-                return ws
-            if self._active_relays >= self._max_relays:
-                await force_close(ws, 4413, b"max relays")
-                return ws
-            if self._route_relays.get(route_id, 0) >= self._max_relays_per_pc:
-                await force_close(ws, 4413, b"too many relays for pc")
-                return ws
-            self._routes.pop(route_id, None)
-            tunnel = Tunnel(
-                conn.ws,
-                ws,
-                idle_timeout=self._idle_timeout,
-                max_message_bytes=self._max_message_bytes,
-                max_session_bytes=self._max_session_bytes,
-                max_bytes_per_second=self._max_bytes_per_second,
-            )
-            conn.tunnel = tunnel
-            self._active_relays += 1
-            self._route_relays[route_id] = self._route_relays.get(route_id, 0) + 1
-            self._active_pairs.add(ws)
-            self._active_pairs.add(conn.ws)
+                close = (4413, b"relay killed")
+            else:
+                try:
+                    token_added = self._token_replays.check_and_add(
+                        f"relay:{claims['jti']}",
+                        time.time(),
+                        expires_at=claims["exp"],
+                    )
+                except ReplayCacheFull:
+                    close = (4413, b"replay_cache_full")
+                else:
+                    if not token_added:
+                        close = (4401, b"token_reused")
+                    else:
+                        conn = self._routes.get(route_id)
+                        if conn is None or conn.ws.closed:
+                            if conn is not None:
+                                self._routes.pop(route_id, None)
+                            close = (4404, b"pc offline")
+                        elif self._active_relays >= self._max_relays:
+                            close = (4413, b"max relays")
+                        elif (
+                            self._route_relays.get(route_id, 0)
+                            >= self._max_relays_per_pc
+                        ):
+                            close = (4413, b"too many relays for pc")
+                        else:
+                            self._routes.pop(route_id, None)
+                            tunnel = Tunnel(
+                                conn.ws,
+                                ws,
+                                idle_timeout=self._idle_timeout,
+                                max_message_bytes=self._max_message_bytes,
+                                max_session_bytes=self._max_session_bytes,
+                                max_bytes_per_second=self._max_bytes_per_second,
+                                max_frames_per_second=self._max_frames_per_second,
+                            )
+                            conn.tunnel = tunnel
+                            self._active_relays += 1
+                            self._route_relays[route_id] = (
+                                self._route_relays.get(route_id, 0) + 1
+                            )
+                            self._active_pairs.add(ws)
+                            self._active_pairs.add(conn.ws)
+        if close is not None:
+            await force_close(ws, close[0], close[1])
+            return ws
+        assert conn is not None and tunnel is not None
         try:
             while True:
                 try:
@@ -258,22 +279,25 @@ class RelayService(RendezvousMixin, RelayMaintenance):
                 if not await tunnel.forward(ws, conn.ws, msg):
                     break
         finally:
-            await tunnel.fail(1000, b"")
-            self._active_pairs.discard(ws)
-            self._active_pairs.discard(conn.ws)
-            async with self._lock:
-                self._active_relays = max(0, self._active_relays - 1)
-                remaining = self._route_relays.get(route_id, 0) - 1
-                if remaining > 0:
-                    self._route_relays[route_id] = remaining
-                else:
-                    self._route_relays.pop(route_id, None)
-            await force_close(ws)
+            try:
+                await tunnel.fail(1000, b"")
+            finally:
+                self._active_pairs.discard(ws)
+                self._active_pairs.discard(conn.ws)
+                async with self._lock:
+                    self._active_relays = max(0, self._active_relays - 1)
+                    remaining = self._route_relays.get(route_id, 0) - 1
+                    if remaining > 0:
+                        self._route_relays[route_id] = remaining
+                    else:
+                        self._route_relays.pop(route_id, None)
+                await force_close(ws)
         return ws
 
     def app(self) -> web.Application:
         application = web.Application()
         application.on_startup.append(self._on_startup)
+        application.on_shutdown.append(self._on_shutdown)
         application.on_cleanup.append(self._on_cleanup)
         application.router.add_post("/register", self.register)
         application.router.add_post("/match", self.match)

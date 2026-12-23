@@ -523,3 +523,4 @@ class PocketDeskServer:
         if self.discovery is not None:
             await asyncio.to_thread(self.discovery.stop)
         await self.runner.cleanup()
+        await self.ws_server.stop()

@@ -176,6 +176,60 @@ def test_credit_is_bounded_and_refilled_after_writes(tmp_path: Path) -> None:
     assert (tmp_path / "Received" / "x.bin").read_bytes() == b"1234567890"
 
 
+def test_idle_upload_expires_and_releases_quota(tmp_path: Path) -> None:
+    now = [100.0]
+    settings = Settings(
+        config_dir=tmp_path,
+        per_device_quota_bytes=5,
+        total_quota_bytes=5,
+        free_disk_floor_bytes=0,
+        max_concurrent_transfers=1,
+        file_transfer_idle_timeout_s=10,
+    )
+    service = FileTransferService(
+        settings, tmp_path / "Received", clock=lambda: now[0]
+    )
+    connection = object()
+    service.begin("u1", "x.bin", 5, session_key=connection, owner="dev")
+    assert service.chunk("u1", b"ab", session_key=connection) == 2
+    parts = list((tmp_path / "Received").glob("*.part"))
+    assert len(parts) == 1
+    now[0] = 109.0
+    assert service.reap_expired() == 0
+    assert service.active_ids(connection) == ("u1",)
+    now[0] = 111.0
+    assert service.reap_expired() == 1
+    assert service.active_ids(connection) == ()
+    assert not parts[0].exists()
+    service.begin("u2", "y.bin", 5, session_key=connection, owner="dev")
+    service.chunk("u2", b"12345", session_key=connection)
+    service.end("u2", sha256(b"12345"), session_key=connection)
+    assert (tmp_path / "Received" / "y.bin").read_bytes() == b"12345"
+
+
+def test_credit_request_refreshes_idle_activity(tmp_path: Path) -> None:
+    now = [0.0]
+    settings = Settings(
+        config_dir=tmp_path,
+        file_credit_window_bytes=2,
+        free_disk_floor_bytes=0,
+        file_transfer_idle_timeout_s=5,
+    )
+    service = FileTransferService(
+        settings, tmp_path / "Received", clock=lambda: now[0]
+    )
+    connection = object()
+    service.begin("u1", "x.bin", 4, session_key=connection, credit=True)
+    now[0] = 3.0
+    assert service.chunk("u1", b"ab", session_key=connection) == 2
+    now[0] = 7.0
+    assert service.request_credit("u1", session_key=connection) == 2
+    now[0] = 11.0
+    assert service.reap_expired() == 0
+    now[0] = 12.0
+    assert service.reap_expired() == 1
+
+
 def test_pc_wide_concurrency_and_persistent_device_quota(tmp_path: Path) -> None:
     settings = Settings(
         config_dir=tmp_path,
@@ -346,6 +400,59 @@ async def test_over_credit_is_rejected_without_writing(
         assert (await ws.receive_json())["t"] == "file_progress"
         await ws.send_str(json.dumps({"t": "file_credit_request", "id": "u1"}))
         assert (await ws.receive_json())["t"] == "file_credit"
+        await ws.close()
+    finally:
+        await instance.stop()
+
+
+async def test_abandoned_upload_expires_while_session_is_active(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, client: ClientSession
+) -> None:
+    settings = Settings(
+        config_dir=tmp_path,
+        port=0,
+        server_name="TEST-PC",
+        pairing_global_rate_per_min=1000,
+        per_device_quota_bytes=4,
+        total_quota_bytes=4,
+        free_disk_floor_bytes=0,
+        file_transfer_idle_timeout_s=1,
+    )
+    instance = make_server(tmp_path, monkeypatch, settings=settings)
+    await instance.start()
+    try:
+        ws = await auth_ws(client, instance, await pair_token(client, instance))
+        await ws.send_str(
+            json.dumps(
+                {"t": "file_begin", "id": "u1", "name": "old.bin", "size": 4}
+            )
+        )
+        received = tmp_path / "Received"
+        deadline = asyncio.get_running_loop().time() + 4.0
+        while asyncio.get_running_loop().time() < deadline:
+            if list(received.glob("*.part")):
+                break
+            await asyncio.sleep(0.05)
+        assert list(received.glob("*.part"))
+        while asyncio.get_running_loop().time() < deadline:
+            if not list(received.glob("*.part")):
+                break
+            await asyncio.sleep(0.05)
+        assert not list(received.glob("*.part"))
+        await ws.send_bytes(encode_file_chunk("u1", b"late"))
+        error_msg = await receive_type(ws, "error")
+        assert error_msg["code"] == "bad_message"
+        await ws.send_str(
+            json.dumps(
+                {"t": "file_begin", "id": "u2", "name": "new.bin", "size": 4}
+            )
+        )
+        await ws.send_bytes(encode_file_chunk("u2", b"okay"))
+        await ws.send_str(
+            json.dumps({"t": "file_end", "id": "u2", "sha256": sha256(b"okay")})
+        )
+        ok = await receive_type(ws, "file_ok")
+        assert ok["id"] == "u2"
         await ws.close()
     finally:
         await instance.stop()

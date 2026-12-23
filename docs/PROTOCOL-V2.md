@@ -1,7 +1,8 @@
 # PocketDesk wire protocol — v2 draft
 
-Status: **R5 and R7 implemented. R10 file backpressure and quotas are
-implemented; the hosted physical 500 MB relay acceptance remains open.**
+Status: **R5 and R7 implemented. R10 file backpressure, quotas and
+abandoned-upload expiry are implemented; the hosted physical 500 MB relay
+acceptance remains open.**
 Device keys, server identity keys, `challenge`/`hello_v2`, session grants,
 pending approval, replay/expiry handling and the idle-activity list are
 implemented. R7 adds `pair_request`/`pair_ok`, per-session approval flows,
@@ -332,6 +333,14 @@ The PC enforces `max_concurrent_transfers` across all sessions,
 exceeds these limits at `file_begin` with `too_large`. Existing files count
 toward quotas. PC → phone transfer and resume remain out of scope.
 
+An active upload that has no accepted chunk or granted credit request for
+`file_transfer_idle_timeout_s` (default 300 s, minimum 1 s, cannot be
+disabled) is abandoned. The server closes its file handle, deletes the
+`.part` file, and releases its quota reservations, even when the device
+session stays active. Later messages for that transfer `id` get
+`bad_message` (`unknown transfer id`). The timeout is checked when transfer
+messages arrive and by a periodic server sweep.
+
 ### 4.3 Control handoff (v2 default)
 
 ```json
@@ -509,6 +518,10 @@ All v1 feature messages keep their v1 shape and rules unless listed here.
   server policy, not client-visible new message types. R10 raises the default
   relay session cap to 600,000,000 bytes so a 500 MB upload can pass with
   protocol overhead; screen, control and file bytes still share that budget.
+- Abandoned uploads expire after `file_transfer_idle_timeout_s` (default
+  300 s) with no accepted chunk or granted credit request (§4.2.1).
+  Expiry deletes the `.part` file and releases the quota reservation; later
+  messages for the transfer `id` get `bad_message`.
 - Progress cadence remains ≤ 1 message per 500 ms per transfer.
 
 ### 6.3 Input and system

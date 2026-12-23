@@ -10,7 +10,9 @@ import secrets
 import shutil
 import stat
 import threading
+import time
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, BinaryIO
@@ -52,6 +54,7 @@ class TransferSession:
     granted: int = 0
     hasher: Any = field(default_factory=hashlib.sha256)
     received: int = 0
+    last_activity: float = 0.0
 
 
 def default_received_dir() -> Path:
@@ -134,12 +137,14 @@ class FileTransferService:
         received_dir: Path | None = None,
         *,
         device_saved: DeviceStore | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._settings = settings
         self._directory = received_dir or default_received_dir()
         self._sessions: dict[tuple[object, str], TransferSession] = {}
         self._lock = threading.RLock()
         self._device_saved = device_saved
+        self._clock = clock
 
     @property
     def directory(self) -> Path:
@@ -193,6 +198,8 @@ class FileTransferService:
         credit: bool = False,
     ) -> None:
         with self._lock:
+            now = self._clock()
+            self._reap_expired_locked(now)
             key = (self._key(session_key), transfer_id)
             if key in self._sessions:
                 raise TransferError("duplicate_id", "transfer id is already active")
@@ -226,6 +233,7 @@ class FileTransferService:
                 handle=handle,
                 credit=credit,
                 granted=min(size, self.credit_window) if credit else 0,
+                last_activity=now,
             )
 
     def _check_quota(self, owner: str, size: int, directory: Path) -> None:
@@ -267,6 +275,8 @@ class FileTransferService:
         self, transfer_id: str, data: bytes, *, session_key: object | None = None
     ) -> int:
         with self._lock:
+            now = self._clock()
+            self._reap_expired_locked(now)
             key = (self._key(session_key), transfer_id)
             session = self._sessions.get(key)
             if session is None:
@@ -284,6 +294,7 @@ class FileTransferService:
                 raise TransferError("internal", "could not write the file") from exc
             session.hasher.update(data)
             session.received += len(data)
+            session.last_activity = now
             if session.credit:
                 session.granted -= len(data)
             return session.received
@@ -303,6 +314,8 @@ class FileTransferService:
     ) -> int:
         """Grant the next window only after the client asks for it."""
         with self._lock:
+            now = self._clock()
+            self._reap_expired_locked(now)
             session = self._sessions.get((self._key(session_key), transfer_id))
             if (
                 session is None
@@ -312,6 +325,7 @@ class FileTransferService:
             ):
                 return 0
             session.granted = min(session.size - session.received, self.credit_window)
+            session.last_activity = now
             return session.granted
 
     def end(
@@ -322,6 +336,7 @@ class FileTransferService:
         session_key: object | None = None,
     ) -> tuple[str, int]:
         with self._lock:
+            self._reap_expired_locked(self._clock())
             owner_key = self._key(session_key)
             key = (owner_key, transfer_id)
             session = self._sessions.get(key)
@@ -378,6 +393,7 @@ class FileTransferService:
 
     def cancel(self, transfer_id: str, *, session_key: object | None = None) -> None:
         with self._lock:
+            self._reap_expired_locked(self._clock())
             key = (self._key(session_key), transfer_id)
             if key not in self._sessions:
                 raise TransferError("bad_message", "unknown transfer id")
@@ -398,6 +414,22 @@ class FileTransferService:
         with self._lock:
             for key in tuple(self._sessions):
                 self._discard(key[0], key[1])
+
+    def reap_expired(self, now: float | None = None) -> int:
+        """Discard idle uploads, release quota and delete their partial files."""
+        with self._lock:
+            return self._reap_expired_locked(self._clock() if now is None else now)
+
+    def _reap_expired_locked(self, now: float) -> int:
+        timeout = self._settings.file_transfer_idle_timeout_s
+        expired = [
+            key
+            for key, session in self._sessions.items()
+            if now - session.last_activity >= timeout
+        ]
+        for owner_key, transfer_id in expired:
+            self._discard(owner_key, transfer_id)
+        return len(expired)
 
     def _discard(self, session_key: object, transfer_id: str) -> None:
         session = self._sessions.pop((session_key, transfer_id), None)

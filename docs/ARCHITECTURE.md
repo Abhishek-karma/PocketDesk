@@ -142,6 +142,7 @@ mDNS advertises `_pocketdesk._tcp` with TXT `name=<server name>`, `v=1`, `port=<
 | `allow_executables` | `false` | |
 | `allow_system_actions` | `false` | Gates `system` cap |
 | `max_concurrent_transfers` | `2` | |
+| `file_transfer_idle_timeout_s` | `300` | Idle uploads are discarded and quota is released; minimum 1, cannot be disabled |
 | `panic_hotkey` | `ctrl+alt+shift+p` | |
 | `screen_capture_cursor` | `true` | Composite the cursor into frames (off = faster capture) |
 | `log_level` | `INFO` | Never logs tokens/codes/text |

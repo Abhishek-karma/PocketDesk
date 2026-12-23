@@ -63,6 +63,9 @@ class Settings:
     allow_system_actions: bool = False
     single_controller: bool = False
     max_concurrent_transfers: int = 2
+    # An upload with no accepted chunk or credit request for this long is
+    # discarded and its quota reservation is released. Cannot be disabled.
+    file_transfer_idle_timeout_s: int = 300
     panic_hotkey: str = "ctrl+alt+shift+p"
     screen_capture_cursor: bool = True
     log_level: str = "INFO"
@@ -86,6 +89,8 @@ class Settings:
             raise ValueError("relay_session_max_bytes must be at least 1")
         if self.max_concurrent_transfers < 1:
             raise ValueError("max_concurrent_transfers must be at least 1")
+        if self.file_transfer_idle_timeout_s < 1:
+            raise ValueError("file_transfer_idle_timeout_s must be at least 1")
         if self.log_level.upper() not in VALID_LEVELS:
             raise ValueError(f"invalid log_level: {self.log_level!r}")
         if not self.server_name.strip():

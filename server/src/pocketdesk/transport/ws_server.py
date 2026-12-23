@@ -220,6 +220,7 @@ class WebSocketServer:
         self._transfer_service = FileTransferService(
             settings, self.received_dir, device_saved=tokens.devices
         )
+        self._transfer_reaper: asyncio.Task[None] | None = None
         self._files = FileHandler(self._notify_file, self._on_file_saved)
         self._input = InputHandler(
             injectors,
@@ -281,6 +282,34 @@ class WebSocketServer:
 
     def attach_loop(self, loop: asyncio.AbstractEventLoop) -> None:
         self._loop = loop
+        if self._transfer_reaper is None or self._transfer_reaper.done():
+            self._transfer_reaper = loop.create_task(self._reap_transfers_loop())
+
+    async def _reap_transfers_loop(self) -> None:
+        interval = min(
+            30.0,
+            max(0.1, self.settings.file_transfer_idle_timeout_s / 2.0),
+        )
+        try:
+            while True:
+                await asyncio.sleep(interval)
+                await asyncio.to_thread(self._transfer_service.reap_expired)
+        except asyncio.CancelledError:
+            return
+
+    async def stop(self) -> None:
+        """Stop background transfer work and remove partial uploads."""
+        reaper = self._transfer_reaper
+        self._transfer_reaper = None
+        try:
+            if reaper is not None:
+                reaper.cancel()
+                try:
+                    await reaper
+                except asyncio.CancelledError:
+                    pass
+        finally:
+            await asyncio.to_thread(self._transfer_service.cleanup_all)
 
     async def set_capability(self, name: str, enabled: bool) -> None:
         """Add/remove a capability and push the new set to connected clients."""
@@ -357,10 +386,13 @@ class WebSocketServer:
     async def _expire_session(self, session: Session) -> None:
         if session.ws.closed:
             return
-        await session.ws.send_str(
-            encode_message(error("session_expired", "session expired"))
-        )
-        await self._close(session.ws, 4401)
+        try:
+            await session.ws.send_str(
+                encode_message(error("session_expired", "session expired"))
+            )
+            await self._close(session.ws, 4401)
+        except (ConnectionError, RuntimeError):
+            return
 
     def _on_unattended_off(self, device_id: str) -> None:
         """Close live sessions at once when unattended is turned off."""

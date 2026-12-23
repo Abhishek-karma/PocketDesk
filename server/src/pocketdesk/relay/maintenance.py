@@ -60,12 +60,24 @@ class RelayMaintenance:
     async def _on_startup(self, _app: web.Application) -> None:
         self._sweeper = asyncio.ensure_future(self._sweep_loop())
 
+    async def _close_live_sockets(self) -> None:
+        sockets = [conn.ws for conn in list(self._routes.values())]
+        sockets.extend(list(self._active_pairs))
+        self._routes.clear()
+        self._active_pairs.clear()
+        await asyncio.gather(
+            *(force_close(ws, 1001) for ws in sockets),
+            return_exceptions=True,
+        )
+
+    async def _on_shutdown(self, _app: web.Application) -> None:
+        # Runs before aiohttp waits for request handlers to finish.
+        await self._close_live_sockets()
+
     async def _on_cleanup(self, _app: web.Application) -> None:
         if self._sweeper is not None:
             self._sweeper.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await self._sweeper
             self._sweeper = None
-        for conn in list(self._routes.values()):
-            await force_close(conn.ws, 1001)
-        self._routes.clear()
+        await self._close_live_sockets()

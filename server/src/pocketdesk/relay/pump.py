@@ -9,6 +9,9 @@ from typing import Any
 
 from aiohttp import WSMsgType, web
 
+# Never wait longer than this for one peer write to drain.
+_MAX_SEND_TIMEOUT_S = 10.0
+
 
 async def force_close(
     ws: web.WebSocketResponse, code: int = 1000, message: bytes = b""
@@ -20,12 +23,12 @@ async def force_close(
         await asyncio.wait_for(
             ws.close(code=code, message=message, drain=False), timeout=0.25
         )
-    except (TimeoutError, asyncio.CancelledError, ConnectionError, RuntimeError):
+    except (TimeoutError, ConnectionError, RuntimeError):
         return
 
 
 class Tunnel:
-    """Shared byte, rate and close state for one PC/phone relay pair."""
+    """Shared byte, frame-rate and close state for one PC/phone relay pair."""
 
     def __init__(
         self,
@@ -36,6 +39,7 @@ class Tunnel:
         max_message_bytes: int,
         max_session_bytes: int,
         max_bytes_per_second: int,
+        max_frames_per_second: int,
     ) -> None:
         self.pc_ws = pc_ws
         self.phone_ws = phone_ws
@@ -43,9 +47,16 @@ class Tunnel:
         self.max_message_bytes = max_message_bytes
         self.max_session_bytes = max_session_bytes
         self.max_bytes_per_second = max_bytes_per_second
+        self.max_frames_per_second = max_frames_per_second
         self._recent: collections.deque[tuple[float, int]] = collections.deque()
+        self._recent_bytes = 0
         self._total_bytes = 0
         self._closed = False
+        self._send_timeout = (
+            min(idle_timeout, _MAX_SEND_TIMEOUT_S)
+            if idle_timeout > 0
+            else _MAX_SEND_TIMEOUT_S
+        )
 
     async def fail(self, code: int, reason: bytes) -> None:
         if self._closed:
@@ -79,9 +90,14 @@ class Tunnel:
             return False
         now = time.monotonic()
         self._recent.append((now, len(data)))
+        self._recent_bytes += len(data)
         while self._recent and now - self._recent[0][0] > 1.0:
-            self._recent.popleft()
-        if sum(size for _, size in self._recent) > self.max_bytes_per_second:
+            _, expired_size = self._recent.popleft()
+            self._recent_bytes -= expired_size
+        if len(self._recent) > self.max_frames_per_second:
+            await self.fail(4413, b"frame rate limit")
+            return False
+        if self._recent_bytes > self.max_bytes_per_second:
             await self.fail(4413, b"byte rate limit")
             return False
         self._total_bytes += len(data)
@@ -89,7 +105,12 @@ class Tunnel:
             await self.fail(4413, b"session byte limit")
             return False
         try:
-            await dst.send_bytes(data)
+            await asyncio.wait_for(
+                dst.send_bytes(data), timeout=self._send_timeout
+            )
+        except TimeoutError:
+            await self.fail(4413, b"send timeout")
+            return False
         except (ConnectionError, RuntimeError):
             await force_close(src)
             return False
