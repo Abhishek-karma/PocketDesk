@@ -85,7 +85,7 @@ Relay/TLS is the only internet path for v2.0. Direct connection is optional and 
 - [ ] Threat-model review sign-off; residual risks documented in `THREAT-MODEL.md`.
 **Exit:** measurable acceptance criteria are met or explicitly waived with recorded reasons.
 
-**R11 status:** started 2026-12-22 after R10 completion. The local 30-minute stream soak passed on 2026-12-23 (`test_soak.py`, 14.7 fps, RSS +2.2%, 0 errors; see `docs/PERF.md`). Still open: 8-hour unattended soak, physical-device QA, Windows clean-machine install/uninstall, hosted relay checks and threat-model review sign-off.
+**R11 status:** started 2026-12-22 after R10 completion. The local 30-minute stream soak passed on 2026-12-23 (`test_soak.py`, 14.7 fps, RSS +2.2%, 0 errors; see `docs/PERF.md`). Still open: 8-hour unattended soak, physical-device QA, Windows clean-machine install/uninstall, hosted relay checks and threat-model review sign-off. A review checklist, residual-risk notes and sign-off record for a human reviewer are drafted in `docs/THREAT-MODEL.md` §8–§9; the sign-off is not done.
 
 ## Milestone R8 — Direct connection evaluation (optional; requires ADR)
 - [ ] Write an ADR that chooses the traversal method (for example TCP hole punching or a UDP transport) and security gate before code. Use no permanent public listener or firewall rule; relay stays the fallback.
