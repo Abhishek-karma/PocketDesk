@@ -256,9 +256,95 @@ Scope and expected behaviour: [`M8-PLAN.md`](M8-PLAN.md) and
 
 **Builds to test**
 
-- Flutter debug APK (`flutter build apk --debug`) on a physical Android phone.
-- Packaged server `dist\PocketDesk.exe` and the Inno Setup installer.
+- Flutter debug APK (`flutter build apk --debug`) and the signed release APK on
+  a physical Android phone.
+- Packaged server `dist\PocketDesk.exe` and the Inno Setup installer on
+  Windows 10 and Windows 11.
 - Web client from the packaged server in Chrome on Android.
+
+## Physical-device acceptance procedure (to run before public beta)
+
+Do not fill in results until a person runs the steps. Record device model, OS
+build, app version/commit, server version/commit, network, date, pass/fail,
+and evidence location for every run. Do not commit large captures or secrets.
+
+### Windows 10 and Windows 11 clean-machine install/uninstall
+
+Use a clean VM or spare PC for each OS, with no Python installed and no prior
+PocketDesk data. Repeat the whole list on Windows 10 x64 and Windows 11 x64.
+
+1. Confirm no `PocketDesk` service, firewall rule or startup shortcut exists.
+2. Run `PocketDesk-<version>-Setup.exe`; accept UAC; choose desktop and
+   Start-with-Windows.
+3. Confirm `Program Files\PocketDesk` has the EXE and uninstaller; confirm one
+   Start-menu, desktop and Startup shortcut.
+4. Confirm exactly one firewall rule `PocketDesk Server (installed)` is inbound,
+   TCP 8765, profile **Private**, program is the installed EXE.
+5. Start PocketDesk; confirm tray icon, log file under `%APPDATA%\PocketDesk`,
+   and `https://127.0.0.1:8765/` serves the web client.
+6. Reboot with Start with Windows and confirm the tray returns.
+7. Run the installer again (upgrade/reinstall); confirm one service, one firewall
+   rule, one startup entry, and data preserved.
+8. Uninstall; confirm program files, shortcuts, startup entry and firewall rule
+   are gone. Confirm `%APPDATA%\PocketDesk` and `%USERPROFILE%\PocketDesk\Received`
+   remain.
+9. Also test the portable EXE firewall prompt: allow **Private** only.
+
+### Android phone + Windows PC
+
+Record every step as pass/fail with evidence. Use a non-guest 5 GHz Wi-Fi.
+
+1. **Fresh installation:** install the signed release APK on a clean phone;
+   open it and confirm no crash and no stored pairing.
+2. **QR scanning:** tray **Show pairing QR**, scan camera QR; confirm pairing
+   completes in under 3 seconds.
+3. **Manual pairing fallback:** hide/deny camera; enter address, port, code and
+   full 64-character fingerprint; confirm pairing.
+4. **Certificate pinning:** restart server after changing certificate (or use a
+   second PC); confirm app rejects the old pin and requires re-pairing.
+5. **Touchpad movement:** drag one finger; confirm cursor follows smoothly.
+6. **Click and drag:** tap, double-tap, hold-drag, left/middle/right buttons;
+   confirm no stuck button after lift.
+7. **Keyboard and Unicode:** type `Hello, World! ñ 😀` in Notepad; confirm
+   backspace, Enter, arrows, sticky Ctrl+C and Win+D.
+8. **Media shortcuts:** play/pause, next, prev, volume, mute in Spotify/YouTube;
+   presentation buttons in PowerPoint or Google Slides.
+9. **Screen streaming:** start screen view; confirm JPEG frames, stats, presets
+   Smooth/Balanced/Sharp/Custom, cursor visible.
+10. **Screen drag and scroll:** Control mode drag a window; two-finger scroll;
+    long-press right click; two-finger tap right click; View mode sends no
+    input.
+11. **Precision loupe:** enable loupe; tap a small target at 2× and 4× zoom;
+    confirm taps land at the crosshair within 5 px; haptic on press.
+12. **Orientation changes:** rotate during streaming; landscape fullscreen
+    locks and restores; toolbar hides/reveals.
+13. **Background and foreground:** background the app while streaming; confirm
+    stream pauses and wake lock releases; return; confirm auto-resume.
+14. **Reconnection:** disable Wi-Fi 10 s and restore; confirm reconnect without
+    re-pairing; confirm screen auto-resumes only if it was active; manual Stop
+    stays stopped.
+15. **File upload:** upload a small file and a large file; confirm progress,
+    SHA-256 success, saved to `%USERPROFILE%\PocketDesk\Received\`; try a
+    hostile filename and `payload.exe`.
+16. **Revocation:** revoke the phone from the tray; confirm live socket closes
+    and reconnect fails.
+17. **Panic:** press `Ctrl+Alt+Shift+P`; confirm all clients disconnect and the
+    server pauses until tray Resume.
+18. **Windows reboot:** with Start with Windows, reboot; confirm tray and
+    pairing survive; retest touchpad and screen.
+19. **Uninstall and data preservation:** uninstall; confirm data stays, then
+    reinstall and confirm pairing/settings are usable.
+
+### Network testing
+
+| Network case | Expected | Result / evidence |
+|---|---|---|
+| Same 5 GHz Wi-Fi | Pair, control, screen ≥ 10 fps, upload work | Not run |
+| Wi-Fi disconnect/reconnect | Reconnect within 10 s, no re-pair, auto-resume active stream | Not run |
+| DHCP address change | Old pin rejected after new certificate/QR; re-pair works | Not run |
+| Phone on cellular, PC on home Wi-Fi (relay) | Experimental; needs hosted relay and approved deployment | Not run; blocked on hosting decision |
+| Relay restart and recovery | PC re-registers with same stable route id; phone reconnects | Not run on two networks |
+| Different networks | Relay test only; record NAT/firewall details | Not run |
 
 ## Known limitations (not bugs)
 
@@ -291,8 +377,8 @@ Deferred or accepted for now (do not refile unless scope changes):
 
 | Item | Decision | Reason |
 |---|---|---|
-| Web client M8 parity (scroll rail, Control/View, loupe, presets, stats, fullscreen) | Deferred — M8 | Flutter is the primary control client; web remains basic view/tap. Tracked in ROADMAP M8 and called out in USER_GUIDE. |
-| Flutter precision loupe, quality presets, stats, wake lock, background pause/auto-resume, per-device settings | Deferred — M8 remaining | New feature work, not regressions; checklist stays in ROADMAP. |
+| Web client M8 parity (scroll rail, Control/View, loupe, presets, stats, fullscreen) | Implemented 2026-12-23; manual browser QA pending | Code and Node syntax checks pass; no automated browser interaction test. |
+| Flutter precision loupe, quality presets, stats, wake lock, background pause/auto-resume, per-device settings | Implemented 2026-12-23; physical QA pending | Widget/unit tests pass locally; real-device wake lock, background and loupe accuracy need manual checks. |
 | First-connection notification Disconnect/Revoke buttons | Deferred | `pystray` notifications have no action buttons; the tray menu already provides both actions. A Win32 toast library would be a new dependency (needs approval). |
 | Runtime DHCP IP-change cert regeneration | Deferred — Backlog | Cert regenerates on next start; live rotation needs restarting the TLS listener and a re-pair UX. |
 | Hash-pinned lockfile in `server/` | Deferred | Requires network access to generate hashes; dependency bounds are pinned in `pyproject.toml`. Revisit in CI/backlog. |

@@ -63,7 +63,7 @@ PocketDesk can type, click, and read the screen of a PC. Treat it as remote-acce
   - Loopback `127.0.0.0/8` and `::1` are allowed for local tests and the web client on the PC itself.
 - Connections from any other source → refused before HTTP/WS handling and logged as `refused_foreign_ip` (IP only, no other payload).
 - Pairing is refused if no private interface is available. Never bind to a public IP.
-- No network calls except LAN/mDNS; no telemetry, no relay, no STUN/TURN, no auto-update phone-home.
+- No telemetry, STUN/TURN, auto-update phone-home or other outbound calls. LAN/mDNS is the default path. The R6 internet relay is experimental and off unless `relay_url` is configured; it connects outbound only and keeps end-to-end TLS. Do not make it generally available until the hosted two-network gate in `ROADMAP-REMOTE.md` passes.
 
 ## 7. Input safety
 - Key allowlist only (`PROTOCOL.md` §4.2); anything else → `bad_key`. `text` ≤ 256 characters; `hotkey` 2–4 keys.
@@ -98,6 +98,24 @@ PocketDesk can type, click, and read the screen of a PC. Treat it as remote-acce
 
 ## 11. Telemetry
 - None. No analytics, crash phone-home, update checks, or DNS lookups beyond normal mDNS/SD. The only outbound traffic is LAN responses to paired clients.
+
+## 11a. Release signing and dependency audit
+
+- Android release builds require an externally supplied keystore through
+  `POCKETDESK_KEYSTORE_PATH`, `POCKETDESK_KEYSTORE_PASSWORD`,
+  `POCKETDESK_KEY_ALIAS` and `POCKETDESK_KEY_PASSWORD`. The release build fails
+  when they are missing and never falls back to debug signing. No keystore,
+  password or certificate is committed. CI uses a temporary keystore only to
+  verify the signing configuration; the tag release workflow uses GitHub
+  secrets and verifies the APK certificate SHA-256 against the keystore before
+  publishing.
+- `pip-audit` runs in CI. The only current ignore is `CVE-2026-137940`
+  (Pillow 13.0.0 `ImageMath`, no fixed release and not used by PocketDesk).
+  Removing the ignore is required when a fixed Pillow release exists. New
+  ignores need a written reason and the owner's risk decision.
+- There is no automated vulnerability scan for Flutter packages yet; versions
+  are pinned in `mobile/pubspec.lock` and the gap is recorded in
+  `THREAT-MODEL.md` §9.2.
 
 ## 12. Security tests
 Automated, using fake injectors and an injectable clock. Each test is tagged with the milestone that implements the feature; **run and pass it in that milestone's commit**:

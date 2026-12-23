@@ -21,12 +21,31 @@ verified. End-user steps are in `USER_GUIDE.md`; measured performance is in
 ## Non-goals (v1)
 
 - macOS/Linux packaging, MSIX, auto-update, telemetry, relay/cloud access.
-- Code signing. The executable and installer will trigger a SmartScreen
+- Windows code signing. The executable and installer trigger a SmartScreen
   "unknown publisher" warning until a certificate is purchased; the README
-  documents this.
+  documents this. Android release signing is separate (see `docs/TESTING.md`
+  and `.github/workflows/release.yml`).
 - A second-instance guard. A duplicate launch fails to bind port 8765 and shows
   the startup error dialog; the running instance is unaffected.
 - Bundling a Python interpreter for development use.
+
+## Automated builds and release artifacts
+
+CI builds the portable EXE and installer on `windows-latest` (`windows-package`
+job in `.github/workflows/ci.yml`) and uploads them with `SHA256SUMS.txt`.
+The tag-triggered `.github/workflows/release.yml` validates the tag against
+`server/pyproject.toml` and `mobile/pubspec.yaml`, rebuilds the EXE and
+installer, builds and signature-verifies the signed Android APK, generates
+SHA-256 checksums, and publishes a GitHub Release only after all mandatory jobs
+succeed. It never publishes a debug-signed or unsigned APK. Release signing
+uses GitHub secrets, never repository files.
+
+Android release signing reads `POCKETDESK_KEYSTORE_PATH`,
+`POCKETDESK_KEYSTORE_PASSWORD`, `POCKETDESK_KEY_ALIAS` and
+`POCKETDESK_KEY_PASSWORD`. The release build fails when they are missing; it
+does not fall back to the debug key. The signing certificate SHA-256 fingerprint
+is printed by the release job and recorded in its step summary. No production
+keystore is committed.
 
 ## Artifacts
 
@@ -188,8 +207,9 @@ ticking the Milestone 7 checkbox.
 
 ## Known limitations
 
-- Unsigned binaries trigger SmartScreen; one-file extraction can trigger
-  heuristic antivirus flags. Signing and an onedir variant are future work.
+- Windows binaries are unsigned and trigger SmartScreen; one-file extraction
+  can trigger heuristic antivirus flags. Signing and an onedir variant are
+  future work. An automated CI build is not a clean-machine install check.
 - Screen capture cannot see elevated/UAC secure desktops; mouse/keyboard input
   into elevated windows is likewise blocked by Windows integrity levels.
 - The firewall rule covers the default port 8765 only.

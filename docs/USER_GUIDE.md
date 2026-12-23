@@ -1,8 +1,13 @@
 # PocketDesk user guide
 
 PocketDesk turns a phone into a touchpad, keyboard, screen viewer, media remote
-and file drop for a Windows PC on the same local network. Nothing leaves the
-LAN: the only network service is the PC's TLS port (default **8765**).
+and file drop for a Windows PC on the same local network. LAN use is the
+supported beta path. The internet relay is experimental and is not generally
+available until a hosted two-network acceptance test passes.
+
+**Supported PC:** Windows 10 and Windows 11 (x64). **Supported phone:** Android
+7.0+ with the Flutter app, or a modern browser on the same LAN. iOS is not
+supported or verified.
 
 ## Install and run
 
@@ -59,11 +64,12 @@ storage and is remembered across launches.
 
 ## Controls
 
-The Flutter app provides the full controls below (including the M8 scroll rail
-and screen Control/View tools). The browser client covers pairing, touchpad,
-keyboard, basic screen view/tap, media and file upload; the M8 scroll rail,
-screen Control/View/Keys toolbar and landscape fullscreen are currently
-Flutter-only.
+The Flutter app and the browser client both provide the controls below:
+scroll rail, screen Control/View modes, drag, scroll, precision loupe, quality
+presets, statistics, fullscreen and wake lock where the browser supports it.
+The browser keeps its token in `localStorage` and needs the manual fingerprint
+check, so use the Flutter app for stronger identity pinning. Use the browser
+only on the LAN.
 
 ### Touchpad
 
@@ -94,16 +100,31 @@ Open Screen → **Share screen**. Choose a monitor and a **Control** or **View**
 mode:
 
 - **Control:** tap = left click, long-press = right click, drag = press and drag
-  on the PC. Scroll up/down and Left/Middle/Right toolbar buttons work at the
+  on the PC, two-finger drag = scroll, two-finger tap = right click. Scroll
+  up/down (hold to repeat) and Left/Middle/Right toolbar buttons work at the
   current PC cursor.
-- **View:** pan and pinch the image locally without sending PC input.
+- **View:** pan and pinch the image locally without sending PC input. `Fit`
+  resets the transform.
+- **Quality presets:** Smooth (10 fps / 40 / 0.4), Balanced (15 / 60 / 0.5,
+  default), Sharp (20 / 80 / 0.75), or Custom sliders. The choice is saved for
+  this paired PC and sent as `screen_update`.
+- **Precision loupe:** toggle the 2× magnifier and crosshair; taps and drags
+  land at the crosshair above the finger. Haptic feedback confirms a press.
+- **Statistics:** toggle the overlay for client fps, kbps, RTT, resolution,
+  dropped frames and `idle` when frames stop changing.
 - Toggle **Keys** to open a phone text field above a single scrollable row of
   quick keys (Esc, Tab, Enter, Bksp, arrows) and sticky Ctrl/Alt/Shift/Win.
   Tap the field to raise the phone keyboard; typed text is sent to the PC in
   order, and the row's keys stay in the same paced queue.
-- Use the rotate button to switch to landscape fullscreen while sharing; the
-  app bars, navigation bar and system bars hide until you rotate back or press
-  Back.
+- Use the rotate button for landscape fullscreen while sharing; app bars,
+  navigation bar and system bars hide until you rotate back or press Back.
+- **Wake lock:** the screen stays awake while streaming and is released on
+  stop, background, disconnect or error. In the browser this uses the Screen
+  Wake Lock API where available; it is a progressive enhancement.
+- **Background and reconnect:** streaming pauses when the app goes to the
+  background and resumes on return if it was active. After a Wi-Fi drop it
+  resumes automatically after reconnect only if it was active; a manual stop
+  stays stopped.
 - Pinch zooms locally; **fit screen** resets the zoom. Stop sharing when
   finished. Secure/UAC desktops cannot be captured or clicked by design.
 
@@ -127,6 +148,10 @@ Choose one or more files, then Upload. Files appear in
 the declared size, streams to a temporary file and verifies SHA-256 before
 renaming. Executables are rejected by default, and the server never overwrites
 an existing file.
+
+Settings such as rail speed, inertia, visibility, screen preset/custom values,
+loupe and statistics are saved per paired PC in the Flutter app and in browser
+storage for the web client.
 
 ## Security and privacy
 
@@ -210,7 +235,15 @@ again. Received files in `%USERPROFILE%\PocketDesk\Received` are separate and ar
 never deleted by the uninstaller.
 
 Uninstalling removes the program, shortcuts, startup entry and firewall rule.
-It intentionally keeps settings, tokens, logs and received files.
+It intentionally keeps settings, tokens, logs and received files. There is no
+auto-update; run a newer installer to upgrade and keep the user data.
+
+## Internet relay (experimental)
+
+Internet access through the self-hostable relay is experimental. It is not
+generally available until the owner approves a hosted deployment and the
+hosted two-network test passes. Keep using LAN or a trusted VPN for remote
+access in this beta. The web client is not supported over the internet.
 
 ## Configuration
 
@@ -230,3 +263,16 @@ log_level = "INFO"
 
 Port, name and log-level changes require a restart. Firewall rules must match a
 changed port.
+
+## Known limitations
+
+- Windows-only server; iOS is not supported or verified.
+- The EXE and installer are unsigned until a Windows code-signing certificate
+  is purchased.
+- Internet relay is experimental and has no approved public hosted deployment.
+- Secure/UAC desktops, the lock screen and elevated windows cannot be captured
+  or controlled by a normal-user agent.
+- Uploaded files are not virus-scanned and are never auto-opened.
+- No clipboard sync, audio streaming, PC-to-phone transfer, gamepad or
+  resumable file transfers.
+- The project licence has not been selected by the owner.

@@ -177,7 +177,7 @@ unattended access.
 ## 8. R11 threat-model review checklist (draft, 2026-12-23)
 
 **Status:** draft for human review. This document is **not signed off**. Only
-a person can sign off. Record the result in §9.3.
+a person can sign off. Record the result in §9.4.
 
 This checklist checks the mitigations in §4 against the code and tests on
 `main`, and records the limits that remain. It does not replace the manual
@@ -187,18 +187,19 @@ release gates in `docs/ROADMAP-REMOTE.md` (R11).
 
 1. Pick the commit to review (for example the `main` tip that you intend to
    release).
-2. Confirm the CI run for that commit is green in all three jobs: `server`,
-   `server-windows` and `mobile` (`.github/workflows/ci.yml`).
+2. Confirm the CI run for that commit is green in all jobs: `server`,
+   `server-windows`, `mobile`, `android-release-verify` and `windows-package`
+   (`.github/workflows/ci.yml`).
 3. For each item below, read the evidence listed. Mark it pass only when you
    saw the evidence. Do not tick an item that needs a physical phone, a
    Windows desktop or a hosted relay unless you ran it yourself.
-4. When an item fails or you accept the risk as is, write a waiver in §9.3
+4. When an item fails or you accept the risk as is, write a waiver in §9.4
    with the reason and the review date.
-5. Record the result in the sign-off table (§9.3).
+5. Record the result in the sign-off table (§9.4).
 
 ### 8.2 Scope and inputs
 
-- [ ] Reviewed commit recorded in §9.3.
+- [ ] Reviewed commit recorded in §9.4.
 - [ ] `docs/SECURITY.md`, `docs/PROTOCOL.md`, `docs/PROTOCOL-V2.md`,
   `docs/ROADMAP-REMOTE.md` and ADRs 0001–0008 agree with the code.
 - [ ] `docs/TESTING.md` describes the test commands that were used as evidence.
@@ -210,7 +211,7 @@ release gates in `docs/ROADMAP-REMOTE.md` (R11).
 
 ### 8.3 Threat checks
 
-Mark each item `pass`, `fail` or `waived` in §9.3. Items marked **(M)** are
+Mark each item `pass`, `fail` or `waived` in §9.4. Items marked **(M)** are
 mandatory release gates.
 
 | ID | Review check | Evidence to read |
@@ -233,7 +234,7 @@ mandatory release gates.
 | T-15 (M) | Internet mode uses outbound relay connections only. No public inbound listener or firewall rule. The LAN listener keeps the private-source filter. | `test_network.py`, `test_relay.py`; default config in `server/src/pocketdesk/config.py`. |
 | T-16 | Relay and endpoint size, rate and session caps hold. Slow receivers are closed on send timeout. Oversize uploads are rejected early. | `test_relay_hardening.py`, `test_relay_exit.py`, `test_files.py`. |
 | T-17 (M) | Internet profiles refuse v1 `hello` and legacy tokens (**4403**). A v2 client refuses a challenge without `v = 2`/`device_key` (**4402**) and never falls back to v1 or a token. A second handshake fails. TLS 1.2+ only. | `test_v2_handshake.py`, `test_relay_security.py`, `mobile/test/relay_fallback_test.dart`, `test_relay_exit.py`. |
-| T-18 | Input messages use strict validation, a key allowlist, typed ranges and per-type rate limits. Injection errors are contained. Typed text is never logged. Note the fuzz gap in §9.2. | `test_protocol.py`, `test_rate_limit.py`, `test_security_fixes.py`, `test_input.py`. |
+| T-18 | Input messages use strict validation, a key allowlist, typed ranges and per-type rate limits. Injection errors are contained. Typed text is never logged. Deterministic mutation fuzz checks cover the message and binary parsers. | `test_protocol.py`, `test_parser_fuzz.py`, `test_rate_limit.py`, `test_security_fixes.py`, `test_input.py`. |
 | T-19 | Locked, secure-desktop or no-active-desktop states refuse screen and input with `not_available`. No unlock happens. A screen indicator is always shown. | `test_screen.py`, `test_r7_unattended.py`; secure-desktop check on Windows (manual). |
 | T-20 | Capture is shared per monitor, frames drop under backpressure, input and encoder queues are bounded, and the 30-minute stream soak is clean. | `test_soak.py`, `test_screen.py`, `test_idle.py`, `test_cursor.py`, `docs/PERF.md`. |
 | T-21 (M) | Path and filename sanitizer rejects traversal, reserved names and control/bidi characters. No overwrite through hard-link collision handling. | `test_files.py`, `test_security_fixes.py`. |
@@ -244,7 +245,7 @@ mandatory release gates.
 | T-26 | The service/agent pipe authenticates with session handles. The service checks policy. The agent accepts no network connections. Commands carry a session id. | `test_service_agent.py`; Windows manual check. |
 | T-27 (M) | Agent crash or shut-down releases held input. The service closes sessions when the pipe drops. | `test_service_agent.py`; agent-kill check on Windows (manual). |
 | T-28 | Panic disconnects all and disables WS, pair and relay. Pause and resume need a local PC action. | `test_main.py`, `test_ws.py`, `test_tray.py`; tray/panic hotkey check on Windows (manual). |
-| T-29 | Dependency versions are pinned. `pip-audit` runs in CI. New crypto, key-storage or video dependencies have an approved ADR. See the audit exceptions in §9.1. | `.github/workflows/ci.yml`, `server/pyproject.toml`, `mobile/pubspec.lock`, `docs/adr/`. |
+| T-29 | Dependency versions are pinned. `pip-audit` runs in CI. New crypto, key-storage or video dependencies have an approved ADR. See the audit exceptions in §9.1 and the Flutter package scan gap in §9.2. | `.github/workflows/ci.yml`, `server/pyproject.toml`, `mobile/pubspec.lock`, `docs/adr/`. |
 | T-30 | No analytics or telemetry. Relay and rendezvous keep only essential metadata with short retention. | `test_relay_security.py`; code review of `relay/`. |
 
 ### 8.4 Cross-cutting checks
@@ -256,13 +257,13 @@ mandatory release gates.
   fixed version, and that PocketDesk still does not use `PIL.ImageMath`.
 - [ ] The docs say what is not verified yet (hosted two-network relay check,
   physical-device QA, clean Windows install, 8-hour unattended soak).
-- [ ] Each open item in §9.2 is closed or has a waiver in §9.3.
+- [ ] Each open item in §9.2 is closed or has a waiver in §9.4.
 - [ ] The R11 manual gates in `docs/ROADMAP-REMOTE.md` are done or waived
   with a recorded reason. A threat-model sign-off alone does not close R11.
 
 ### 8.5 Decision
 
-Fill in §9.3: `approved`, `approved with waivers`, or `rejected`. If the
+Fill in §9.4: `approved`, `approved with waivers`, or `rejected`. If the
 result is `approved` while any R11 manual gate is open, write that the
 approval covers the model only and that R11 stays open until those gates pass.
 
@@ -271,7 +272,7 @@ approval covers the model only and that R11 stays open until those gates pass.
 ### 9.1 Residual risks and accepted limits
 
 These extend §5. Each risk is accepted for R11 only with the stated reason.
-The reviewer confirms or changes each row in §9.3.
+The reviewer confirms or changes each row in §9.4.
 
 | Risk | Why it is accepted now | Revisit when |
 |---|---|---|
@@ -289,20 +290,21 @@ The reviewer confirms or changes each row in §9.3.
 ### 9.2 Open gaps to close or waive before sign-off
 
 These are weak spots in the evidence, not accepted risks yet. The reviewer
-closes each item or records a waiver in §9.3.
+closes each item or records a waiver in §9.4.
 
-- [ ] **No fuzz target for the message parser.** T-18 lists a parser fuzz as
-  verification, but `server/tests/` has no fuzz target. Protocol validation
-  and rate-limit tests exist. Decide: add a fuzz test, or record that the
-  validation tests are enough for R11.
+- [x] **No fuzz target for the message parser.** Closed on 2026-12-23 by
+  `server/tests/test_parser_fuzz.py` (deterministic mutation fuzz for message
+  validation and binary codecs). The reviewer confirms the evidence.
 - [ ] **No automated vulnerability scan for Flutter packages.** T-29 mentions a
-  pub lockfile audit in CI, but `.github/workflows/ci.yml` runs only
-  `flutter pub get`, `analyze`, `test` and a debug APK build. Versions are in
-  `mobile/pubspec.lock`. Decide: add a scan step, or record the waiver.
-- [ ] **The Windows CI job runs a subset of tests** (`test_protocol.py`,
-  `test_auth.py`, `test_ws.py`, `test_files.py`). Windows-only code (service,
-  agent, tray, secure desktop, injectors, capture) is covered only by local
-  tests or manual checks. Decide whether more tests belong in that job.
+  pub lockfile audit in CI, but `.github/workflows/ci.yml` does not run a
+  package vulnerability scanner. Versions are pinned in `mobile/pubspec.lock`.
+  Decide: add a scan step, or record the waiver.
+- [ ] **The Windows CI job runs a subset of tests.** On 2026-12-23 the job was
+  expanded to cover protocol, auth, WS, files, security fixes, service/agent,
+  tray, packaging, config, rate limits, relay hardening/security and v2
+  handshake tests. Secure-desktop, agent-kill, pipe ACL and tray visual checks
+  still need Windows hardware or a Windows CI result; the reviewer confirms the
+  latest CI run.
 - [ ] **No hosted deployment exists.** Relay hosting provider, domain, owner,
   budget, persistent signing key and kill-switch admin are still undecided
   (`docs/RENDEZVOUS-RELAY-API.md` §10–§11). The hosted relay gate stays open
@@ -311,7 +313,26 @@ closes each item or records a waiver in §9.3.
   manual on Windows. Record them in `docs/TESTING.md` or in the sign-off
   waivers after a run.
 
-### 9.3 Sign-off record
+### 9.3 Release-readiness notes added on 2026-12-23 (not sign-off)
+
+These notes record work done before sign-off. They do not close any R11 gate
+and do not pre-fill §9.4.
+
+- Android release signing configuration now requires an external keystore and
+  fails release builds without it; the tag release workflow uses GitHub secrets
+  and verifies the APK certificate. No production keystore was available in the
+  preparation environment, so no production-signed APK exists yet.
+- Windows CI now includes packaging and a broader test set; the tag release
+  workflow builds EXE, installer and checksums. These are CI changes; they need
+  a green run to count as evidence.
+- The relay retry bug was fixed so a failed local bridge connection raises and
+  keeps exponential backoff (`test_relay_client.py` regression tests).
+- M8 web/Flutter features were implemented and automated model/widget tests
+  pass locally, but browser and physical-device QA are still open.
+- The 8-hour unattended soak, hosted two-network relay check, clean Windows
+  10/11 install/uninstall, physical Android QA and human sign-off remain open.
+
+### 9.4 Sign-off record
 
 Fill this table once. Do not pre-fill a result.
 

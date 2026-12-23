@@ -74,17 +74,17 @@ Work top to bottom. Tick a box **in the same commit** as the work. Do not start 
 Plan and design notes: [`M8-PLAN.md`](M8-PLAN.md). Protocol changes are additive, `v = 1`.
 - [x] Protocol first: add `pointer_abs` (`down|move|up`), allow `tap_abs.b = middle`, define release-on-stop; update `PROTOCOL.md` §4.1/§8 and tests
 - [x] Server: map `pointer_abs` into the streamed monitor rect with strict validation; release the button on `up`, `screen_stop`, monitor change and disconnect; tests
-- [ ] Server: composite the Windows cursor into frames, skip unchanged frames and drop to 2 fps when idle; JPEG downscale/subsampling pass; update `PERF.md`
-- [ ] Flutter: scroll rail on the touchpad's right edge with momentum, haptics, semantics and settings; pure controller + tests
-- [ ] Web: scroll rail parity
-- [ ] Flutter: screen Control/View modes, drag, two-finger scroll, precision loupe, control toolbar and quick keys
-- [ ] Web: screen drag/scroll/precision parity
-- [ ] Flutter: fullscreen landscape, wake lock, background pause, reconnect auto-resume and stats overlay
-- [ ] Web: fullscreen/wake lock/stats parity
-- [ ] Settings: rail speed/inertia/visibility, screen presets/custom values, precision loupe and stats; persist per device
-- [ ] Docs: `FEATURES.md` F8–F10, `USER_GUIDE.md`, screenshots; physical-device and multi-monitor QA with findings logged in `QA-BUG-TRACKER.md`
+- [ ] Server: composite the Windows cursor into frames, skip unchanged frames and drop to 2 fps when idle; JPEG downscale/subsampling pass; update `PERF.md` (code and unit tests exist; real Windows idle/static-desktop numbers are not measured)
+- [x] Flutter: scroll rail on the touchpad's right edge with momentum, haptics, semantics and settings; pure controller + tests
+- [x] Web: scroll rail parity
+- [x] Flutter: screen Control/View modes, drag, two-finger scroll, precision loupe, control toolbar and quick keys
+- [x] Web: screen drag/scroll/precision parity
+- [x] Flutter: fullscreen landscape, wake lock, background pause, reconnect auto-resume and stats overlay
+- [x] Web: fullscreen/wake lock/stats parity
+- [x] Settings: rail speed/inertia/visibility, screen presets/custom values, precision loupe and stats; persist per device
+- [ ] Docs: `FEATURES.md` F8–F10, `USER_GUIDE.md`, screenshots; physical-device and multi-monitor QA with findings logged in `QA-BUG-TRACKER.md` (docs updated; screenshots and physical QA remain)
 **Done when:** F8–F10 pass on a real phone over 5 GHz Wi-Fi, a 30-minute stream soak is clean, and `pytest`, `ruff check .`, `mypy src`, `flutter analyze` and `flutter test` are green.
-**Status (2026-12-19):** protocol + server `pointer_abs`/idle/cursor pieces are implemented and tested; Flutter has the touchpad scroll rail, screen Control/View, drag/tap/long-press, one-row Keys with phone keyboard, landscape fullscreen and pairing timeouts. Remaining: web M8 parity, precision loupe, quality presets, stats, wake lock, background pause/auto-resume, per-device settings, M8 PERF numbers and physical-device/soak QA.
+**Status (2026-12-23):** protocol, server `pointer_abs`/idle/cursor, Flutter and web scroll rail, screen Control/View, drag/scroll, precision loupe, presets, stats, wake lock, background pause/resume, reconnect auto-resume and per-device settings are implemented. Local automated checks pass: `flutter analyze`, `flutter test`, server `pytest` (selected/full except the long 500 MB test), `ruff`, `mypy` and Node JS syntax checks. M8 is **not complete**: real Windows idle/static-desktop PERF numbers, browser manual checks, 30-minute phone soak, multi-monitor and physical-device QA remain open. `FEATURES.md` F8–F10 acceptance on a physical phone is not verified.
 
 **Stretch (not required for Done when):** three-finger tap = middle click and three-finger swipe = Task View/Show desktop · picture-in-picture screen preview on the touchpad · WebP frame type `0x03` with JPEG fallback · text clipboard sync (candidate M9).
 

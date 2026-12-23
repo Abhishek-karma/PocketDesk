@@ -115,3 +115,13 @@ stuck input, a stalled stream, or RSS growth above 10% after warm-up. Result:
 passed in 1800 s (26,488 frames, 14.7 fps, RSS +2.2%, 6.0% of one core,
 zero errors). The default test run skips it unless `POCKETDESK_SOAK_SECONDS`
 is set; the 8-hour unattended soak is still open.
+
+### M8 notes (2026-12-23)
+
+M8 added idle-frame skipping, cursor compositing, quality presets, loupe,
+statistics, wake lock and background/reconnect handling. **No new performance
+numbers were measured** in the Linux VM or on Windows/physical devices for
+those features. The static-desktop < 5% CPU target, Sharp preset CPU, Web full
+screen behavior and physical Android rendering stay open release checks.
+Linux VM soaks are useful evidence but do not replace Windows and
+physical-device measurements.

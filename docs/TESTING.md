@@ -9,6 +9,34 @@
 | Manual | checklist below | real phones/PC |
 | Mobile | `flutter_test` + `flutter analyze` | protocol framing, pinning rejection, QR parsing, settings; Android debug APK builds |
 
+## Automated CI and release workflows
+
+`.github/workflows/ci.yml` runs:
+
+- `server` (Linux): `ruff check`, `ruff format --check`, `mypy src`, web JS
+  `node --check`, full `pytest`, and `pip-audit` with the documented Pillow
+  ignore.
+- `server-windows` (Windows): protocol, auth, WS, files, security fixes,
+  service/agent, tray, packaging, config, rate limits, relay hardening/security
+  and v2 handshake tests, plus the Windows-specific modules.
+- `mobile`: `flutter pub get`, `flutter analyze`, `flutter test`, debug APK
+  build and debug APK artifact.
+- `android-release-verify`: builds a release APK with a temporary CI-only
+  keystore, then verifies it with `apksigner` and prints the certificate SHA-256
+  fingerprint. It does not publish the artifact.
+- `windows-package`: builds `PocketDesk.exe`, the Inno Setup installer and
+  `SHA256SUMS.txt`, and uploads them.
+
+`.github/workflows/release.yml` runs on `v*` tags. It validates the tag against
+`server/pyproject.toml` and `mobile/pubspec.yaml`, builds Windows artifacts and
+the signed Android APK from GitHub secrets, verifies the APK certificate,
+generates SHA-256 checksums, and publishes a GitHub Release only after all
+mandatory jobs pass. Missing signing secrets fail the workflow; a debug-signed
+APK is never published.
+
+Parsers also have deterministic mutation fuzz checks in
+`server/tests/test_parser_fuzz.py` (message validation and binary codecs).
+
 ## Rules
 - Injectors (`mouse`, `keyboard`, `media`) sit behind interfaces in `input/base.py`; tests use fakes — **tests must never move the real mouse or type into a real app**.
 - Time-dependent logic (hello 5 s, ping 15 s, code TTL, lockout, backoff, adaptive-quality 3 s window) takes an injectable clock. Never `sleep()` in tests.
@@ -21,8 +49,11 @@
 CI runs `pip-audit` in the `server` job. It ignores `CVE-2026-137940`
 (Pillow 13.0.0 ImageMath integer overflow) because Pillow 13.0.0 is the latest
 release and no fixed release exists yet. PocketDesk does not call
-`PIL.ImageMath`. Remove the ignore in `.github/workflows/ci.yml` when a fixed
-Pillow release is on PyPI and update the pinned version.
+`PIL.ImageMath`. This ignore needs the owner's recorded risk decision in
+`THREAT-MODEL.md` §9.4; remove it in `.github/workflows/ci.yml` when a fixed
+Pillow release is on PyPI and update the pinned version. Flutter packages are
+locked in `mobile/pubspec.lock` but not scanned by an automated vulnerability
+tool yet; this gap is listed in `THREAT-MODEL.md` §9.2.
 
 ## Latency measurement
 Client sends `ping` with `n` = epoch ms; RTT = `now_ms - n` displayed in the UI. Record typical values (idle, streaming, gaming) in `docs/PERF.md`. Targets: RTT < 20 ms idle on 5 GHz Wi-Fi; input-to-cursor < 50 ms; screen view ≥ 10 fps at 1080p; PC CPU < 25% at defaults.
