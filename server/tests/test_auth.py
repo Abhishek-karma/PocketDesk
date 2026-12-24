@@ -136,10 +136,10 @@ def test_pairing_global_rate_limit(tmp_path: Path) -> None:
     assert exc.value.code == "rate_limited"
 
 
-def test_tls_regeneration_on_address_change(tmp_path: Path) -> None:
+def test_tls_stable_on_address_change(tmp_path: Path) -> None:
     first = load_or_create(tmp_path, ("192.168.1.5",), "TEST-PC")
     assert len(first.fingerprint) == 64
     again = load_or_create(tmp_path, ("192.168.1.5",), "TEST-PC")
     assert again.fingerprint == first.fingerprint
     changed = load_or_create(tmp_path, ("192.168.1.6",), "TEST-PC")
-    assert changed.fingerprint != first.fingerprint
+    assert changed.fingerprint == first.fingerprint

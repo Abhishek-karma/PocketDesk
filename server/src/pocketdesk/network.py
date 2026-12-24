@@ -52,26 +52,52 @@ def is_lan_address(value: str | None) -> bool:
     return any(address in network for network in _ALLOWED_V6)
 
 
+VIRTUAL_ADAPTER_HINTS = (
+    "vpn",
+    "anyconnect",
+    "virtual",
+    "hyper-v",
+    "vethernet",
+    "vmware",
+    "virtualbox",
+    "tap-",
+    "wintun",
+    "wireguard",
+    "tailscale",
+    "zerotier",
+    "bluetooth",
+)
+
+
+def is_virtual_adapter(name: str) -> bool:
+    """Return True when the adapter name looks like a VPN or virtual adapter."""
+    lowered = name.lower()
+    return any(hint in lowered for hint in VIRTUAL_ADAPTER_HINTS)
+
+
+def adapter_sort_key(name: str, ip: str) -> tuple[bool, bool, int]:
+    """Sort key: real adapters and 192.168.x.x addresses come first."""
+    return (
+        is_virtual_adapter(name),
+        not ip.startswith("192.168."),
+        int(ipaddress.ip_address(ip)),
+    )
+
+
 def lan_addresses() -> tuple[str, ...]:
     """Return non-loopback LAN addresses of this machine in a stable order."""
-    found: set[str] = set()
+    found: dict[str, str] = {}
     for adapter in ifaddr.get_adapters():
+        name = getattr(adapter, "nice_name", "") or getattr(adapter, "name", "")
         for entry in adapter.ips:
             raw = entry.ip[0] if isinstance(entry.ip, tuple) else entry.ip
             address = _parse(raw)
             if address is None or address.is_loopback:
                 continue
             if is_lan_address(str(address)):
-                found.add(str(address))
-    return tuple(
-        sorted(
-            found,
-            key=lambda value: (
-                ipaddress.ip_address(value).version,
-                int(ipaddress.ip_address(value)),
-            ),
-        )
-    )
+                found.setdefault(str(address), name)
+    ordered = sorted(found.items(), key=lambda item: adapter_sort_key(item[1], item[0]))
+    return tuple(value for value, _ in ordered)
 
 
 def pick_qr_address(addresses: Iterable[str]) -> str:
@@ -81,9 +107,16 @@ def pick_qr_address(addresses: Iterable[str]) -> str:
     in a QR URL, so fall back to loopback only for the on-PC web client.
     """
     parsed = [(value, ipaddress.ip_address(value)) for value in addresses]
-    for value, address in parsed:
-        if address.version == 4 and any(address in network for network in _RFC1918):
-            return value
+    rfc1918 = [
+        (value, address)
+        for value, address in parsed
+        if address.version == 4 and any(address in network for network in _RFC1918)
+    ]
+    if rfc1918:
+        rfc1918.sort(
+            key=lambda item: (not item[0].startswith("192.168."), int(item[1]))
+        )
+        return rfc1918[0][0]
     for value, address in parsed:
         if address.version == 6 and address in ipaddress.ip_network("fc00::/7"):
             return value

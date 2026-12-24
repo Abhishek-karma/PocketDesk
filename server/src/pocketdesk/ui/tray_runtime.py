@@ -140,9 +140,19 @@ class TrayMixin(TrayProtocol):
         import pystray
 
         connected = list(snapshot.connected)
-        items: list[Any] = [
-            pystray.MenuItem("Show pairing QR", self._wrap(self._actions.show_qr)),
-        ]
+        items: list[Any] = []
+        show_window = self._actions.show_window
+        if show_window is not None:
+            items.append(
+                pystray.MenuItem(
+                    "Open PocketDesk",
+                    self._wrap(show_window),
+                    default=True,
+                )
+            )
+        items.append(
+            pystray.MenuItem("Show pairing QR", self._wrap(self._actions.show_qr))
+        )
         if snapshot.pairing_code:
             items.append(
                 pystray.MenuItem(

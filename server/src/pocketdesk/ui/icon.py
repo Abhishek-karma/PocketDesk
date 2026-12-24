@@ -45,8 +45,12 @@ def draw_pocketdesk(size: int = 1024) -> Image.Image:
         ],
         fill=WHITE,
     )
-    draw.rounded_rectangle((415 * s, 620 * s, 495 * s, 700 * s), radius=18 * s, fill=WHITE)
-    draw.rounded_rectangle((315 * s, 700 * s, 595 * s, 752 * s), radius=26 * s, fill=WHITE)
+    draw.rounded_rectangle(
+        (415 * s, 620 * s, 495 * s, 700 * s), radius=18 * s, fill=WHITE
+    )
+    draw.rounded_rectangle(
+        (315 * s, 700 * s, 595 * s, 752 * s), radius=26 * s, fill=WHITE
+    )
     draw.rounded_rectangle(
         (640 * s, 450 * s, 900 * s, 920 * s),
         radius=72 * s,
@@ -54,6 +58,8 @@ def draw_pocketdesk(size: int = 1024) -> Image.Image:
         outline=WHITE,
         width=max(1, int(30 * s)),
     )
-    draw.rounded_rectangle((680 * s, 520 * s, 860 * s, 760 * s), radius=22 * s, fill=BLUE)
+    draw.rounded_rectangle(
+        (680 * s, 520 * s, 860 * s, 760 * s), radius=22 * s, fill=BLUE
+    )
     draw.ellipse((748 * s, 820 * s, 792 * s, 864 * s), fill=WHITE)
     return image

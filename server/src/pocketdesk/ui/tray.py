@@ -58,6 +58,7 @@ class TrayActions:
     resume: Callable[[], None]
     panic: Callable[[], None]
     quit: Callable[[], None]
+    show_window: Callable[[], None] | None = None
 
 
 def _format_size(size: int) -> str:

@@ -103,9 +103,11 @@ def load_or_create(
     if cert_path.is_file() and key_path.is_file():
         try:
             cert = x509.load_pem_x509_certificate(cert_path.read_bytes())
-            expected = {LOCAL_ADDRESS, *addresses}
             now = datetime.datetime.now(datetime.UTC)
-            if _san_addresses(cert) == expected and cert.not_valid_after_utc > now:
+            # Keep the certificate until it expires. The phone pins the
+            # fingerprint, not the address list, so a changed LAN/VPN address
+            # must not force re-pairing.
+            if cert.not_valid_after_utc > now:
                 return TLSMaterial(
                     cert_path, key_path, _fingerprint(cert), tuple(addresses)
                 )

@@ -7,7 +7,9 @@ import contextlib
 import ctypes
 import logging
 import sys
+import threading
 from pathlib import Path
+from typing import Any
 
 from pocketdesk import __version__
 from pocketdesk.agent_main import run_agent
@@ -74,6 +76,7 @@ async def run(
         )
         await relay_site.start()
         LOGGER.info("relay listening with TLS on port %d", relay_port)
+    gui = None
     actions = TrayActions(
         show_qr=server.display_qr,
         show_pair_code=server.show_pairing_code,
@@ -87,10 +90,10 @@ async def run(
         resume=server.request_resume,
         panic=server.request_panic,
         quit=server.request_stop,
+        show_window=lambda: gui.show() if gui is not None else None,
     )
     desktop_task = asyncio.create_task(_monitor_desktop(server))
     tray = None
-    gui = None
     hotkey = None
     if not service_mode:
         tray = Tray(server.snapshot, actions, settings.panic_hotkey)
@@ -135,6 +138,7 @@ async def run(
             await desktop_task
         if hotkey is not None:
             hotkey.stop()
+        LOGGER.info("PocketDesk stopping")
         if gui is not None:
             gui.stop()
         if tray is not None:
@@ -142,6 +146,7 @@ async def run(
         if relay_runner is not None:
             await relay_runner.cleanup()
         await server.stop()
+        LOGGER.info("PocketDesk stopped")
 
 
 def _enable_dpi_awareness() -> None:
@@ -177,6 +182,42 @@ def _show_startup_error(message: str) -> None:
         print(message, file=sys.stderr)
 
 
+_instance_mutex: Any = None
+
+
+def _already_running() -> bool:
+    """Return True if another PocketDesk instance is already running."""
+    global _instance_mutex
+    if sys.platform != "win32":
+        return False
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    kernel32.CreateMutexW.restype = wintypes.HANDLE
+    kernel32.CreateMutexW.argtypes = [
+        ctypes.c_void_p,
+        wintypes.BOOL,
+        wintypes.LPCWSTR,
+    ]
+    _instance_mutex = kernel32.CreateMutexW(None, False, "Local\\PocketDeskServer")
+    if ctypes.get_last_error() != 183:  # ERROR_ALREADY_EXISTS
+        return False
+    user32.FindWindowW.restype = wintypes.HWND
+    user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+    user32.PostMessageW.restype = wintypes.BOOL
+    user32.PostMessageW.argtypes = [
+        wintypes.HWND,
+        wintypes.UINT,
+        wintypes.WPARAM,
+        wintypes.LPARAM,
+    ]
+    hwnd = user32.FindWindowW("PocketDeskGuiWindow", None)
+    if hwnd:
+        user32.PostMessageW(hwnd, 0x8001, 0, 0)  # _WM_APP_SHOW
+    return True
+
+
 def main() -> None:
     import argparse
 
@@ -192,6 +233,8 @@ def main() -> None:
     parser.add_argument("--service-host", default="127.0.0.1")
     parser.add_argument("--service-port", type=int, default=8766)
     args, _ = parser.parse_known_args()
+    if not args.agent and not args.service and _already_running():
+        raise SystemExit(0)
     _enable_dpi_awareness()
     try:
         settings = load_settings()
@@ -200,6 +243,14 @@ def main() -> None:
         raise SystemExit(1) from exc
     log_file = _frozen_log_file(settings)
     setup_logging(settings.log_level, log_file)
+
+    def _unraisable(args: Any) -> None:
+        LOGGER.error("Unraisable exception", exc_info=args.exc_value)
+
+    sys.unraisablehook = _unraisable
+    threading.excepthook = lambda args: LOGGER.error(
+        "Uncaught thread exception", exc_info=args.exc_value
+    )
     LOGGER.info("PocketDesk %s starting on port %d", __version__, settings.port)
     try:
         if args.agent:
