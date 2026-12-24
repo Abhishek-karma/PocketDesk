@@ -245,11 +245,20 @@ class Tray(TrayMixin):
             time.sleep(self._poll_seconds)
 
     def _image(self, color: str) -> Any:
-        from PIL import Image, ImageDraw
+        from PIL import ImageDraw
 
-        image = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+        from pocketdesk.ui.icon import draw_pocketdesk
+
+        size = 64
+        image = draw_pocketdesk(size)
         draw = ImageDraw.Draw(image)
-        draw.ellipse((8, 8, 56, 56), fill=color)
+        # Status badge in the corner.
+        draw.ellipse(
+            (size - 20, size - 20, size - 4, size - 4),
+            fill=color,
+            outline=(248, 250, 252, 255),
+            width=2,
+        )
         return image
 
     def _toggle_unattended(self, digest: str, enabled: bool, device: str) -> None:
