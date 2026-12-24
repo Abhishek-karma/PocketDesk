@@ -23,6 +23,7 @@ from pocketdesk.auth.tls import (
 )
 from pocketdesk.auth.tokens import TokenRecord
 from pocketdesk.config import save_settings
+from pocketdesk.desktop import DesktopState
 from pocketdesk.transport.discovery import Discovery
 from pocketdesk.transport.ws_server import ClientInfo
 
@@ -75,6 +76,8 @@ class PocketDeskServerBase:
     relay_url: str
     agent_connected: bool
     agent_ipc_token: str | None
+    desktop_state: DesktopState
+    secure_desktop_supported: bool
     server_identity: ServerIdentity
     clock: Clock
     injectors: Injectors
@@ -110,7 +113,10 @@ class PocketDeskServerBase:
     def _schedule(self, coro: Coroutine[Any, Any, Any]) -> None: ...
 
 
-class PocketDeskServerRuntime(PocketDeskServerBase):
+from .app_agent import AgentDesktopMixin
+
+
+class PocketDeskServerRuntime(AgentDesktopMixin, PocketDeskServerBase):
     def show_pairing_code(self) -> str:
         """Create and show a fresh v2 pairing flow code for the PC UI."""
         if self._pair_flow_id:
@@ -198,40 +204,6 @@ class PocketDeskServerRuntime(PocketDeskServerBase):
         self.ws_server.paused = False
         LOGGER.info("server resumed")
 
-    async def register_agent(self) -> None:
-        """Mark an interactive agent as connected and enable desktop caps."""
-        if self.agent_connected:
-            return
-        self.agent_connected = True
-        self.ws_server._desktop_available = True
-        # Rebuild caps for an available desktop.
-        new_caps: list[str] = ["mouse", "keyboard", "media"]
-        if self.ws_server.screen_source is not None:
-            new_caps.append("screen")
-        if self.allow_system_actions:
-            new_caps.append("system")
-        new_caps.append("files")
-        seen: set[str] = set()
-        deduped: list[str] = []
-        for cap in new_caps:
-            if cap not in seen:
-                seen.add(cap)
-                deduped.append(cap)
-        self.ws_server._capabilities = deduped
-        await self.ws_server.broadcast_caps()
-        LOGGER.info("interactive agent connected")
-
-    async def unregister_agent(self) -> None:
-        """Handle agent loss: disable desktop caps and close sessions."""
-        if not self.agent_connected and not self.service_mode:
-            return
-        self.agent_connected = False
-        self.ws_server._desktop_available = False
-        self.ws_server._capabilities = ["files"]
-        await self.ws_server.broadcast_caps()
-        await self.ws_server.disconnect_all(4401)
-        LOGGER.warning("interactive agent lost; closed all sessions")
-
     async def panic(self) -> None:
         LOGGER.warning("panic: disconnecting all clients and pausing")
         await self.pause()
@@ -304,10 +276,10 @@ class PocketDeskServerRuntime(PocketDeskServerBase):
         self.ws_server.attach_loop(self._loop)
         self._agent_ipc: AgentIPCServer | None = None
         if self.service_mode and self.agent_ipc_port > 0:
-            import os
             import secrets
 
             from pocketdesk.agent_ipc import agent_token_path
+            from pocketdesk.fs_security import restrict_file
 
             token_path = agent_token_path(self.settings)
             if token_path.exists():
@@ -316,10 +288,7 @@ class PocketDeskServerRuntime(PocketDeskServerBase):
                 self.agent_ipc_token = secrets.token_urlsafe(32)
                 self.settings.config_dir.mkdir(parents=True, exist_ok=True)
                 token_path.write_text(self.agent_ipc_token, encoding="utf-8")
-                try:
-                    os.chmod(token_path, 0o600)
-                except OSError:
-                    pass
+                restrict_file(token_path)
             from pocketdesk.agent_ipc import AgentIPCServer
 
             self._agent_ipc = AgentIPCServer(

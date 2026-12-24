@@ -126,7 +126,10 @@ mode:
   resumes automatically after reconnect only if it was active; a manual stop
   stays stopped.
 - Pinch zooms locally; **fit screen** resets the zoom. Stop sharing when
-  finished. Secure/UAC desktops cannot be captured or clicked by design.
+  finished. Secure/UAC desktop, lock screen and sign-in support is implemented
+  through the service/agent path; the Windows service launches the LocalSystem
+  agent in the active session. Real Windows verification is still open. Without
+  that access those states return `not_available`.
 
 ### Media and presentations
 
@@ -205,10 +208,13 @@ five attempts failed, wait five minutes for the IP lockout to clear.
 
 ### Screen view is black or slow
 
-Windows secure desktops (UAC prompts, the login screen, some full-screen
-protected video) cannot be captured. Capture cost is mostly JPEG encoding; on
-a slow PC lower the requested `fps`, `quality` or `scale` (quality presets are
-planned M8 work). On multi-monitor PCs, select the correct monitor.
+Windows secure desktops (UAC prompts, the lock screen, the sign-in screen, some
+full-screen protected video) are a required product feature. Support is
+implemented through the service/agent path; the installed service launches the
+agent as LocalSystem in the active session. Otherwise those states show
+`not_available`. Real Windows verification is still open. Capture cost is mostly JPEG encoding; on a slow PC lower
+the requested `fps`, `quality` or `scale` (quality presets are planned M8
+work). On multi-monitor PCs, select the correct monitor.
 
 ### Keyboard or mouse does nothing
 
@@ -270,8 +276,11 @@ changed port.
 - The EXE and installer are unsigned until a Windows code-signing certificate
   is purchased.
 - Internet relay is experimental and has no approved public hosted deployment.
-- Secure/UAC desktops, the lock screen and elevated windows cannot be captured
-  or controlled by a normal-user agent.
+- Secure/UAC desktop, lock screen, sign-in and elevated-window support is a
+  required feature. The state model, policy, desktop-switch path, automatic
+  LocalSystem agent launch and ACL-restricted named-pipe IPC are implemented and
+  unit-tested on Linux; real Windows 10/11 verification is still open. Windows
+  security is not weakened to provide it.
 - Uploaded files are not virus-scanned and are never auto-opened.
 - No clipboard sync, audio streaming, PC-to-phone transfer, gamepad or
   resumable file transfers.

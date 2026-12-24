@@ -93,7 +93,7 @@ Windows Service  <--(named pipe, ACL, session handles)--> Interactive Agent
 | ID | Threat | Mitigation | Verification |
 |---|---|---|---|
 | T-18 | Hostile input messages cause injection or crashes | Strict pydantic validation, key allowlist, typed ranges, per-type rate limits, injection exceptions contained; no logging of typed text. | Existing protocol/rate-limit tests; fuzz parser. |
-| T-19 | Screen capture or input leaks lock screen/UAC content, or works with no active desktop | Secure-desktop and active-desktop detection reject screen/input with `not_available`; no capture or input while locked or with no signed-in desktop; no lock-screen unlock; screen indicator always shown. | Secure-desktop/no-active-desktop tests (manual on Windows for secure desktop). |
+| T-19 | Screen capture or input leaks lock screen/UAC content, or works with no active desktop | Secure-desktop, lock-screen, sign-in and UAC support is provided through the service/agent path: the agent detects `active`/`locked`/`sign_in`/`secure`/`none`, requires LocalSystem access in the active console session to open and switch to the Winlogon desktop, and reports state over authenticated IPC. Without that access, and for unattended sessions on non-active states, screen/input return `not_available`. No desktop means `not_available`. A transition releases held input and keeps an authorized session; no unlock or bypass; screen indicator always shown. | `test_secure_desktop.py`, `test_r7_unattended.py` on Linux with fakes; secure-desktop capture/input still needs real Windows 10/11 verification. |
 | T-20 | Screen stream saturates CPU/memory | Shared capture per monitor; drop frames when send buffer high; frame cap; idle detection; bounded per-session encoder queue; 30-min soak. | Perf/soak tests. |
 | T-21 | Malicious file path/filename escapes `Received/` | Existing sanitizer and resolve check; reject reserved names, control/bidi chars; no overwrite via hard-link collision logic. All `SECURITY.md` §12 cases stay. | Existing tests; add relay-path test. **Mandatory** |
 | T-22 | Disk exhaustion by many uploads | Total/per-device quota, free-disk floor, per-PC concurrency limit, `max_file_size_bytes`; full declared sizes are reserved and rejected early at `file_begin` with `too_large`. Device totals track current owned files and are reconciled after deletion. Abandoned uploads expire after `file_transfer_idle_timeout_s` (default 300 s), deleting `.part` files and releasing reservations. | `test_files.py` quota, persistence, deletion, disk-floor and idle-expiry tests. |
@@ -104,7 +104,7 @@ Windows Service  <--(named pipe, ACL, session handles)--> Interactive Agent
 
 | ID | Threat | Mitigation | Verification |
 |---|---|---|---|
-| T-25 | Local user reads agent/service secrets | Secrets in owner-ACL config dir; named pipe ACL to service/user; device private keys in Keystore/Keychain; no secrets in logs or crash reports. | Permission inspection tests; log grep. **Mandatory** |
+| T-25 | Local user reads agent/service secrets | Secrets in owner-ACL config dir; named pipe ACL limited to LocalSystem and Administrators, with first-instance creation and remote clients rejected; shared IPC token in a restricted ProgramData file; device private keys in Keystore/Keychain; no secrets in logs or crash reports. | Permission inspection tests; log grep; pipe ACL check on Windows (manual). **Mandatory** |
 | T-26 | Service/agent local IPC spoof | Pipe authenticate with session handles; service validates every request against policy; agent never accepts network connections; input/screen commands carry session id. | Local IPC fuzz/negative tests. |
 | T-27 | Agent crash leaves keys/buttons pressed | Agent releases held input on shutdown and fail-safe; service closes sessions and releases remote grants when the pipe drops. | Kill-agent test. **Mandatory** |
 | T-28 | Panic/pause bypass or loss after restart | Panic disconnects all and disables WS/pair/relay; pause state persisted or clearly surfaced; only local PC action resumes. | Existing panic tests extended to service/relay. |
@@ -115,9 +115,15 @@ Windows Service  <--(named pipe, ACL, session handles)--> Interactive Agent
 
 - A fully compromised Windows account can read the agent's memory and injected
   input. No software can prevent that; document it.
-- Elevated/UAC windows and the secure desktop cannot be controlled or
-  captured by a normal-user agent. Unattended mode does not bypass Windows
-  security boundaries.
+- Elevated/UAC windows, the Windows lock screen, sign-in screen and secure
+desktop are required product features. They are not reachable from a
+normal-user agent alone; they require the Windows service plus interactive
+agent architecture, and the agent must run as LocalSystem in the active console
+session. That secure-desktop implementation, automatic LocalSystem agent
+launch and named-pipe IPC are in the code and covered by Linux tests with
+fakes, but real Windows 10/11 verification is still open. Unattended sessions
+still require an unlocked desktop. Unattended mode never unlocks or bypasses
+Windows security boundaries.
 - The relay sees traffic patterns, byte counts and timing, even when payload
   is encrypted. Metadata protection (padding) is not planned for initial
   phases.
@@ -161,8 +167,10 @@ Add to the existing `SECURITY.md` §12 suite:
 6. Service/agent pipe: unauthenticated or wrong-session pipe client rejected;
    killing agent releases held input and closes sessions.
 7. File quotas, free-disk floor and per-PC concurrency limit.
-8. Lock-screen/secure desktop or no active desktop: screen/input return
-   `not_available`; no unlock occurs.
+8. Lock-screen/secure desktop, sign-in or no active desktop: without
+   secure-desktop access, and for unattended sessions and no active desktop,
+   screen/input return `not_available`; a transition releases held input and
+   keeps an authorized session; no unlock or bypass occurs.
 9. Logs contain no token, pairing code, typed text or file content across
    all new paths.
 10. Dependency audit passes for server and mobile lockfiles.
@@ -235,15 +243,15 @@ mandatory release gates.
 | T-16 | Relay and endpoint size, rate and session caps hold. Slow receivers are closed on send timeout. Oversize uploads are rejected early. | `test_relay_hardening.py`, `test_relay_exit.py`, `test_files.py`. |
 | T-17 (M) | Internet profiles refuse v1 `hello` and legacy tokens (**4403**). A v2 client refuses a challenge without `v = 2`/`device_key` (**4402**) and never falls back to v1 or a token. A second handshake fails. TLS 1.2+ only. | `test_v2_handshake.py`, `test_relay_security.py`, `mobile/test/relay_fallback_test.dart`, `test_relay_exit.py`. |
 | T-18 | Input messages use strict validation, a key allowlist, typed ranges and per-type rate limits. Injection errors are contained. Typed text is never logged. Deterministic mutation fuzz checks cover the message and binary parsers. | `test_protocol.py`, `test_parser_fuzz.py`, `test_rate_limit.py`, `test_security_fixes.py`, `test_input.py`. |
-| T-19 | Locked, secure-desktop or no-active-desktop states refuse screen and input with `not_available`. No unlock happens. A screen indicator is always shown. | `test_screen.py`, `test_r7_unattended.py`; secure-desktop check on Windows (manual). |
+| T-19 | Desktop state is detected and reported. Without secure-desktop access, and for unattended sessions on locked/secure/sign-in states, screen and input return `not_available`. Transitions release held input and keep the session. No unlock happens. A screen indicator is always shown. | `test_secure_desktop.py`, `test_screen.py`, `test_r7_unattended.py`; real Windows secure-desktop check (manual). |
 | T-20 | Capture is shared per monitor, frames drop under backpressure, input and encoder queues are bounded, and the 30-minute stream soak is clean. | `test_soak.py`, `test_screen.py`, `test_idle.py`, `test_cursor.py`, `docs/PERF.md`. |
 | T-21 (M) | Path and filename sanitizer rejects traversal, reserved names and control/bidi characters. No overwrite through hard-link collision handling. | `test_files.py`, `test_security_fixes.py`. |
 | T-22 | Per-device and total quotas, free-disk floor, per-PC concurrency and full-size reservation work. Abandoned transfers expire and release space. | `test_files.py`, `test_relay_hardening.py`. |
 | T-23 | Extension blocklist is present. Files are never auto-opened. The docs say no antivirus is included. | `test_files.py`; `docs/USER_GUIDE.md` (manual check). |
 | T-24 | Partial files are deleted on disconnect, cancel or checksum mismatch. Journal cleanup works on start. | `test_files.py`, `test_ws.py`. |
 | T-25 (M) | Secrets live in the owner-ACL config dir and in Android Keystore. No secrets in logs or crash reports. | `test_security_fixes.py`, `docs/SECURITY.md`; file ACL check on Windows (manual). |
-| T-26 | The service/agent pipe authenticates with session handles. The service checks policy. The agent accepts no network connections. Commands carry a session id. | `test_service_agent.py`; Windows manual check. |
-| T-27 (M) | Agent crash or shut-down releases held input. The service closes sessions when the pipe drops. | `test_service_agent.py`; agent-kill check on Windows (manual). |
+| T-26 | Agent IPC prefers an ACL-restricted named pipe and falls back to token-protected loopback TCP. Both require the shared token and a per-connection session handle on heartbeats and commands; a second agent is rejected. The service checks policy. The agent accepts no network connections. | `test_service_agent.py`, `test_secure_desktop.py`, `test_agent_lifecycle.py`; named-pipe ACL and Windows launch check (manual). |
+| T-27 (M) | Agent crash, shut-down or service stop terminates the agent and releases held input. The service closes sessions when the IPC connection drops. | `test_service_agent.py`, `test_agent_lifecycle.py`; agent-kill check on Windows (manual). |
 | T-28 | Panic disconnects all and disables WS, pair and relay. Pause and resume need a local PC action. | `test_main.py`, `test_ws.py`, `test_tray.py`; tray/panic hotkey check on Windows (manual). |
 | T-29 | Dependency versions are pinned. `pip-audit` runs in CI. New crypto, key-storage or video dependencies have an approved ADR. See the audit exceptions in §9.1 and the Flutter package scan gap in §9.2. | `.github/workflows/ci.yml`, `server/pyproject.toml`, `mobile/pubspec.lock`, `docs/adr/`. |
 | T-30 | No analytics or telemetry. Relay and rendezvous keep only essential metadata with short retention. | `test_relay_security.py`; code review of `relay/`. |
@@ -280,7 +288,7 @@ The reviewer confirms or changes each row in §9.4.
 | The web client keeps its bearer token in `localStorage` and needs a manual fingerprint check. | It is a secondary LAN client only and is refused on internet profiles. | The web client gains internet support or the token storage changes. |
 | Uploaded files are not malware-scanned. The extension blocklist is only a speed bump. | Scanning needs an engine dependency and licence decision. Files are never auto-opened and the Received folder is visible. | A malware-scan dependency is approved, or files become auto-opened/executed. |
 | A stolen, unlocked phone that still holds a device key can control the PC until the device is revoked. | Unattended idle, absolute expiry and active-desktop checks limit the window, but they cannot know who holds the phone. | Phone-side app lock or re-authentication is added. |
-| UAC, the secure desktop and the lock screen cannot be captured or controlled by a normal-user agent. | Windows security boundary. Unattended mode does not bypass it. | Never, unless the process model changes with a security review. |
+| UAC, the secure desktop and the lock screen require the service/agent secure-desktop architecture and LocalSystem agent access in the active console session. | Windows security boundary. The state model, policy, input-desktop switch, automatic LocalSystem launch and ACL-restricted named-pipe IPC are implemented and tested with fakes; real Windows verification is still open. Unattended mode does not bypass it. | The secure-desktop path passes real Windows 10/11 tests and the installed service launches the agent with the required token. |
 | `pip-audit` ignores `CVE-2026-137940` (Pillow 13.0.0 `ImageMath`). | Pillow 13.0.0 is the latest release with no fix yet, and PocketDesk does not call `PIL.ImageMath`. | A fixed Pillow release is on PyPI, or PocketDesk starts to use `ImageMath`. Remove the ignore then. |
 | Relay host identity, two-network routing and the swap rejection are proven only on one host (in-process or non-loopback socket), not on the public internet. | It needs a hosted relay and a real phone. This is an open R11 manual gate. | The hosted relay two-network check runs, or the owner waives it in writing. |
 | The local soak is 30 minutes of stream and input. The 8-hour unattended soak with idle expiry and reconnect cycles is not run. | It needs a long unattended run on real hardware. This is an open R11 manual gate. | The 8-hour soak runs and is recorded in `docs/PERF.md`. |

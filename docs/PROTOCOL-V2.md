@@ -220,12 +220,18 @@ Relay -> both : PAIRED (binary frames only)
   input messages are rejected with `error: controller_busy`.
 - On v2, at most one session per PC has `controller: true`. A client can ask
   for control; the PC grants it if free or after policy approval.
-- Desktop capabilities require an active, unlocked interactive Windows user
-  session. On the lock screen, a UAC secure desktop, or when no user is signed
-  in, the server advertises no `screen`, `mouse`, `keyboard`, `media` or
-  `system` capability and rejects those requests with `error: not_available`.
-  The session may stay connected for status and other permitted features.
-  Unattended mode never unlocks or controls the lock screen.
+- Desktop capabilities follow the desktop state reported by the interactive
+  agent. The unlocked `Default` desktop always allows screen and input. The
+  lock screen, UAC secure desktop and sign-in screen are available to attended
+  sessions only when the agent has secure-desktop access (LocalSystem in the
+  active console session) and reports it; otherwise they return
+  `error: not_available`. Unattended sessions require an unlocked desktop and
+  get `error: not_available` on lock, secure and sign-in states. A desktop
+  transition releases held input and keeps an authorized session connected.
+  No active desktop always reports `error: not_available`. The session may stay
+  connected for status and other permitted features. Unattended mode never
+  unlocks or bypasses Windows security. Real Windows 10/11 verification is
+  still open.
 - `expires_at` is the absolute session end. Unattended sessions default to 7
   days and must have a non-zero value; attended LAN v2 sessions may use `0` for
   no absolute limit when PC policy allows it. `idle_timeout_s` closes an
@@ -499,7 +505,10 @@ All v1 feature messages keep their v1 shape and rules unless listed here.
   (if added later) will carry media on its own track; this section covers the
   WebSocket-based path.
 - Screen capture and screen control fail with `error: not_available` while no
-  active unlocked Windows desktop exists (see §4.1).
+  active Windows desktop exists, and for lock, secure and sign-in states when
+  the agent lacks secure-desktop access or the session is unattended (see
+  §4.1). The streamer re-emits `screen_info` when a desktop transition changes
+  the geometry.
 
 ### 6.2 File transfer
 
@@ -529,8 +538,9 @@ All v1 feature messages keep their v1 shape and rules unless listed here.
 - Unchanged message shapes and validation.
 - For v2 sessions the server checks the session permission and controller role
   before dispatch (§4).
-- Input requires an active unlocked Windows desktop; otherwise
-  `error: not_available`.
+- Input requires an active Windows desktop. Lock, secure and sign-in states
+  need secure-desktop access for attended sessions; otherwise, and for all
+  unattended sessions, they return `error: not_available` (see §4.1).
 - `system` still requires both the `input.system` permission and the server
   `system` capability.
 

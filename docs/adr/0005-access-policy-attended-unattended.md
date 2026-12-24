@@ -26,12 +26,17 @@ is requested for the new phase but is the riskiest mode.
   approval (one-time code on the PC, tray accept later). LAN v1 trusted
   devices keep the current reconnect behaviour. A LAN v2 `trusted_attended`
   device starts active without a new approval.
-- Screen and input require an active, unlocked interactive Windows user
-  session. With no active desktop, or on the lock screen/UAC secure desktop,
-  the service advertises no desktop capability and rejects screen/input
-  requests with `not_available`. The session may stay connected for status and
-  other permitted features. Unattended mode never unlocks or controls the
-  lock screen.
+- Screen and input require an active Windows desktop. Lock screen, UAC secure
+  desktop and sign-in support is implemented through the service/agent path:
+  attended sessions may use those states only when the agent has
+  secure-desktop access (LocalSystem in the active console session), and
+  unattended sessions still require an unlocked desktop and get `not_available`
+  on lock, secure and sign-in states. A lock/secure transition releases held
+  input and keeps an authorized session connected; it never unlocks or
+  bypasses Windows authentication. With no active (logged-in) desktop, the
+  service advertises no desktop capability and rejects screen/input requests
+  with `not_available`. The session may stay connected for status and other
+  permitted features. Real Windows verification is still open.
 - `trusted_unattended` sessions have both an absolute expiry (initial default
   7 days) and an inactivity timeout (initial default 900 s). Both are
   configurable on the PC and cannot be disabled for unattended sessions.

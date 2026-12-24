@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pocketdesk.desktop import DesktopKind
+
 from .ws_server_common import *
 from .ws_server_common import (
     _IDLE_ACTIVITY,
@@ -73,11 +75,25 @@ class WebSocketServerDispatch(WebSocketServerProtocol):
         if isinstance(message, ControlRequest):
             await self._control_request(session)
             return
-        if not self._desktop_available and self._is_desktop_message(message):
-            await session.ws.send_str(
-                encode_message(error("not_available", "no active desktop"))
-            )
-            return
+        if self._is_desktop_message(message):
+            if not self._desktop_available:
+                await session.ws.send_str(
+                    encode_message(error("not_available", "no active desktop"))
+                )
+                return
+            if (
+                session.unattended
+                and self._desktop_state.kind is not DesktopKind.ACTIVE
+            ):
+                await session.ws.send_str(
+                    encode_message(
+                        error(
+                            "not_available",
+                            "unattended session requires an unlocked desktop",
+                        )
+                    )
+                )
+                return
         # Enforce per-device permissions before any feature handling.
         required = self._required_permission(message, bool(session.session_id))
         if required is not None:

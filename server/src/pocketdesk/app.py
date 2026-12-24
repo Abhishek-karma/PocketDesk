@@ -127,9 +127,23 @@ class PocketDeskServer(PocketDeskServerRuntime):
         self._qr_image: Path | None = None
         self._qr_cleanup: threading.Timer | None = None
 
-        from pocketdesk.desktop import active_desktop_available
+        from pocketdesk.desktop import (
+            DesktopKind,
+            DesktopState,
+            desktop_capabilities_available,
+            detect_desktop_state,
+        )
+        from pocketdesk.secure_desktop import has_secure_desktop_access
 
-        desktop_available = (not self.service_mode) and active_desktop_available()
+        if self.service_mode:
+            self.desktop_state = DesktopState(DesktopKind.NONE, "")
+            self.secure_desktop_supported = False
+        else:
+            self.desktop_state = detect_desktop_state()
+            self.secure_desktop_supported = has_secure_desktop_access()
+        desktop_available = desktop_capabilities_available(
+            self.desktop_state, self.secure_desktop_supported
+        )
         caps: list[str] = []
         if desktop_available:
             caps.extend(BASE_CAPS)
@@ -158,7 +172,9 @@ class PocketDeskServer(PocketDeskServerRuntime):
             hello_timeout=hello_timeout,
             idle_timeout=idle_timeout,
             single_controller=settings.single_controller,
-            desktop_available=not self.service_mode,
+            desktop_available=desktop_available,
+            desktop_state=self.desktop_state,
+            secure_desktop_supported=self.secure_desktop_supported,
             server_identity=self.server_identity,
             pairing=self.pairing,
             relay_route_id=lambda: (

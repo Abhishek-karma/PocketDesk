@@ -43,6 +43,7 @@ Design inputs: `docs/AUDIT.md`, `docs/ARCHITECTURE-REMOTE.md`,
 - [x] Installer: optional service install/uninstall with admin; portable single-process mode remains.
 - [x] Kill-agent test: service closes sessions and releases remote grants; held input released.
 **Exit:** unattended PC starts service before login; agent works after login; current LAN flow passes with portable mode and service mode.
+**Secure-desktop note (2026-12-24):** desktop state detection (`active`, `locked`, `sign_in`, `secure`, `none`), LocalSystem secure-desktop access check, input-desktop attach for capture/input, authenticated agent state reporting (token plus session handle), service policy/cap updates with held-input release and live session retention, and screen-info re-emission on geometry change are implemented and covered by `server/tests/test_secure_desktop.py` (Linux, fakes). The Windows service wrapper launches and supervises the LocalSystem agent in the active console session, the installer configures the LocalSystem service and ProgramData ACL, and agent IPC uses an ACL-restricted named pipe with token-protected loopback TCP as the fallback; these are covered by `server/tests/test_agent_lifecycle.py` with fakes. Still open: real Windows 10/11 verification of the service install, automatic launch, pipe ACL and lock/sign-in/UAC capture and input.
 
 ## Milestone R5 — Device keys and v2 handshake
 - [x] Phone generates device key pair at pairing; private key in secure storage/Keystore; public key sent in `pair_request`.
@@ -102,11 +103,14 @@ Relay/TLS is the only internet path for v2.0. Direct connection is optional and 
 **Exit:** decision recorded with data; no LAN regression; human approval for any new dependency.
 
 ## Later / backlog
-Clipboard sync (security review first) · PC → phone transfer · audio streaming ·
-macOS/Linux agent · multi-user PC accounts · cloud account sync (only if the
-PC-local trust store is not enough) · WebP frame type (only if measured useful)
-· password/PIN protected unattended override · better metadata protection for
-relay.
+Clipboard sync (security review first, M9) · PC → phone transfer (M10) · audio
+streaming · cloud account sync (only if the PC-local trust store is not
+enough) · WebP frame type (only if measured useful) · password/PIN protected
+unattended override · better metadata protection for relay. macOS/Linux agent,
+multi-user PC accounts, localization, automatic connection-quality presets,
+remote printing, session recording/replay, multi-PC management in Flutter and
+biometric app lock are frozen out of the active roadmap; existing working code
+is preserved.
 
 ## Decisions
 

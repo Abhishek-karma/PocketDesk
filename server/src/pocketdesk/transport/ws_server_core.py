@@ -5,6 +5,11 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING, Any, Protocol
 
+from pocketdesk.desktop import (
+    DesktopKind,
+    DesktopState,
+    desktop_capabilities_available,
+)
 from pocketdesk.transport.session import SessionRegistry
 
 if TYPE_CHECKING:
@@ -38,6 +43,8 @@ class WebSocketServerProtocol(Protocol):
     _used_nonces: Any
     _recent_drops: Any
     _desktop_available: Any
+    _desktop_state: DesktopState
+    _secure_supported: bool
     server_identity: Any
     pairing: Any
     relay_route_id: Any
@@ -83,6 +90,8 @@ class WebSocketServerProtocol(Protocol):
     _set_presenting: Any
     _set_streaming: Any
     broadcast_caps: Any
+    set_desktop_state: Any
+    release_input_all: Any
 
 
 class WebSocketServerCore(WebSocketServerProtocol):
@@ -99,6 +108,8 @@ class WebSocketServerCore(WebSocketServerProtocol):
         idle_timeout: float = 15.0,
         single_controller: bool = False,
         desktop_available: bool | None = None,
+        desktop_state: DesktopState | None = None,
+        secure_desktop_supported: bool = False,
         server_identity: ServerIdentity | None = None,
         pairing: PairingManager | None = None,
         relay_route_id: Callable[[], str] | None = None,
@@ -117,8 +128,24 @@ class WebSocketServerCore(WebSocketServerProtocol):
         self._single_controller = bool(single_controller)
         self._used_nonces: set[str] = set()
         self._recent_drops: dict[str, float] = {}
+        if desktop_state is None:
+            if desktop_available is None:
+                available = active_desktop_available()
+                desktop_state = DesktopState(
+                    DesktopKind.ACTIVE if available else DesktopKind.NONE,
+                    "Default" if available else "",
+                )
+            else:
+                desktop_state = DesktopState(
+                    DesktopKind.ACTIVE if desktop_available else DesktopKind.NONE,
+                    "Default" if desktop_available else "",
+                )
+        self._desktop_state = desktop_state
+        self._secure_supported = bool(secure_desktop_supported)
         if desktop_available is None:
-            self._desktop_available = active_desktop_available()
+            self._desktop_available = desktop_capabilities_available(
+                self._desktop_state, self._secure_supported
+            )
         else:
             self._desktop_available = bool(desktop_available)
         self.server_identity = server_identity
@@ -171,32 +198,6 @@ class WebSocketServerCore(WebSocketServerProtocol):
 
     @property
     def desktop_available(self) -> bool:
-        return self._desktop_available
-
-    async def refresh_desktop(self) -> bool:
-        """Recompute desktop availability and broadcast caps if it changed."""
-        available = active_desktop_available()
-        if available == self._desktop_available:
-            return self._desktop_available
-        self._desktop_available = available
-        new_caps: list[str] = []
-        if available:
-            new_caps.extend(["mouse", "keyboard", "media"])
-            if self.screen_source is not None:
-                new_caps.append("screen")
-            if self.settings.allow_system_actions:
-                new_caps.append("system")
-        new_caps.append("files")
-        seen: set[str] = set()
-        deduped: list[str] = []
-        for cap in new_caps:
-            if cap not in seen:
-                seen.add(cap)
-                deduped.append(cap)
-        new_caps = deduped
-        if new_caps != self._capabilities:
-            self._capabilities = new_caps
-            await self.broadcast_caps()
         return self._desktop_available
 
     def attach_loop(self, loop: asyncio.AbstractEventLoop) -> None:

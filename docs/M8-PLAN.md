@@ -166,8 +166,13 @@ Windows cursor in `screen/capture.py`:
 - `GetCursorInfo` + `GetIconInfo` + `DrawIconEx` via `ctypes` into the BGRA
   buffer before resize (handle alpha and hotspot).
 - Fallback to a small high-contrast ring if icon compositing fails.
-- Server config `screen_capture_cursor` (default on). Never capture cursor on
-  the secure desktop / lock screen; report `not_available` instead.
+- Server config `screen_capture_cursor` (default on). Secure desktop, lock
+  screen, sign-in and UAC support is a required product feature implemented
+  through the service/agent architecture; it requires LocalSystem agent access
+  in the active session, which the Windows service launches automatically;
+  otherwise, and for unattended sessions, those states return `not_available`.
+  Real Windows verification is still open. Never capture or control them in a
+  way that weakens Windows security.
 
 ### Idle-frame skip
 

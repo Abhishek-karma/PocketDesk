@@ -89,4 +89,7 @@ Plan and design notes: [`M8-PLAN.md`](M8-PLAN.md). Protocol changes are additive
 **Stretch (not required for Done when):** three-finger tap = middle click and three-finger swipe = Task View/Show desktop · picture-in-picture screen preview on the touchpad · WebP frame type `0x03` with JPEG fallback · text clipboard sync (candidate M9).
 
 ## Backlog (post v1)
-macOS and Linux (X11) support · clipboard sync · PC→phone file transfer · audio streaming · WebRTC/H.264 video · monitor-spanning UI · relay server for remote use · biometric lock in app
+Clipboard sync (M9 candidate) · PC→phone file transfer (M10 candidate) · audio
+streaming · WebRTC/H.264 video (R9) · monitor-spanning UI · relay server for
+remote use (R6). macOS, Linux, biometric app lock and localization are not in
+the active roadmap (frozen scope); existing working code is preserved.

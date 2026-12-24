@@ -16,6 +16,10 @@ from pocketdesk.screen.cursor import (
     enable_dpi_awareness,
     is_secure_desktop,
 )
+from pocketdesk.secure_desktop import (
+    ensure_desktop_access,
+    has_secure_desktop_access,
+)
 
 LOGGER = logging.getLogger("pocketdesk.screen.capture")
 
@@ -104,7 +108,21 @@ class MssScreen:
         if monitor < 1 or monitor >= len(monitors):
             raise MonitorError("monitor out of range")
         if platform.system() == "Windows" and is_secure_desktop():
-            raise SecureDesktopError("screen is locked or on a secure desktop")
+            if not has_secure_desktop_access():
+                raise SecureDesktopError("screen is locked or on a secure desktop")
+            with ensure_desktop_access() as allowed:
+                if not allowed:
+                    raise SecureDesktopError("screen is locked or on a secure desktop")
+                return self._grab_monitor(handle, monitors, monitor, with_cursor)
+        return self._grab_monitor(handle, monitors, monitor, with_cursor)
+
+    def _grab_monitor(
+        self,
+        handle: object,
+        monitors: list[dict[str, int]],
+        monitor: int,
+        with_cursor: bool,
+    ) -> RawCapture:
         info = monitors[monitor]
         left = int(info["left"])
         top = int(info["top"])

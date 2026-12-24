@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 from pocketdesk import __version__
+from pocketdesk.agent_main import run_agent
 from pocketdesk.app import PocketDeskServer
 from pocketdesk.config import Settings, load_settings, setup_logging
 from pocketdesk.input.hotkeys import PynputHotkeyListener
@@ -18,171 +19,10 @@ from pocketdesk.ui.tray import Tray, TrayActions
 LOGGER = logging.getLogger("pocketdesk")
 
 
-async def _run_agent(host: str, port: int, token: str | None = None) -> None:
-    import base64
-    import json
-    import uuid
-
-    from pocketdesk.input.base import Injectors
-    from pocketdesk.input.factory import build_injectors
-    from pocketdesk.screen.capture import ScreenError, build_screen_source
-
-    try:
-        injectors = build_injectors()
-    except Exception:  # noqa: BLE001
-        injectors = Injectors()
-    screen_source = build_screen_source()
-    captures: dict[str, Any] = {}
-
-    from typing import Any
-
-    def dispatch(method: str, args: dict[str, Any]) -> object:
-        if method == "mouse.move":
-            injectors.mouse.move(int(args["dx"]), int(args["dy"]))
-            return None
-        if method == "mouse.click":
-            injectors.mouse.click(str(args["button"]), int(args.get("count", 1)))
-            return None
-        if method == "mouse.down":
-            injectors.mouse.down(str(args["button"]))
-            return None
-        if method == "mouse.up":
-            injectors.mouse.up(str(args["button"]))
-            return None
-        if method == "mouse.scroll":
-            injectors.mouse.scroll(int(args["dx"]), int(args["dy"]))
-            return None
-        if method == "mouse.zoom":
-            injectors.mouse.zoom(int(args["steps"]))
-            return None
-        if method == "mouse.tap_abs":
-            injectors.mouse.tap_abs(
-                float(args["x"]),
-                float(args["y"]),
-                str(args["button"]),
-                args.get("rect"),
-            )
-            return None
-        if method == "mouse.pointer_abs":
-            injectors.mouse.pointer_abs(
-                str(args["action"]),
-                float(args["x"]),
-                float(args["y"]),
-                str(args["button"]),
-                args["rect"],
-            )
-            return None
-        if method == "keyboard.type_text":
-            injectors.keyboard.type_text(str(args["text"]))
-            return None
-        if method == "keyboard.key":
-            injectors.keyboard.key(str(args["name"]), str(args["action"]))
-            return None
-        if method == "keyboard.hotkey":
-            injectors.keyboard.hotkey(list(args["keys"]))
-            return None
-        if method == "media.media":
-            injectors.media.media(str(args["action"]))
-            return None
-        if method == "media.present":
-            injectors.media.present(str(args["action"]))
-            return None
-        if method == "media.system":
-            injectors.media.system(str(args["action"]))
-            return None
-        if method == "screen.grab":
-            if screen_source is None:
-                raise ScreenError("screen capture is unavailable")
-            assert screen_source is not None
-            raw = screen_source.grab(
-                int(args["monitor"]), bool(args.get("with_cursor", True))
-            )
-            handle = str(uuid.uuid4())
-            captures[handle] = raw
-            return {
-                "handle": handle,
-                "width": raw.width,
-                "height": raw.height,
-                "left": raw.left,
-                "top": raw.top,
-                "monitor_width": raw.monitor_width,
-                "monitor_height": raw.monitor_height,
-                "desktop_width": raw.desktop_width,
-                "desktop_height": raw.desktop_height,
-                "monitors": raw.monitors,
-                "cursor": list(raw.cursor) if raw.cursor is not None else None,
-            }
-        if method == "screen.encode":
-            raw = captures.pop(str(args["handle"]), None)
-            if raw is None or screen_source is None:
-                raise ScreenError("screen capture is unavailable")
-            assert screen_source is not None
-            frame = screen_source.encode(
-                raw, float(args["scale"]), int(args["quality"])
-            )
-            return {
-                "jpeg": base64.b64encode(frame.jpeg).decode("ascii"),
-                "width": frame.width,
-                "height": frame.height,
-                "left": frame.left,
-                "top": frame.top,
-                "monitor_width": frame.monitor_width,
-                "monitor_height": frame.monitor_height,
-                "desktop_width": frame.desktop_width,
-                "desktop_height": frame.desktop_height,
-                "monitors": frame.monitors,
-            }
-        raise ValueError(f"unknown method: {method}")
-
-    reader, writer = await asyncio.open_connection(host, port)
-    import json as _json
-
-    hello = {"t": "hello"}
-    if token is not None:
-        hello["token"] = token
-    writer.write((_json.dumps(hello) + "\n").encode("utf-8"))
-    await writer.drain()
-
-    async def send_heartbeat() -> None:
-        while True:
-            await asyncio.sleep(2.0)
-            writer.write(b'{"t":"heartbeat"}\n')
-            await writer.drain()
-
-    async def handle_requests() -> None:
-        while True:
-            line = await reader.readline()
-            if not line:
-                break
-            try:
-                message = json.loads(line.decode("utf-8"))
-            except (json.JSONDecodeError, UnicodeDecodeError):
-                continue
-            if message.get("t") != "request":
-                continue
-            request_id = message.get("id")
-            method = str(message.get("method"))
-            args = message.get("args") or {}
-            try:
-                result = await asyncio.to_thread(dispatch, method, args)
-                response = {"t": "response", "id": request_id, "result": result}
-            except Exception as exc:  # noqa: BLE001
-                response = {"t": "response", "id": request_id, "error": str(exc)}
-            writer.write((json.dumps(response) + "\n").encode("utf-8"))
-            await writer.drain()
-
-    try:
-        await asyncio.gather(handle_requests(), send_heartbeat())
-    finally:
-        writer.close()
-        with contextlib.suppress(Exception):
-            await writer.wait_closed()
-
-
 async def _monitor_desktop(server: PocketDeskServer) -> None:
     while True:
         if not getattr(server, "service_mode", False):
-            await server.ws_server.refresh_desktop()
+            await server.refresh_desktop_state()
         await asyncio.sleep(2.0)
 
 
@@ -346,7 +186,7 @@ def main() -> None:
                     token = token_path.read_text(encoding="utf-8").strip()
             except OSError:
                 token = None
-            asyncio.run(_run_agent(args.service_host, args.service_port, token))
+            asyncio.run(run_agent(args.service_host, args.service_port, token))
         elif args.service:
             asyncio.run(
                 run(
@@ -376,6 +216,10 @@ def main() -> None:
         LOGGER.info("PocketDesk stopped")
     except Exception as exc:
         LOGGER.exception("PocketDesk failed to start")
+        if args.agent:
+            # The service supervises and restarts the agent; do not show a
+            # dialog on the user's desktop for a failed handshake.
+            raise SystemExit(1) from exc
         detail = f"{type(exc).__name__}: {exc}"
         if log_file is not None:
             detail += f"\n\nDetails: {log_file}"

@@ -150,7 +150,22 @@ mDNS advertises `_pocketdesk._tcp` with TXT `name=<server name>`, `v=1`, `port=<
 Client settings (Flutter): `sensitivity` 1.0 (0.5–3), `scroll_speed` 1.0, `natural_scrolling` true, `haptics` true, `theme` system. Screen `fps`/`quality`/`scale` are sent per `screen_start` (currently 15/60/0.5; M8 presets are pending). These are applied client-side before sending; the server does no scaling.
 
 ## Platform notes
-Windows is the only v1 target; the macOS/Linux notes below are specified now for the post-v1 backlog, not v1 acceptance.
+Windows is the only v1 target. macOS and Linux server support is frozen out of
+the active roadmap; existing notes below are retained for reference and code is
+preserved.
+
+Windows secure desktop, lock screen, sign-in screen and UAC prompt support is a
+required product feature. The service/agent path detects the desktop state
+(`desktop.py`), checks LocalSystem access in the active console session and
+switches capture/input worker threads to the active input desktop
+(`secure_desktop.py`), reports state over authenticated agent IPC, and keeps
+an authorized session connected while releasing held input across a
+transition. The Windows service wrapper launches the agent as LocalSystem in
+the active console session and restarts it when it exits or the session
+changes. IPC uses an ACL-restricted named pipe, with token-protected loopback
+TCP as the fallback. Unattended sessions still require an unlocked desktop.
+Real Windows 10/11 verification is still open, and Windows security is not
+weakened or bypassed to provide it.
 
 - **Windows:** Unicode text via `SendInput(KEYEVENTF_UNICODE)`.
 - **macOS:** requires Accessibility + Screen Recording permissions; detect and guide the user. Unicode via clipboard paste fallback. `cmd` maps to ⌘, `win` is ignored.

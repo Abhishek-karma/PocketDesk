@@ -134,9 +134,30 @@ limits; ping heartbeat does not extend idle (**4000**) or absolute expiry
 (**4401**); `screen_ack`-only passive viewer closes after idle; accepted input
 resets idle but the absolute limit still closes; no active desktop refuses
 input and screen with `not_available` while status traffic works; turning
-unattended off closes a live session **4401** within 2 s. It does not cover
-the Windows lock screen or secure desktop on real hardware; that stays a
-manual check.
+unattended off closes a live session **4401** within 2 s.
+
+`server/tests/test_secure_desktop.py` covers the secure-desktop path on Linux
+with fakes: desktop-state name mapping (`Default`, `Winlogon` signed in/sign-in,
+`consent.exe` UAC, other, none), capability gating, locked state with and without
+secure access, attended versus unattended policy on locked states, held-input
+release and session retention across a transition, agent heartbeat state
+updates, IPC session-handle rejection, secure capture requiring access, and
+`screen_info` re-emission when geometry changes. It does not prove real Windows
+secure-desktop capture or input; real Windows verifies that, the named-pipe
+ACL and the installed service's LocalSystem launch.
+
+`server/tests/test_agent_lifecycle.py` covers the agent transport and
+lifecycle on Linux with fakes: the pipe DACL SDDL (LocalSystem and
+Administrators only), Windows-only pipe listener guard, preference for the
+named pipe and fallback to token-protected loopback TCP when pipe start fails,
+owner-only IPC token file, the agent handshake (hello, ack, session handle,
+heartbeat desktop update, request/response, wrong-token rejection, second-agent
+rejection and reconnect after disconnect), command building, and the
+LocalSystem supervisor (launch in the active session, wait when no session,
+retry a failed launch, restart on exit, restart on session change and stop the
+agent on shutdown). The supervisor tests are in `server/tests/test_agent_supervisor.py`. The actual
+Windows pipe calls and `CreateProcessAsUserW` launch still need a real Windows
+check.
 
 ## R7 PC UI, audit, revoke and Flutter flow tests
 

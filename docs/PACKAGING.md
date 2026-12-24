@@ -208,6 +208,22 @@ Portable EXE users get the standard Windows Firewall prompt on first bind; the
 README explains allowing it on **Private** networks only and what to do if the
 prompt was dismissed.
 
+## Service install (optional)
+
+`packaging/install_service.ps1` (elevated PowerShell) installs the background
+service, sets the account to `LocalSystem` and startup to automatic, and enables
+service recovery restarts. It creates `%ProgramData%\PocketDesk` with an ACL
+that allows only `LocalSystem` and `Administrators`, then installs and starts the
+service. The service wrapper launches `PocketDesk.exe --agent` (or the Python
+module in a source install) as `LocalSystem` in the active console session and
+restarts it when it exits or the session changes. Stopping the service stops the
+agent. Agent IPC uses the pipe `\\.\pipe\PocketDeskAgent` with a DACL for
+`LocalSystem` and `Administrators`, first-instance creation, and remote clients
+rejected; loopback TCP with the shared token file is the fallback if the pipe
+cannot start. `packaging/uninstall_service.ps1` stops and deletes the service
+and removes the IPC token file. These scripts still need a real Windows
+verification run.
+
 ## Verification (clean-machine acceptance)
 
 Build machine:
@@ -262,8 +278,11 @@ ticking the Milestone 7 checkbox.
 - Windows binaries are unsigned and trigger SmartScreen; one-file extraction
   can trigger heuristic antivirus flags. Signing and an onedir variant are
   future work. An automated CI build is not a clean-machine install check.
-- Screen capture cannot see elevated/UAC secure desktops; mouse/keyboard input
-  into elevated windows is likewise blocked by Windows integrity levels.
+- Secure/UAC desktop, lock screen, sign-in and elevated-window support is
+  implemented in the service/agent code, with automatic LocalSystem agent launch
+  in the service wrapper and ACL-restricted named-pipe IPC with a loopback
+  fallback. Real Windows 10/11 verification is still open. Windows integrity
+  levels still apply.
 - The firewall rule covers the default port 8765 only.
 - Upgrades preserve user data; a certificate or token reset still requires
   re-pairing, as documented in `SECURITY.md`.

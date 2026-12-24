@@ -76,6 +76,7 @@ class ScreenStreamer:
         self._task: asyncio.Task[None] | None = None
         self._active = False
         self._rect: tuple[int, int, int, int] | None = None
+        self._desktop_size: tuple[int, int] | None = None
         self._monitors: int | None = None
         self._resources_closed = False
 
@@ -209,6 +210,7 @@ class ScreenStreamer:
         )
         await self._send_info(info)
         self._rect = (frame.left, frame.top, frame.monitor_width, frame.monitor_height)
+        self._desktop_size = (frame.desktop_width, frame.desktop_height)
         self._monitors = frame.monitors
         self._on_geometry(self._rect)
         self._resend_info = False
@@ -230,6 +232,20 @@ class ScreenStreamer:
                     decision = self._idle.classify(signature, raw.cursor, self._clock())
                     force = self._force_next or self._resend_info
                     self._force_next = False
+                    changed_geometry = self._rect is not None and (
+                        (
+                            raw.left,
+                            raw.top,
+                            raw.monitor_width,
+                            raw.monitor_height,
+                        )
+                        != self._rect
+                        or (raw.desktop_width, raw.desktop_height) != self._desktop_size
+                    )
+                    if changed_geometry:
+                        # A lock/UAC/sign-in transition can change resolution.
+                        self._resend_info = True
+                        force = True
                     if decision != SKIP or force:
                         frame = await self._encode_fitting(raw)
                         if (

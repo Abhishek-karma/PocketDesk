@@ -245,7 +245,7 @@ Scope and expected behaviour: [`M8-PLAN.md`](M8-PLAN.md) and
 - [ ] Precision loupe: tap accuracy at 2× and 4× zoom; loupe does not clip at edges
 - [ ] `pointer_abs` release on lift, `screen_stop`, monitor change, background and Wi-Fi drop
 - [ ] Quality presets: Smooth / Balanced / Sharp / Custom persist and apply
-- [ ] Cursor visible in frames; cursor hidden/`not_available` on the lock screen
+- [ ] Cursor visible in frames; secure desktop, lock screen and sign-in path is implemented but needs real Windows verification
 - [ ] Idle stream: static desktop drops CPU; content change resumes without a visible freeze
 - [ ] Fullscreen, landscape lock and wake lock; all release on stop/background
 - [ ] Reconnect auto-resume only if streaming was active; manual stop stays stopped

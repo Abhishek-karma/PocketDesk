@@ -23,13 +23,14 @@ def _restrict_windows(path: Path) -> None:
     if not principal:
         LOGGER.warning("could not determine the current user to restrict %s", path.name)
         return
+    grant = f"{principal}:(OI)(CI)F" if path.is_dir() else f"{principal}:(F)"
     result = subprocess.run(
         [
             "icacls",
             str(path),
             "/inheritance:r",
             "/grant:r",
-            f"{principal}:(F)",
+            grant,
         ],
         capture_output=True,
         text=True,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import sys
 
@@ -27,6 +28,26 @@ async def run_service_mode() -> None:
     await run(settings, service_mode=True)
 
 
+async def supervise_agent(stop: asyncio.Event) -> None:
+    """Launch the LocalSystem agent in the active session and keep it alive."""
+    if sys.platform != "win32":
+        return
+    from pocketdesk.agent_launch import (
+        AgentSupervisor,
+        active_console_session_id,
+        build_agent_command,
+        launch_agent,
+    )
+
+    supervisor = AgentSupervisor(
+        command=build_agent_command(),
+        launch=launch_agent,
+        active_session=active_console_session_id,
+        stop=stop,
+    )
+    await supervisor.run()
+
+
 if _HAS_PYWIN32:  # pragma: no cover - Windows-only
 
     class PocketDeskService(win32serviceutil.ServiceFramework):  # type: ignore[misc]
@@ -44,26 +65,55 @@ if _HAS_PYWIN32:  # pragma: no cover - Windows-only
             win32event.SetEvent(self._stop_event)
 
         def SvcDoRun(self) -> None:
-            async def _runner() -> None:
-                await run_service_mode()
-
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
-            task = loop.create_task(_runner())
 
-            async def _wait_stop() -> None:
-                await loop.run_in_executor(
-                    None,
-                    win32event.WaitForSingleObject,
-                    self._stop_event,
-                    win32event.INFINITE,
-                )
-                task.cancel()
+            async def _runner() -> None:
+                stop = asyncio.Event()
+
+                async def _wait_stop() -> None:
+                    await loop.run_in_executor(
+                        None,
+                        win32event.WaitForSingleObject,
+                        self._stop_event,
+                        win32event.INFINITE,
+                    )
+                    stop.set()
+
+                service_task = asyncio.create_task(run_service_mode())
+                agent_task = asyncio.create_task(supervise_agent(stop))
+                wait_task = asyncio.create_task(_wait_stop())
+                try:
+                    _done, pending = await asyncio.wait(
+                        {service_task, wait_task},
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                    stop.set()
+                    for task in pending:
+                        task.cancel()
+                    results = await asyncio.gather(
+                        service_task, agent_task, wait_task, return_exceptions=True
+                    )
+                    for result in results:
+                        if isinstance(result, Exception) and not isinstance(
+                            result, asyncio.CancelledError
+                        ):
+                            LOGGER.error("service task failed: %s", result)
+                except Exception:
+                    stop.set()
+                    for task in (service_task, agent_task, wait_task):
+                        task.cancel()
+                    with contextlib.suppress(Exception):
+                        await asyncio.gather(
+                            service_task,
+                            agent_task,
+                            wait_task,
+                            return_exceptions=True,
+                        )
+                    raise
 
             try:
-                loop.run_until_complete(
-                    asyncio.gather(task, _wait_stop(), return_exceptions=True)
-                )
+                loop.run_until_complete(_runner())
             except Exception:
                 LOGGER.exception("PocketDesk service failed")
             finally:

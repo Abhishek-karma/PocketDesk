@@ -19,7 +19,9 @@ Both experiences run over a **LAN path** (works today) and an **internet path**
 (pre-trusted device) access.
 
 Out of scope: desktop client, gamepad, audio streaming, multi-user PC accounts,
-lock-screen bypass, remote BIOS/UAC control.
+remote BIOS control. Lock-screen, sign-in, UAC and secure desktop interaction is
+in scope as a required feature and is implemented through the service/agent
+architecture without weakening Windows security or bypassing authentication.
 
 ## 2. Target component model
 
@@ -62,17 +64,40 @@ user session. Therefore:
   sessions, rendezvous/relay links, and audit. It never captures or injects.
 - **Interactive agent** owns screen capture, encoding, input injection, tray
   and approval UI. It talks to the service over a local named pipe. The pipe is
-  ACL-restricted to the current user and service; messages are authenticated
-  (service-issued session handles) and never contain long-lived tokens.
+  ACL-restricted to LocalSystem and Administrators (`FILE_FLAG_FIRST_PIPE_INSTANCE`,
+  remote clients rejected); messages also require the shared IPC token and
+  service-issued session handles. Device tokens never cross the pipe. Loopback
+  TCP with the same token is the fallback when the pipe is unavailable.
 - **LAN v1 compatibility:** the existing single process remains as a supported
   mode ("portable / development") until the split passes its own acceptance
   tests. The split must not change v1 wire behaviour.
 
-If no user is logged in, or the desktop is on the lock screen/UAC secure
-desktop, the PC can accept a connection and report "no active desktop". The
-service omits `screen`, `mouse`, `keyboard`, `media` and `system` capabilities
-and rejects those requests with `not_available`; other permitted features stay
-subject to policy. It never unlocks or controls the lock screen.
+If no user is logged in, the PC can accept a connection and report "no active
+desktop". The service omits `screen`, `mouse`, `keyboard`, `media` and
+`system` capabilities and rejects those requests with `not_available`; other
+permitted features stay subject to policy. It never unlocks the lock screen.
+
+Secure desktop, lock-screen, sign-in and UAC support is a required product
+feature, not an excluded one. It is implemented in the service/agent path:
+
+| Desktop state | Detection | Capture and input mechanism | Policy |
+|---|---|---|---|
+| `active` | Input desktop is `Default` and the agent is in the active console session | Agent calls `mss`/`SendInput`/`pynput` on the user desktop | Screen/input allowed for attended and unattended sessions |
+| `locked` | Input desktop is `Winlogon` and a user name exists for the session | Agent must be LocalSystem in the active session; each call opens the input desktop and calls `SetThreadDesktop` on the worker thread, then restores the previous desktop | Allowed for attended sessions with secure-desktop access; unattended sessions get `not_available`; held input is released and the session stays connected |
+| `sign_in` | Input desktop is `Winlogon` and the session has no user name | Same secure-desktop transition as `locked` | Same as `locked`; Windows sign-in is never bypassed |
+| `secure` | Input desktop is `Winlogon` while `consent.exe` runs, or any other non-`Default` desktop | Same secure-desktop transition as `locked` | Same as `locked`; UAC is never auto-approved or weakened |
+| `none` | No active console session, agent in another session, or the input desktop cannot be opened | No capture or input | Desktop capabilities omitted and requests return `not_available` |
+
+The agent reports its state and `secure_desktop` capability over the local IPC
+handshake and heartbeat. The service updates caps and keeps the session alive
+across lock/secure transitions. Local IPC uses an ACL-restricted named pipe on
+Windows, with loopback TCP plus the shared token file as the fallback; both use
+a per-connection session handle. The service wrapper launches the agent as
+LocalSystem in the active console session (`TokenSessionId` +
+`CreateProcessAsUserW`) and restarts it on exit or session change. Real Windows
+10 and Windows 11 verification is still open; until the agent has
+secure-desktop access, lock/sign-in/UAC states return `not_available`. It must
+not weaken UAC or Windows security.
 
 ### 2.2 Module boundaries
 
@@ -350,10 +375,15 @@ answers.
   unless that permission is also explicitly enabled.
 - Turning off `unattended` takes effect immediately and closes pending and live
   unattended sessions.
-- Screen and input require an active, unlocked interactive Windows user
-  session. On the lock screen, UAC secure desktop or no active desktop, the
-  service omits desktop capabilities and rejects screen/input with
-  `not_available`. It never unlocks the lock screen.
+- Screen and input require an active Windows desktop. Lock screen, UAC secure
+  desktop and sign-in screen support is implemented through the service/agent
+  path and requires the interactive agent to have secure-desktop access
+  (LocalSystem in the active console session); otherwise those states return
+  `not_available`. Unattended sessions still require an unlocked desktop and
+  are rejected with `not_available` on lock/secure/sign-in states. An authorized
+  session stays connected across a lock/secure transition. Windows
+  authentication is never bypassed or unlocked. Real Windows verification is
+  still open. No active desktop always reports `not_available`.
 - Unattended sessions have an absolute expiry (initial default 7 days) and an
   inactivity timeout (initial default 900 s), configurable but not disabled
   for unattended sessions. Heartbeats and `screen_ack` do not count as

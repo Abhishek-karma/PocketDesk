@@ -137,7 +137,7 @@ These pieces are sound and should be extended, not rewritten:
 | No input arbitration between sessions (see 3.2). | `ws_server.py`. | Stuck or competing input. A single "owner" session default is safer for remote desktop. |
 | Pointer state on the Flutter touchpad can stay `_down` if the socket drops mid-drag. | `touchpad_screen.dart` sends `up` on dispose/next gesture, not on connection change. Server releases OS buttons on disconnect. | The next connection can receive an `up` with no `down`; the server ignores it today, but the client state is stale. Fix when sessions are refactored. |
 | Panic hotkey is registered in the same process; pause state is memory-only. | `input/hotkeys.py`, `app.py` `paused`. | A restart clears pause. A service/agent split must define which process owns panic and must persist or clearly show pause. |
-| No clipboard sync, no PC→phone transfer, no elevated/UAC input (documented OS limit). | Out of scope / documented. | Keep out of v1; clipboard is a likely later security-sensitive feature. |
+| No clipboard sync, no PC→phone transfer. Elevated/UAC, lock screen and secure desktop input are required product features implemented through the service/agent path (state detection, LocalSystem access check, input-desktop switch, authenticated IPC, automatic LocalSystem agent launch, ACL-restricted named pipe with token loopback fallback). | Implemented; real Windows verification still open. | Clipboard and PC→phone transfer stay deferred (M9/M10). Secure desktop support needs real Windows 10/11 verification. |
 
 ### 3.5 Screen capture and encoding
 

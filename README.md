@@ -132,10 +132,19 @@ identity. The browser cannot pin certificates; it is a secondary LAN client.
 - The LAN server accepts private-network peers only and uses TLS. Both devices
   must be on the same non-guest Wi-Fi; guest networks and client isolation block
   pairing. Open the firewall rule for the Private profile only.
-- Windows UAC secure desktops, the lock screen and elevated windows cannot be
-  captured or controlled by a normal-user agent. Unattended access requires an
-  active unlocked desktop, an explicit PC-side toggle, a 900-second idle limit
-  and a 7-day absolute limit.
+- Remote control of elevated windows, UAC prompts, the Windows lock screen,
+sign-in screen and secure desktop is a required product feature. The
+service/agent path detects the desktop state, requires LocalSystem access
+in the active session to open and switch to the Winlogon desktop, reports the
+state over authenticated IPC, and releases held input across a transition
+without closing an authorized session. The Windows service launches the
+LocalSystem agent in the active console session automatically, and the service
+installer configures that account and the shared state ACL. Agent IPC uses an
+ACL-restricted named pipe with a token-protected loopback fallback. Real Windows
+10/11 verification is still open; without secure-desktop access those states
+return `not_available`. Unattended access still requires
+an active unlocked desktop, an explicit PC-side toggle, a 900-second idle limit
+and a 7-day absolute limit, and never unlocks or bypasses Windows security.
 - Uploaded files are never auto-opened. The executable extension blocklist is
   not antivirus scanning.
 - The web client keeps its token in browser `localStorage`. Use the Flutter app
@@ -171,8 +180,11 @@ reset/uninstall, and configuration. Quick checks:
 - Windows-only server; macOS/Linux agents are not shipped. iOS is not verified.
 - The EXE and installer are unsigned until a Windows code-signing certificate
   is purchased.
-- Secure desktops, lock screen and elevated windows are intentionally not
-  controllable.
+- Secure desktop, lock screen, sign-in and UAC support is implemented in the
+service/agent path, with automatic LocalSystem agent launch, an ACL-restricted
+named-pipe IPC transport and a token-protected loopback fallback. It is covered
+by Linux unit tests with fakes, but real Windows 10/11 verification is still
+open. Windows security is not weakened or bypassed to provide it.
 - Internet relay has no hosted public deployment; physical-device QA, clean
   Windows 10/11 install/uninstall, the 8-hour unattended soak and threat-model
   sign-off are release gates and are not complete yet.

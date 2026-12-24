@@ -69,7 +69,7 @@ All features run over the protocol in `PROTOCOL.md`. Settings named here map to 
 - **Accept:** drag a window across the desktop from the phone; text is legible at the Sharp preset; taps land within 5 px at 2× zoom; right click works via long-press and two-finger tap; no stuck button after stop or Wi-Fi drop; View mode sends no pointer messages.
 
 ## F10. Screen streaming quality & lifecycle (Milestone 8)
-- The Windows cursor is visible in frames (server config `screen_capture_cursor`, default on); secure desktop/lock screen reports `not_available`.
+- The Windows cursor is visible in frames (server config `screen_capture_cursor`, default on). Remote control of the secure desktop, lock screen, sign-in screen and UAC prompts is implemented through the service/agent path and requires LocalSystem agent access in the active console session; the Windows service launches that agent automatically. Unattended sessions and agents without that access get `not_available`. Real Windows 10/11 verification is still open.
 - Idle detection: unchanged frames are not encoded or sent; capture drops to 2 fps after 1 s idle and 1 fps after 10 s. Cursor-only movement streams at a capped 10 fps; large changes resume the requested fps immediately.
 - Presets: Smooth (10 fps/40/0.4), Balanced (15/60/0.5, default), Sharp (20/80/0.75), Custom sliders. Values persist per device and are sent as `screen_update`; adaptive quality/fps from `PROTOCOL.md` §4.4 remains.
 - Immersive fullscreen with landscape lock (where supported) and a screen wake lock while streaming; both release on stop, background or error.
