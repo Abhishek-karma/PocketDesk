@@ -99,6 +99,51 @@ For local release builds, set `POCKETDESK_KEYSTORE_PATH` to the `.jks` file path
 and set the other three environment variables. Never commit the keystore,
 passwords or `key.properties`.
 
+## Release checklist (0.1.0 beta)
+
+Run these steps before a release tag. Do not tick a step unless it was run on
+the named commit or build.
+
+1. Confirm the version matches in `server/pyproject.toml`,
+   `mobile/pubspec.yaml`, `server/src/pocketdesk/__init__.py` and
+   `packaging/version_info.txt` (currently `0.1.0`).
+2. Run the automated checks on the release commit:
+   - server: `ruff check .`, `ruff format --check .`, `mypy src`, full `pytest`
+     (including `relay_500mb`), and
+     `pip-audit --ignore-vuln CVE-2026-137940`.
+   - web: `node --check web/*.js`.
+   - mobile: `flutter analyze` and `flutter test`.
+   - Confirm the latest CI run is green, including `server-windows`,
+     `windows-package` and `android-release-verify`.
+3. Confirm the four Android signing secrets are set in GitHub (see above).
+4. Push the tag (for example `v0.1.0-beta`) after the manual gates below pass
+   or have a recorded waiver. The release workflow validates the tag, builds
+   `PocketDesk.exe`, the installer and the signed APK, writes checksums, and
+   publishes a GitHub prerelease.
+5. Check the published files and the APK signing certificate SHA-256 in the
+   workflow summary.
+
+Manual gates still open before a public beta (tracked in
+`docs/ROADMAP-REMOTE.md` R11 and `docs/THREAT-MODEL.md` §9):
+
+- Physical Android QA and the signed release APK on a real phone
+  (`docs/QA-BUG-TRACKER.md`).
+- Clean Windows 10 and Windows 11 install/uninstall with the installer.
+- Real Windows checks for service install, automatic LocalSystem agent launch,
+  pipe ACL, secure-desktop/lock/sign-in/UAC capture and input, agent kill and
+  tray indicators.
+- Physical 500 MB typing-then-click retest of QA-001 on the rebuilt EXE.
+- Hosted relay on two real networks with a physical phone, or a recorded
+  waiver.
+- 8-hour unattended soak with idle expiry and reconnect cycles.
+- Threat-model review and sign-off in `docs/THREAT-MODEL.md` §9.4.
+
+Status on 2026-12-24 (Linux dev VM, commit on `release/0.1.0-beta`): the
+server checks, web syntax check, `flutter analyze` and `flutter test` passed
+locally; `pip-audit` passed after upgrading the local `pip`. Windows CI,
+Windows packaging, the release signing job and every manual gate above were
+not run here and stay open.
+
 ## Artifacts
 
 | Artifact | Produced by | Purpose |

@@ -61,6 +61,8 @@ jobs:
           pytest tests/test_protocol.py tests/test_protocol_golden.py
           tests/test_auth.py tests/test_ws.py tests/test_files.py
           tests/test_security_fixes.py tests/test_service_agent.py
+          tests/test_secure_desktop.py tests/test_agent_lifecycle.py
+          tests/test_agent_supervisor.py
           tests/test_tray.py tests/test_packaging.py tests/test_config.py
           tests/test_rate_limit.py tests/test_pairing_rate_limits.py
           tests/test_relay_hardening.py tests/test_relay_security.py

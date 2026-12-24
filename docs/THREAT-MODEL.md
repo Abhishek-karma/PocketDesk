@@ -310,9 +310,10 @@ closes each item or records a waiver in §9.4.
 - [ ] **The Windows CI job runs a subset of tests.** On 2026-12-23 the job was
   expanded to cover protocol, auth, WS, files, security fixes, service/agent,
   tray, packaging, config, rate limits, relay hardening/security and v2
-  handshake tests. Secure-desktop, agent-kill, pipe ACL and tray visual checks
-  still need Windows hardware or a Windows CI result; the reviewer confirms the
-  latest CI run.
+  handshake tests. On 2026-12-24 the secure-desktop, agent lifecycle and agent
+  supervisor test files were added to the same job. Secure-desktop, agent-kill,
+  pipe ACL and tray visual checks still need Windows hardware or a Windows CI
+  result; the reviewer confirms the latest CI run.
 - [ ] **No hosted deployment exists.** Relay hosting provider, domain, owner,
   budget, persistent signing key and kill-switch admin are still undecided
   (`docs/RENDEZVOUS-RELAY-API.md` §10–§11). The hosted relay gate stays open

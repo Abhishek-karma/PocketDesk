@@ -155,9 +155,9 @@ heartbeat desktop update, request/response, wrong-token rejection, second-agent
 rejection and reconnect after disconnect), command building, and the
 LocalSystem supervisor (launch in the active session, wait when no session,
 retry a failed launch, restart on exit, restart on session change and stop the
-agent on shutdown). The supervisor tests are in `server/tests/test_agent_supervisor.py`. The actual
-Windows pipe calls and `CreateProcessAsUserW` launch still need a real Windows
-check.
+agent on shutdown). The supervisor tests are in
+`server/tests/test_agent_supervisor.py`. The actual Windows pipe calls and
+`CreateProcessAsUserW` launch still need a real Windows check.
 
 ## R7 PC UI, audit, revoke and Flutter flow tests
 
