@@ -57,7 +57,7 @@ GitHub Actions repository secrets:
 | `POCKETDESK_KEYSTORE_BASE64` | Base64 text of the production `.jks` keystore file |
 | `POCKETDESK_KEYSTORE_PASSWORD` | Keystore password |
 | `POCKETDESK_KEY_ALIAS` | Key alias inside the keystore |
-| `POCKETDESK_KEY_PASSWORD` | Password of that key alias |
+| `POCKETDESK_KEY_PASSWORD` | Password of that key alias. For a PKCS12 keystore (the `keytool` default) it must equal `POCKETDESK_KEYSTORE_PASSWORD`; `keytool` ignores a different key password. |
 
 Setup steps (do these once, on a trusted PC, before the first release tag):
 
@@ -157,8 +157,9 @@ The tag `v0.1.0-beta` is pushed at `9527778`. Release run `51539959383`
 `:app:packageRelease`: Gradle could not decrypt the private key from the
 decoded keystore (`Failed to read key ... from store ... Given final block not
 properly padded`). The keystore file decoded, so at least one signing secret is
-wrong. The most likely causes are a wrong `POCKETDESK_KEY_PASSWORD` (the key
-password differs from the store password) or a wrong alias. `publish` was
+wrong. The keystore is PKCS12, which uses the store password for the key too,
+so the cause is a `POCKETDESK_KEY_PASSWORD` that differs from
+`POCKETDESK_KEYSTORE_PASSWORD` (or a wrong alias). `publish` was
 skipped and no GitHub Release exists. The workflow now runs a `keytool`
 preflight check before the APK build. After the secret is fixed, re-run the
 failed job on the tag run. Every manual gate above stays open.
