@@ -27,9 +27,6 @@ if sys.platform == "win32":
 
     # Type declarations on private handles only. Do not touch the shared
     # ctypes.windll.user32: setting types there broke SendInput earlier.
-    _user32.GetModuleHandleW.restype = wintypes.HMODULE
-    _user32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
-
     _user32.LoadIconW.restype = wintypes.HICON
     _user32.LoadIconW.argtypes = [wintypes.HINSTANCE, wintypes.LPCWSTR]
 
