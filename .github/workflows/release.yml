@@ -115,6 +115,21 @@ jobs:
           set -euo pipefail
           echo "$POCKETDESK_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
           echo "POCKETDESK_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+      - name: Verify keystore, alias and passwords
+        shell: bash
+        run: |
+          set -euo pipefail
+          err="$RUNNER_TEMP/keytool.err"
+          if ! keytool -certreq -keystore "$POCKETDESK_KEYSTORE_PATH" \
+            -storepass "$POCKETDESK_KEYSTORE_PASSWORD" \
+            -alias "$POCKETDESK_KEY_ALIAS" \
+            -keypass "$POCKETDESK_KEY_PASSWORD" > /dev/null 2> "$err"; then
+            cat "$err" >&2
+            echo "Cannot read key from the release keystore. Check POCKETDESK_KEYSTORE_BASE64, POCKETDESK_KEYSTORE_PASSWORD, POCKETDESK_KEY_ALIAS and POCKETDESK_KEY_PASSWORD." >&2
+            exit 1
+          fi
+          rm -f "$err"
+          echo "Release keystore, alias and passwords are valid."
       - name: Build signed release APK
         run: |
           flutter build apk --release \

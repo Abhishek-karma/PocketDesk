@@ -94,9 +94,12 @@ package version is `0.1.0`.
   against `server/pyproject.toml` and `mobile/pubspec.yaml`, builds the
   portable EXE and installer, builds and signature-verifies the signed APK,
   writes SHA-256 checksums, and publishes a GitHub prerelease only when all
-  jobs pass.
+  jobs pass. It checks the keystore, alias and passwords with `keytool` before
+  the APK build.
 - **CI:** Windows job now runs the secure-desktop, agent lifecycle, agent
   supervisor, relay and v2 tests. Windows packaging builds EXE and installer.
+  CI on commit `9527778` passed on both `main` and `release/0.1.0-beta`,
+  including `server-windows` and `windows-package`.
 - `packaging/build_windows.ps1` now falls back to the `python` on `PATH` when
   `server/.venv` is absent.
 
@@ -114,6 +117,10 @@ package version is `0.1.0`.
   `--agent` failure path exits with code 1 and shows no message box.
 - Agent launch: find the Python launcher from the service host directory when
   the host is `pythonservice.exe`.
+- Agent IPC: set `SECURITY_DESCRIPTOR` on the pipe `SECURITY_ATTRIBUTES`, so
+  the ACL-restricted named pipe starts on Windows instead of falling back to
+  loopback TCP. The Windows token-file test now checks the `icacls` entry on a
+  temporary `ProgramData` path.
 - Split oversized web, Flutter and server source files to stay under 400 lines.
 
 ## New protocol and APIs

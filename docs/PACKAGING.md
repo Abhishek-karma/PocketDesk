@@ -84,7 +84,12 @@ Setup steps (do these once, on a trusted PC, before the first release tag):
 3. In the GitHub repository, open **Settings → Secrets and variables →
    Actions**, then add the four secrets from the table above under
    **Repository secrets**. Do not paste any of them into a file, issue or pull
-   request.
+   request. Use the exact secret names in the table.
+
+   The release workflow checks the keystore, alias, store password and key
+   password with `keytool -certreq` before it builds the APK. This check takes
+   seconds. If it fails, one secret value is wrong. Check each value again
+   (for example with `keytool -list -v` on the keystore).
 4. Push a tag that matches both `server/pyproject.toml` and
    `mobile/pubspec.yaml` (for example `v0.1.0`). The workflow checks the tag,
    builds the signed APK with the secrets, compares the APK certificate
@@ -140,9 +145,23 @@ Manual gates still open before a public beta (tracked in
 
 Status on 2026-12-24 (Linux dev VM, commit on `release/0.1.0-beta`): the
 server checks, web syntax check, `flutter analyze` and `flutter test` passed
-locally; `pip-audit` passed after upgrading the local `pip`. Windows CI,
-Windows packaging, the release signing job and every manual gate above were
-not run here and stay open.
+locally; `pip-audit` passed after upgrading the local `pip`.
+
+CI on commit `9527778` passed on both `main` and `release/0.1.0-beta` (runs
+`51536731481` and `51536743729`): `server`, `server-windows`, `mobile`,
+`windows-package` and `android-release-verify` all succeeded. `server-windows`
+includes the protocol, auth, WS, files and Windows-specific tests.
+
+The tag `v0.1.0-beta` is pushed at `9527778`. Release run `51539959383`
+(`validate` and `windows-build` passed) failed at `android-release` in
+`:app:packageRelease`: Gradle could not decrypt the private key from the
+decoded keystore (`Failed to read key ... from store ... Given final block not
+properly padded`). The keystore file decoded, so at least one signing secret is
+wrong. The most likely causes are a wrong `POCKETDESK_KEY_PASSWORD` (the key
+password differs from the store password) or a wrong alias. `publish` was
+skipped and no GitHub Release exists. The workflow now runs a `keytool`
+preflight check before the APK build. After the secret is fixed, re-run the
+failed job on the tag run. Every manual gate above stays open.
 
 ## Artifacts
 
