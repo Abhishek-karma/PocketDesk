@@ -123,7 +123,7 @@ def tray_state(snapshot: ServerSnapshot) -> TrayState:
         return TrayState(CONNECTED_COLOR, f"Controlled by {connected[0].device}")
     if snapshot.paired:
         return TrayState(PAIRED_COLOR, "Waiting for device")
-    return TrayState(IDLE_COLOR, "PocketDesk idle")
+    return TrayState(IDLE_COLOR, "PocketDesk running (no device)")
 
 
 from .tray_runtime import TrayMixin

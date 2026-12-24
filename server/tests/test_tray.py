@@ -41,7 +41,7 @@ def client(device: str = "Pixel 8", streaming: bool = False) -> ClientInfo:
 def test_tray_state_colors() -> None:
     idle = tray_state(snapshot())
     assert idle.color == IDLE_COLOR
-    assert idle.label == "PocketDesk idle"
+    assert idle.label == "PocketDesk running (no device)"
 
     paired = tray_state(snapshot(paired=True))
     assert paired.color == PAIRED_COLOR
