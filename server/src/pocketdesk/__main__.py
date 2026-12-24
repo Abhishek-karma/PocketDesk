@@ -14,6 +14,7 @@ from pocketdesk.agent_main import run_agent
 from pocketdesk.app import PocketDeskServer
 from pocketdesk.config import Settings, load_settings, setup_logging
 from pocketdesk.input.hotkeys import PynputHotkeyListener
+from pocketdesk.ui.gui import Gui
 from pocketdesk.ui.tray import Tray, TrayActions
 
 LOGGER = logging.getLogger("pocketdesk")
@@ -89,13 +90,36 @@ async def run(
     )
     desktop_task = asyncio.create_task(_monitor_desktop(server))
     tray = None
+    gui = None
     hotkey = None
     if not service_mode:
         tray = Tray(server.snapshot, actions, settings.panic_hotkey)
-        server.set_notifier(tray.notify)
-        server.set_file_notifier(tray.notify_file)
-        server.set_approval_notifier(tray.notify_approval)
+        gui = Gui(server.snapshot, actions, settings.panic_hotkey)
+
+        def _notify(device: str) -> None:
+            if tray is not None:
+                tray.notify(device)
+            if gui is not None:
+                gui.notify(device)
+
+        def _notify_file(name: str, size: int) -> None:
+            if tray is not None:
+                tray.notify_file(name, size)
+            if gui is not None:
+                gui.notify_file(name, size)
+
+        def _notify_approval(device: str, code: str) -> None:
+            if tray is not None:
+                tray.notify_approval(device, code)
+            if gui is not None:
+                gui.notify_approval(device, code)
+
+        server.set_notifier(_notify)
+        server.set_file_notifier(_notify_file)
+        server.set_approval_notifier(_notify_approval)
         tray.start()
+        if not gui.start():
+            LOGGER.warning("GUI window unavailable; tray icon only")
         try:
             hotkey = PynputHotkeyListener(settings.panic_hotkey, server.request_panic)
             hotkey.start()
@@ -111,6 +135,8 @@ async def run(
             await desktop_task
         if hotkey is not None:
             hotkey.stop()
+        if gui is not None:
+            gui.stop()
         if tray is not None:
             tray.stop()
         if relay_runner is not None:

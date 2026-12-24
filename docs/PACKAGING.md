@@ -324,6 +324,25 @@ Recorded build-machine result (2026-12-18, Windows 11 x64):
 - Still manual: a truly clean machine without Python, camera QR scanning, and
   packaged touchpad/media/panic actions on physical hardware.
 
+## Windows manual verification checklist (GUI window)
+
+Run these steps on a Windows 10 or Windows 11 PC with no Python installed.
+Tick each box only after the step passes.
+
+1. Launch `PocketDesk.exe` from `Program Files` (or the portable EXE).
+2. Confirm a window titled "PocketDesk" appears with the status label
+   "PocketDesk is running" and a "Quit" button, alongside the tray icon.
+3. Confirm the window status label changes after pairing a phone (for example
+   "Waiting for device", then "Controlled by <device>").
+4. Click "Quit" in the window. Confirm the server stops, the tray icon
+   disappears and no `PocketDesk.exe` process remains.
+5. Relaunch. If the GUI cannot start, confirm a MessageBox shows the error
+   and the tray icon still works (tray-only fallback).
+6. Confirm `%APPDATA%\PocketDesk\logs\pocketdesk.log` has no token, pairing
+   code or typed text.
+7. With the service installed, repeat steps 1-4 as a normal user and as an
+   administrator.
+
 Clean Windows 10/11 VM or spare PC (no Python installed):
 
 1. Run the installer; accept UAC; choose desktop/startup options.
