@@ -166,7 +166,7 @@ def _create_pipe_instance(name: str) -> Any:
         PIPE_SDDL, win32security.SDDL_REVISION_1
     )
     attributes = win32security.SECURITY_ATTRIBUTES()
-    attributes.SD = descriptor
+    attributes.SECURITY_DESCRIPTOR = descriptor
     open_mode = win32pipe.PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE
     pipe_mode = (
         win32pipe.PIPE_TYPE_BYTE

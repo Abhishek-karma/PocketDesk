@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import os
 import socket
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -167,6 +169,8 @@ async def test_service_token_file_is_owner_only(
 ) -> None:
     monkeypatch.setattr(PocketDeskServer, "show_qr", lambda self: None)
     monkeypatch.setattr(Discovery, "start", lambda self: None)
+    if sys.platform == "win32":
+        monkeypatch.setenv("PROGRAMDATA", str(tmp_path))
     settings = Settings(
         config_dir=tmp_path,
         port=0,
@@ -188,7 +192,23 @@ async def test_service_token_file_is_owner_only(
         assert token_path.read_text(encoding="utf-8").strip() == (
             instance.agent_ipc_token
         )
-        assert token_path.stat().st_mode & 0o077 == 0
+        if sys.platform == "win32":
+            principal = (
+                f"{os.environ.get('USERDOMAIN', '')}\\{os.environ.get('USERNAME', '')}"
+            )
+            result = await asyncio.to_thread(
+                subprocess.run,
+                ["icacls", str(token_path)],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            entry = next(
+                line for line in result.stdout.splitlines() if token_path.name in line
+            )
+            assert entry.split(token_path.name, 1)[1].strip() == f"{principal}:(F)"
+        else:
+            assert token_path.stat().st_mode & 0o077 == 0
     finally:
         await instance.stop()
 
