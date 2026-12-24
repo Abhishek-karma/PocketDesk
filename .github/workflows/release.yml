@@ -175,7 +175,7 @@ jobs:
           tag_name: ${{ github.ref_name }}
           draft: false
           prerelease: true
-          generate_release_notes: true
+          body_path: docs/RELEASE-NOTES-0.1.0-beta.md
           files: |
             release/*.exe
             release/*.apk
