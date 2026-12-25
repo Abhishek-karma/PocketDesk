@@ -44,20 +44,19 @@ class ConnectionState {
     String? serverName,
     bool? pendingApproval,
     List<String>? permissions,
-  }) =>
-      ConnectionState(
-        status: status ?? this.status,
-        credentials: identical(credentials, _unset)
-            ? this.credentials
-            : credentials as DeviceCredentials?,
-        client: identical(client, _unset) ? this.client : client as DeskClient?,
-        caps: caps ?? this.caps,
-        rttMs: identical(rttMs, _unset) ? this.rttMs : rttMs as int?,
-        error: identical(error, _unset) ? this.error : error as String?,
-        serverName: serverName ?? this.serverName,
-        pendingApproval: pendingApproval ?? this.pendingApproval,
-        permissions: permissions ?? this.permissions,
-      );
+  }) => ConnectionState(
+    status: status ?? this.status,
+    credentials: identical(credentials, _unset)
+        ? this.credentials
+        : credentials as DeviceCredentials?,
+    client: identical(client, _unset) ? this.client : client as DeskClient?,
+    caps: caps ?? this.caps,
+    rttMs: identical(rttMs, _unset) ? this.rttMs : rttMs as int?,
+    error: identical(error, _unset) ? this.error : error as String?,
+    serverName: serverName ?? this.serverName,
+    pendingApproval: pendingApproval ?? this.pendingApproval,
+    permissions: permissions ?? this.permissions,
+  );
 }
 
 class ConnectionController extends Notifier<ConnectionState> {
@@ -102,38 +101,19 @@ class ConnectionController extends Notifier<ConnectionState> {
     required ServerEndpoint endpoint,
     required String code,
     required String deviceName,
+    bool fromQr = false,
   }) async {
     if (_disposed) return;
-    state = state.copyWith(
-      status: LinkStatus.pairing,
-      error: null,
-    );
+    state = state.copyWith(status: LinkStatus.pairing, error: null);
     try {
       final publicKey = await ref.read(deviceKeyProvider).publicKeyBase64();
-      PairingResult result;
-      try {
-        result = await PairingService.pairV2(
-          endpoint: endpoint,
-          code: code,
-          device: deviceName,
-          deviceKey: publicKey,
-        );
-      } on PairingException catch (error) {
-        // Old LAN servers do not know pair_request; allow the v1 HTTP path
-        // only for a server that has no v2 pairing support.
-        if (error.code == 'unknown_type' ||
-            error.code == 'unsupported' ||
-            error.code == 'closed') {
-          result = await PairingService.pair(
-            endpoint: endpoint,
-            code: code,
-            device: deviceName,
-            publicKey: publicKey,
-          );
-        } else {
-          rethrow;
-        }
-      }
+      final result = await PairingService.pairWithFallback(
+        endpoint: endpoint,
+        code: code,
+        device: deviceName,
+        deviceKey: publicKey,
+        fromQr: fromQr,
+      );
       final credentials = DeviceCredentials(
         host: endpoint.host,
         port: endpoint.port,
@@ -219,8 +199,9 @@ class ConnectionController extends Notifier<ConnectionState> {
       },
       onError: (message) {
         if (_disposed || !identical(_client, client)) return;
-        final readable =
-            message == 'permission denied' ? 'Permission denied by the PC' : message;
+        final readable = message == 'permission denied'
+            ? 'Permission denied by the PC'
+            : message;
         state = state.copyWith(error: readable);
       },
       onAuthFailed: (message) {
@@ -229,10 +210,7 @@ class ConnectionController extends Notifier<ConnectionState> {
       },
       onFatal: (message) {
         if (_disposed || !identical(_client, client)) return;
-        state = state.copyWith(
-          status: LinkStatus.error,
-          error: message,
-        );
+        state = state.copyWith(status: LinkStatus.error, error: message);
       },
     );
     _client = client;
@@ -270,10 +248,7 @@ class ConnectionController extends Notifier<ConnectionState> {
     if (client != null) await client.dispose();
     await ref.read(secureStoreProvider).clearCredentials();
     if (_disposed) return;
-    state = ConnectionState(
-      status: LinkStatus.unpaired,
-      error: message,
-    );
+    state = ConnectionState(status: LinkStatus.unpaired, error: message);
   }
 
   Future<void> forget() async {
@@ -298,5 +273,5 @@ class ConnectionController extends Notifier<ConnectionState> {
 
 final connectionProvider =
     NotifierProvider<ConnectionController, ConnectionState>(
-  ConnectionController.new,
-);
+      ConnectionController.new,
+    );

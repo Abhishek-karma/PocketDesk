@@ -83,7 +83,7 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen>
   Future<void> _pairPending() async {
     final payload = _pending;
     if (payload == null) return;
-    await _pair(payload.endpoint, payload.code);
+    await _pair(payload.endpoint, payload.code, fromQr: true);
   }
 
   Future<void> _pairManual() async {
@@ -99,7 +99,9 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen>
         !RegExp(r'^[0-9a-f]{64}$').hasMatch(fingerprint)) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Enter host, port, 6-digit code and 64-char fingerprint'),
+          content: Text(
+            'Enter host, port, 6-digit code and 64-char fingerprint',
+          ),
         ),
       );
       return;
@@ -109,21 +111,28 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen>
       port: port,
       fingerprint: fingerprint,
     );
-    await _pair(endpoint, code);
+    await _pair(endpoint, code, fromQr: false);
   }
 
-  Future<void> _pair(ServerEndpoint endpoint, String code) async {
+  Future<void> _pair(
+    ServerEndpoint endpoint,
+    String code, {
+    required bool fromQr,
+  }) async {
     final device = _pending == null
         ? (_deviceManual.text.trim().isEmpty
-            ? 'PocketDesk phone'
-            : _deviceManual.text.trim())
+              ? 'PocketDesk phone'
+              : _deviceManual.text.trim())
         : (_deviceScan.text.trim().isEmpty
-            ? 'PocketDesk phone'
-            : _deviceScan.text.trim());
-    await ref.read(connectionProvider.notifier).pair(
+              ? 'PocketDesk phone'
+              : _deviceScan.text.trim());
+    await ref
+        .read(connectionProvider.notifier)
+        .pair(
           endpoint: endpoint,
           code: code,
           deviceName: device,
+          fromQr: fromQr,
         );
   }
 
@@ -178,10 +187,7 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen>
       children: [
         Expanded(
           child: _pending == null
-              ? MobileScanner(
-                  controller: _scanner,
-                  onDetect: _handleDetection,
-                )
+              ? MobileScanner(controller: _scanner, onDetect: _handleDetection)
               : Center(
                   child: Card(
                     margin: const EdgeInsets.all(24),
@@ -196,7 +202,9 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen>
                             style: Theme.of(context).textTheme.titleLarge,
                           ),
                           const SizedBox(height: 12),
-                          Text('${_pending!.endpoint.host}:${_pending!.endpoint.port}'),
+                          Text(
+                            '${_pending!.endpoint.host}:${_pending!.endpoint.port}',
+                          ),
                           const SizedBox(height: 8),
                           const Text('Certificate fingerprint:'),
                           SelectableText(

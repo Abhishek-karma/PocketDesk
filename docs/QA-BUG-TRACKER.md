@@ -63,6 +63,7 @@ introduced it — retest on the build that contains the fix.
 | QA-009 | 2026-12-25 | Screen | Major | Verified | M8 | `main` `7e97c51`, headless Chrome | Web background pause leaves stream running; stop ordering; late `screen_info` reactivates view |
 | QA-010 | 2026-12-25 | Packaging | Blocker | Verified | M8 | `main` `7e97c51` packaged EXE | Windowed EXE aborts at startup printing Unicode QR on cp1252/null stdout |
 | QA-011 | 2026-12-25 | Pairing | Critical | Fixed | M8 | `main` `7e97c51`, server tests | Flutter QR scan sends the v1 QR code to `pair_request`, which rejected it |
+| QA-012 | 2026-12-25 | Pairing | Critical | Fixed | M8 | `main` `24e1808` + pairing fix, Flutter tests | v1/v2 pairing fallback was fragile for QR and manual codes; QR pairing could hang or fail on older/newer servers |
 
 **Area values:** Pairing · Touchpad · Keyboard · Screen · Media · Files ·
 Tray/System · Packaging · Performance · Docs · Security.
@@ -98,6 +99,27 @@ Copy this block for every entry, newest at the top of the details section.
 ```
 
 ## Bug details
+
+### QA-012 — v1/v2 pairing fallback was fragile for QR and manual codes
+
+- **Area:** Pairing
+- **Severity:** Critical
+- **Status:** Fixed
+- **Target:** M8
+- **Build:** `main` at `24e1808`; client pairing changes tested on 2026-12-25
+- **Device / PC:** Flutter unit/widget tests with in-process pairing HTTP/WSS stubs and the server pairing test suite · no physical phone retest completed
+- **Network:** Loopback test servers
+- **Frequency:** QR pairing on old v1 servers or any server whose v2 WebSocket did not answer with `challenge`; manual pairing on v1 servers
+- **Steps:**
+  1. Pair with the QR tab against a v1 server, or against a server that accepts `/pair` but closes or stays silent on the v2 WebSocket.
+  2. Pair with a QR code or tray code from the manual tab against a v1/v2 server.
+- **Expected:** The app pairs smoothly on every combination: QR with v1, older v2 and current v2 servers; manual codes with v1 and v2 servers; no long hangs or unhandled async errors; no duplicate auth retries.
+- **Actual:** QR pairing always opened the v2 WebSocket first and only fell back on a narrow set of error codes; a silent v1 server hung until the 8 s handshake timeout, and close/unsupported paths could leave an unhandled completer error. Manual entry had no legacy fallback, and `/pair` returned a legacy token alongside v2 key-pairing fields so a key-based session was not used consistently.
+- **Evidence:** Flutter `PairingService.pairV2`/`ConnectionController.pair` prior to this change; tests in `mobile/test/pairing_approval_flow_test.dart`.
+- **Workaround:** None reliable across server versions.
+- **Fix:** `PairingService.pairWithFallback` in `mobile/lib/core/pairing.dart`: QR-sourced codes call `POST /pair` with `public_key` first and upgrade to `hello_v2` when the server returns `device_id` + `fingerprint` (discarding the legacy token); manual codes call v2 `pair_request` first and fall back to `/pair` only on protocol/transport incompatibility (`no_challenge`, `closed`, `unsupported`, `unknown_type`); wrong codes, auth failures and timeouts never retry. `pairV2` now has a 3 s challenge timeout, safe completer cleanup and maps a missing challenge to `no_challenge`. Manual-tab legacy QR codes work on the current server because LAN QR codes are accepted once by `pair_request` (QA-011).
+- **Verified:** Automated: `flutter test` 43 passed on 2026-12-25, including `pairWithFallback` matrix tests (QR v2 upgrade, QR v1 token, QR wrong code no v2 retry, manual v2 success, manual fallback on all incompatibility codes, manual wrong code/timeout no `/pair` retry, `no_challenge` detection). Server: `test_legacy_pair_with_public_key_upgrades_to_v2_session` plus the pairing suite (`14 passed` in `test_r7_pairing.py`). Physical-phone pairing retest remains pending.
+- **Notes:** `docs/PROTOCOL-V2.md` §5.1 describes the LAN pairing compatibility rules. No wire message was changed; `/pair` fields are additive.
 
 ### QA-011 — LAN QR code rejected by v2 `pair_request`
 

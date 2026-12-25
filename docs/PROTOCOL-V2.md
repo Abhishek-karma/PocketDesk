@@ -427,11 +427,22 @@ WebSocket. Each flow has its own code from `PairingManager.create_flow`; the
 code is consumed atomically, uses the layered limits in §5.1, and creates a
 key-only device record (no legacy token). A tray action (`Show pairing code`)
 creates a flow and the tray shows the code until it expires or is used; the
-code is never logged. The Flutter client sends `pair_request` over the pinned
-v2 WebSocket and stores the returned device id and server identity instead of
-a bearer token (old LAN servers without `pair_request` may use the v1 `/pair`
-fallback). Wrong codes count for every active pair flow, so concurrent flows
-burn after 5 wrong attempts.
+code is never logged.
+
+LAN client compatibility (Flutter): a code from the PC QR code is first sent
+to `POST /pair` with the optional `public_key` field. The current server keeps
+the v1 response fields and also returns `device_id`, `server_key`, `fingerprint`
+(the server identity fingerprint), `relay_url` and `route_id`; when `device_id`
+and `fingerprint` are present the client discards the returned bearer token and
+connects with `hello_v2` using its device key. An old v1 server omits those
+fields, so the client keeps the token and uses v1 `hello`. A code from the
+manual tab is first sent as v2 `pair_request` (it may be a per-flow tray code);
+the client falls back to `POST /pair` only when the PC does not speak v2
+(`no_challenge`, `closed`, `unsupported`, `unknown_type`). Wrong codes
+(`auth_failed`), rate limits and timeouts never retry on the other endpoint,
+so pairing attempts are not double-counted. `pair_request` waits at most 3 s
+for `challenge` before treating the PC as v1. Wrong codes count for every
+active pair flow, so concurrent flows burn after 5 wrong attempts.
 
 ### 5.2 Attended session approval
 

@@ -120,132 +120,434 @@ void main() {
     }
   });
 
-  test('DeskClient sends approve_request and keeps credentials on a wrong code',
-      () async {
-    final certPem = File(_fixture('test_cert.pem')).readAsStringSync();
-    final fingerprint = _pemFingerprint(certPem);
-    final approvals = <String>[];
-    final server = await _tlsServer((ws) async {
-      ws.add(
-        jsonEncode({
-          't': 'challenge',
-          'v': 2,
-          'nonce': 'nonce-2',
-          'server': 'TEST-PC',
-          'identity': 'a' * 64,
-          'methods': ['device_key'],
-        }),
-      );
-      await for (final data in ws) {
-        if (data is! String) continue;
-        final message = jsonDecode(data) as Map<String, dynamic>;
-        if (message['t'] == 'hello_v2') {
-          ws.add(
-            jsonEncode({
-              't': 'hello_ok',
-              'v': 2,
-              'server': 'TEST-PC',
-              'os': 'linux',
-              'caps': ['mouse', 'files'],
-              'fingerprint': 'a' * 64,
-              'pending': true,
-              'permissions': ['input.pointer', 'screen.view', 'files.upload'],
-            }),
-          );
-        } else if (message['t'] == 'approve_request') {
-          final code = message['code'];
-          approvals.add('$code');
-          if (code == '000000') {
+  test(
+    'DeskClient sends approve_request and keeps credentials on a wrong code',
+    () async {
+      final certPem = File(_fixture('test_cert.pem')).readAsStringSync();
+      final fingerprint = _pemFingerprint(certPem);
+      final approvals = <String>[];
+      final server = await _tlsServer((ws) async {
+        ws.add(
+          jsonEncode({
+            't': 'challenge',
+            'v': 2,
+            'nonce': 'nonce-2',
+            'server': 'TEST-PC',
+            'identity': 'a' * 64,
+            'methods': ['device_key'],
+          }),
+        );
+        await for (final data in ws) {
+          if (data is! String) continue;
+          final message = jsonDecode(data) as Map<String, dynamic>;
+          if (message['t'] == 'hello_v2') {
             ws.add(
               jsonEncode({
-                't': 'error',
-                'code': 'auth_failed',
-                'msg': 'wrong approval code',
+                't': 'hello_ok',
+                'v': 2,
+                'server': 'TEST-PC',
+                'os': 'linux',
+                'caps': ['mouse', 'files'],
+                'fingerprint': 'a' * 64,
+                'pending': true,
+                'permissions': ['input.pointer', 'screen.view', 'files.upload'],
               }),
             );
-          } else {
-            ws.add(
-              jsonEncode({'t': 'session_approved', 'session': 'dev-1'}),
-            );
-            ws.add(
-              jsonEncode({
-                't': 'trust_changed',
-                'trust': 'trusted_unattended',
-                'permissions': ['input.pointer', 'screen.view'],
-              }),
-            );
-            ws.add(
-              jsonEncode({
-                't': 'error',
-                'code': 'forbidden',
-                'msg': 'permission denied',
-              }),
-            );
+          } else if (message['t'] == 'approve_request') {
+            final code = message['code'];
+            approvals.add('$code');
+            if (code == '000000') {
+              ws.add(
+                jsonEncode({
+                  't': 'error',
+                  'code': 'auth_failed',
+                  'msg': 'wrong approval code',
+                }),
+              );
+            } else {
+              ws.add(jsonEncode({'t': 'session_approved', 'session': 'dev-1'}));
+              ws.add(
+                jsonEncode({
+                  't': 'trust_changed',
+                  'trust': 'trusted_unattended',
+                  'permissions': ['input.pointer', 'screen.view'],
+                }),
+              );
+              ws.add(
+                jsonEncode({
+                  't': 'error',
+                  'code': 'forbidden',
+                  'msg': 'permission denied',
+                }),
+              );
+            }
           }
         }
+      });
+
+      final pendingEvents = <bool>[];
+      final permissionEvents = <List<String>>[];
+      final trustEvents = <String>[];
+      final errors = <String>[];
+      final authFailures = <String>[];
+      final client = DeskClient(
+        credentials: DeviceCredentials(
+          host: '127.0.0.1',
+          port: server.port,
+          fingerprint: fingerprint,
+          token: '',
+          deviceName: 'Pixel 8',
+          deviceId: 'dev-1',
+          serverIdentityFingerprint: 'a' * 64,
+          trust: 'trusted_attended',
+        ),
+        deviceKey: _FakeDeviceKey(),
+        onStatus: (_) {},
+        onHello: (_, _) {},
+        onCaps: (_) {},
+        onRtt: (_) {},
+        onError: errors.add,
+        onAuthFailed: authFailures.add,
+        onFatal: (_) {},
+        onPending: pendingEvents.add,
+        onPermissions: permissionEvents.add,
+        onTrust: trustEvents.add,
+      );
+      try {
+        await client.connect();
+        for (var i = 0; i < 100 && pendingEvents.isEmpty; i += 1) {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+        expect(pendingEvents, [true]);
+        expect(permissionEvents.single, contains('screen.view'));
+
+        expect(client.approve('000000'), isTrue);
+        for (var i = 0; i < 100 && errors.isEmpty; i += 1) {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+        expect(errors, contains('wrong approval code'));
+        // A wrong approval code must not un-pair the phone.
+        expect(authFailures, isEmpty);
+
+        expect(client.approve('654321'), isTrue);
+        for (var i = 0; i < 100 && pendingEvents.length < 2; i += 1) {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+        expect(pendingEvents, [true, false]);
+        for (var i = 0; i < 100 && errors.length < 2; i += 1) {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+        expect(errors.last, 'permission denied');
+        expect(trustEvents, ['trusted_unattended']);
+        expect(permissionEvents.last, ['input.pointer', 'screen.view']);
+        expect(approvals, ['000000', '654321']);
+      } finally {
+        await client.dispose();
+        await server.close(force: true);
+      }
+    },
+  );
+
+  test(
+    'pairV2 reports no_challenge when a v1 server sends no challenge',
+    () async {
+      final certPem = File(_fixture('test_cert.pem')).readAsStringSync();
+      final fingerprint = _pemFingerprint(certPem);
+      final server = await _tlsServer((ws) async {
+        await ws.drain<void>();
+      });
+      try {
+        await expectLater(
+          PairingService.pairV2(
+            endpoint: ServerEndpoint(
+              host: '127.0.0.1',
+              port: server.port,
+              fingerprint: fingerprint,
+            ),
+            code: '123456',
+            device: 'Pixel 8',
+            deviceKey: 'device-public-key',
+            challengeTimeout: const Duration(milliseconds: 200),
+          ),
+          throwsA(
+            isA<PairingException>().having(
+              (error) => error.code,
+              'code',
+              'no_challenge',
+            ),
+          ),
+        );
+      } finally {
+        await server.close(force: true);
+      }
+    },
+  );
+
+  group('pairWithFallback', () {
+    final endpoint = ServerEndpoint(
+      host: '127.0.0.1',
+      port: 8765,
+      fingerprint: 'a' * 64,
+    );
+
+    test(
+      'QR pairing uses /pair first and keeps a key-based v2 session',
+      () async {
+        var v2Calls = 0;
+        var legacyCalls = 0;
+        final result = await PairingService.pairWithFallback(
+          endpoint: endpoint,
+          code: '123456',
+          device: 'Pixel 8',
+          deviceKey: 'device-public-key',
+          fromQr: true,
+          legacyCall:
+              ({
+                required endpoint,
+                required code,
+                required device,
+                required deviceKey,
+              }) async {
+                legacyCalls += 1;
+                return PairingResult(
+                  token: 'legacy-token',
+                  deviceId: 'dev-1',
+                  serverIdentityFingerprint: 'b' * 64,
+                );
+              },
+          pairV2Call:
+              ({
+                required endpoint,
+                required code,
+                required device,
+                required deviceKey,
+              }) async {
+                v2Calls += 1;
+                return const PairingResult(token: '', deviceId: 'unused');
+              },
+        );
+        expect(legacyCalls, 1);
+        expect(v2Calls, 0);
+        expect(result.token, isEmpty);
+        expect(result.deviceId, 'dev-1');
+        expect(result.serverIdentityFingerprint, 'b' * 64);
+        expect(result.trust, 'trusted_attended');
+      },
+    );
+
+    test('QR pairing keeps the token from an old v1 server', () async {
+      final result = await PairingService.pairWithFallback(
+        endpoint: endpoint,
+        code: '123456',
+        device: 'Pixel 8',
+        deviceKey: 'device-public-key',
+        fromQr: true,
+        legacyCall: ({
+          required endpoint,
+          required code,
+          required device,
+          required deviceKey,
+        }) async => const PairingResult(token: 'v1-token', deviceId: ''),
+        pairV2Call: ({
+          required endpoint,
+          required code,
+          required device,
+          required deviceKey,
+        }) async => throw StateError('v2 should not be called'),
+      );
+      expect(result.token, 'v1-token');
+      expect(result.deviceId, isEmpty);
+    });
+
+    test('QR pairing surfaces a bad code without trying v2', () async {
+      var v2Calls = 0;
+      await expectLater(
+        PairingService.pairWithFallback(
+          endpoint: endpoint,
+          code: '000000',
+          device: 'Pixel 8',
+          deviceKey: 'device-public-key',
+          fromQr: true,
+          legacyCall:
+              ({
+                required endpoint,
+                required code,
+                required device,
+                required deviceKey,
+              }) async => throw const PairingException(
+                'auth_failed',
+                'wrong pairing code',
+              ),
+          pairV2Call:
+              ({
+                required endpoint,
+                required code,
+                required device,
+                required deviceKey,
+              }) async {
+                v2Calls += 1;
+                return const PairingResult(token: '', deviceId: 'unused');
+              },
+        ),
+        throwsA(
+          isA<PairingException>().having(
+            (error) => error.code,
+            'code',
+            'auth_failed',
+          ),
+        ),
+      );
+      expect(v2Calls, 0);
+    });
+
+    test(
+      'manual pairing tries v2 first and succeeds with a flow code',
+      () async {
+        var legacyCalls = 0;
+        final result = await PairingService.pairWithFallback(
+          endpoint: endpoint,
+          code: '123456',
+          device: 'Pixel 8',
+          deviceKey: 'device-public-key',
+          fromQr: false,
+          pairV2Call:
+              ({
+                required endpoint,
+                required code,
+                required device,
+                required deviceKey,
+              }) async => const PairingResult(
+                token: '',
+                deviceId: 'dev-2',
+                serverIdentityFingerprint: 'server-fp',
+                trust: 'trusted_attended',
+              ),
+          legacyCall:
+              ({
+                required endpoint,
+                required code,
+                required device,
+                required deviceKey,
+              }) async {
+                legacyCalls += 1;
+                return const PairingResult(token: 'unused', deviceId: '');
+              },
+        );
+        expect(legacyCalls, 0);
+        expect(result.deviceId, 'dev-2');
+        expect(result.token, isEmpty);
+      },
+    );
+
+    test('manual pairing falls back to /pair for an old v1 server', () async {
+      for (final errorCode in ['no_challenge', 'closed', 'unsupported']) {
+        var legacyCalls = 0;
+        final result = await PairingService.pairWithFallback(
+          endpoint: endpoint,
+          code: '123456',
+          device: 'Pixel 8',
+          deviceKey: 'device-public-key',
+          fromQr: false,
+          pairV2Call: ({
+            required endpoint,
+            required code,
+            required device,
+            required deviceKey,
+          }) async => throw PairingException(errorCode, 'v2 unavailable'),
+          legacyCall:
+              ({
+                required endpoint,
+                required code,
+                required device,
+                required deviceKey,
+              }) async {
+                legacyCalls += 1;
+                return const PairingResult(token: 'v1-token', deviceId: '');
+              },
+        );
+        expect(legacyCalls, 1, reason: errorCode);
+        expect(result.token, 'v1-token', reason: errorCode);
       }
     });
 
-    final pendingEvents = <bool>[];
-    final permissionEvents = <List<String>>[];
-    final trustEvents = <String>[];
-    final errors = <String>[];
-    final authFailures = <String>[];
-    final client = DeskClient(
-      credentials: DeviceCredentials(
-        host: '127.0.0.1',
-        port: server.port,
-        fingerprint: fingerprint,
-        token: '',
-        deviceName: 'Pixel 8',
-        deviceId: 'dev-1',
-        serverIdentityFingerprint: 'a' * 64,
-        trust: 'trusted_attended',
-      ),
-      deviceKey: _FakeDeviceKey(),
-      onStatus: (_) {},
-      onHello: (_, _) {},
-      onCaps: (_) {},
-      onRtt: (_) {},
-      onError: errors.add,
-      onAuthFailed: authFailures.add,
-      onFatal: (_) {},
-      onPending: pendingEvents.add,
-      onPermissions: permissionEvents.add,
-      onTrust: trustEvents.add,
-    );
-    try {
-      await client.connect();
-      for (var i = 0; i < 100 && pendingEvents.isEmpty; i += 1) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      }
-      expect(pendingEvents, [true]);
-      expect(permissionEvents.single, contains('screen.view'));
+    test('manual pairing does not retry a wrong code on /pair', () async {
+      var legacyCalls = 0;
+      await expectLater(
+        PairingService.pairWithFallback(
+          endpoint: endpoint,
+          code: '000000',
+          device: 'Pixel 8',
+          deviceKey: 'device-public-key',
+          fromQr: false,
+          pairV2Call:
+              ({
+                required endpoint,
+                required code,
+                required device,
+                required deviceKey,
+              }) async => throw const PairingException(
+                'auth_failed',
+                'wrong pairing code',
+              ),
+          legacyCall:
+              ({
+                required endpoint,
+                required code,
+                required device,
+                required deviceKey,
+              }) async {
+                legacyCalls += 1;
+                return const PairingResult(token: 'unused', deviceId: '');
+              },
+        ),
+        throwsA(
+          isA<PairingException>().having(
+            (error) => error.code,
+            'code',
+            'auth_failed',
+          ),
+        ),
+      );
+      expect(legacyCalls, 0);
+    });
 
-      expect(client.approve('000000'), isTrue);
-      for (var i = 0; i < 100 && errors.isEmpty; i += 1) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      }
-      expect(errors, contains('wrong approval code'));
-      // A wrong approval code must not un-pair the phone.
-      expect(authFailures, isEmpty);
-
-      expect(client.approve('654321'), isTrue);
-      for (var i = 0; i < 100 && pendingEvents.length < 2; i += 1) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      }
-      expect(pendingEvents, [true, false]);
-      for (var i = 0; i < 100 && errors.length < 2; i += 1) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      }
-      expect(errors.last, 'permission denied');
-      expect(trustEvents, ['trusted_unattended']);
-      expect(permissionEvents.last, ['input.pointer', 'screen.view']);
-      expect(approvals, ['000000', '654321']);
-    } finally {
-      await client.dispose();
-      await server.close(force: true);
-    }
+    test('manual pairing does not retry /pair after a v2 timeout', () async {
+      var legacyCalls = 0;
+      await expectLater(
+        PairingService.pairWithFallback(
+          endpoint: endpoint,
+          code: '123456',
+          device: 'Pixel 8',
+          deviceKey: 'device-public-key',
+          fromQr: false,
+          pairV2Call:
+              ({
+                required endpoint,
+                required code,
+                required device,
+                required deviceKey,
+              }) async =>
+                  throw const PairingException('timeout', 'PC did not respond'),
+          legacyCall:
+              ({
+                required endpoint,
+                required code,
+                required device,
+                required deviceKey,
+              }) async {
+                legacyCalls += 1;
+                return const PairingResult(token: 'unused', deviceId: '');
+              },
+        ),
+        throwsA(
+          isA<PairingException>().having(
+            (error) => error.code,
+            'code',
+            'timeout',
+          ),
+        ),
+      );
+      expect(legacyCalls, 0);
+    });
   });
-
 }

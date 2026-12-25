@@ -328,6 +328,65 @@ async def test_lan_qr_code_pairs_v2_once_and_reconnects(
 
 
 @pytest.mark.asyncio
+async def test_legacy_pair_with_public_key_upgrades_to_v2_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pocketdesk.transport.discovery import Discovery
+
+    monkeypatch.setattr(PocketDeskServer, "show_qr", lambda self: None)
+    monkeypatch.setattr(Discovery, "start", lambda self: None)
+    settings = Settings(
+        config_dir=tmp_path,
+        port=0,
+        server_name="TEST-PC",
+        transport_profile="lan",
+        pairing_global_rate_per_min=1000,
+    )
+    server = PocketDeskServer(
+        settings,
+        web_dir=Path(__file__).parents[1] / "web",
+        injectors=Injectors(),
+        screen_source=None,
+    )
+    await server.start()
+    try:
+        key = Ed25519PrivateKey.generate()
+        async with ClientSession() as client:
+            response = await client.post(
+                f"https://127.0.0.1:{server.port}/pair",
+                json={
+                    "code": server.pairing.current_code(),
+                    "device": "Pixel 8",
+                    "public_key": _public_b64(key),
+                },
+                ssl=False,
+            )
+            assert response.status == 200
+            payload = await response.json()
+            assert payload["token"]
+            assert payload["device_id"]
+            assert payload["fingerprint"] == server.server_identity.fingerprint
+            assert isinstance(payload["server_key"], str) and payload["server_key"]
+
+            ws = await client.ws_connect(
+                f"https://127.0.0.1:{server.port}/ws", ssl=False
+            )
+            challenge = await ws.receive_json()
+            assert challenge["t"] == "challenge"
+            hello = await _hello_v2(
+                ws,
+                server,
+                payload["device_id"],
+                key,
+                challenge["nonce"],
+            )
+            assert hello["t"] == "hello_ok", hello
+            await ws.close()
+    finally:
+        await server.stop()
+
+
+@pytest.mark.asyncio
 async def test_pair_request_then_approval_over_internet_profile(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

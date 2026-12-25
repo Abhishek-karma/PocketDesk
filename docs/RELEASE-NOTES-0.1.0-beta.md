@@ -129,6 +129,11 @@ package version is `0.1.0`.
   EXE startup on cp1252/null stdout (Unicode QR output) and made the Windows
   test suite portable (CRLF PEM fixtures, soak RSS, single-instance test
   isolation).
+- Pairing compatibility (QA-012): QR pairing uses `POST /pair` with the device
+  key first and upgrades to `hello_v2` when the server returns identity fields;
+  manual codes try v2 `pair_request` first with a 3 s challenge timeout and
+  fall back to v1 `/pair` only for old servers. Wrong codes and timeouts never
+  retry on the second endpoint.
 
 ## New protocol and APIs
 
