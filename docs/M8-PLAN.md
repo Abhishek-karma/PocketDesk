@@ -35,7 +35,7 @@ battery when the desktop is idle.
   checkbox here.
 
 **Non-goals:** H.264/WebRTC, audio streaming, gamepad, PC→phone file transfer,
-internet relay, macOS/Linux capture.
+internet relay, unattended access, browser client, macOS/Linux capture.
 
 ## 1. F8 — Touchpad scroll rail
 
@@ -166,13 +166,10 @@ Windows cursor in `screen/capture.py`:
 - `GetCursorInfo` + `GetIconInfo` + `DrawIconEx` via `ctypes` into the BGRA
   buffer before resize (handle alpha and hotspot).
 - Fallback to a small high-contrast ring if icon compositing fails.
-- Server config `screen_capture_cursor` (default on). Secure desktop, lock
-  screen, sign-in and UAC support is a required product feature implemented
-  through the service/agent architecture; it requires LocalSystem agent access
-  in the active session, which the Windows service launches automatically;
-  otherwise, and for unattended sessions, those states return `not_available`.
-  Real Windows verification is still open. Never capture or control them in a
-  way that weakens Windows security.
+- Server config `screen_capture_cursor` (default on). UAC prompts, the lock
+  screen and the sign-in screen are not controlled; the server runs as a
+  normal-user tray app and never captures or controls them in a way that
+  weakens Windows security.
 
 ### Idle-frame skip
 
@@ -306,8 +303,8 @@ Server config: `screen_capture_cursor` (default true).
 5. **Idle detection:** video, blinking cursors and clocks defeat naive hashes.
    Tune the threshold on real content; keep the 1 fps idle cadence as the
    fallback so the stream never appears dead.
-6. **Web wake lock/orientation:** both require fullscreen/secure context and
-   differ by browser; treat as progressive enhancement, never a hard failure.
+6. **Wake lock/orientation:** both are platform-specific; treat them as
+   best-effort, never a hard failure.
 7. **Battery:** PiP preview and fullscreen streaming are the biggest drains;
    measure before shipping the stretch items.
 

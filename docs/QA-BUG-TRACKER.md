@@ -100,6 +100,10 @@ Copy this block for every entry, newest at the top of the details section.
 
 ## Bug details
 
+> QA-006–QA-009 were bugs in the browser client, which was removed from v1
+> (the app is the only client). They are kept here as history; the browser
+> files and the web smoke test are no longer in the tree.
+
 ### QA-012 — v1/v2 pairing fallback was fragile for QR and manual codes
 
 - **Area:** Pairing
@@ -139,9 +143,9 @@ Copy this block for every entry, newest at the top of the details section.
 - **Actual:** `PairingManager.consume_pair` only matched per-flow codes created by `show_pairing_code`; the v1 QR code returned `auth_failed` (`wrong pairing code`), and the Flutter client only falls back for old servers on `unknown_type`/`unsupported`/`closed`.
 - **Evidence:** `server/src/pocketdesk/auth/pairing.py` `consume_pair` vs `qr_url`/`current_code`; no test covered `pair_request` with the QR code.
 - **Workaround:** Tray **Show pairing code** creates a per-flow code for manual entry; QR scanning was broken.
-- **Fix:** commit `59d689f` — on the LAN profile `consume_pair` also accepts and consumes the v1 QR code once (same TTL/attempt/single-use rules; relay/internet profiles still accept only per-flow codes); `PROTOCOL-V2.md` §5.1 updated. Regression tests in `server/tests/test_r7_pairing.py`.
-- **Verified:** Automated: `test_lan_qr_code_is_accepted_by_pair_request_once`, `test_relay_pair_request_rejects_the_lan_qr_code`, `test_lan_qr_code_pairs_v2_once_and_reconnects` pass (`13 passed` in `test_r7_pairing.py`, 2026-12-25). Physical-phone QR scan retest remains pending.
-- **Notes:** The old `POST /pair` legacy flow and QR code remain valid for the browser web client; pairing still never shares codes with approval flows.
+- **Fix:** commit `59d689f` — on the LAN profile `consume_pair` also accepts and consumes the v1 QR code once (same TTL/attempt/single-use rules); `PROTOCOL-V2.md` §5.1 updated. Regression tests in `server/tests/test_r7_pairing.py`.
+- **Verified:** Automated: `test_lan_qr_code_is_accepted_by_pair_request_once` and `test_lan_qr_code_pairs_v2_once_and_reconnects` pass in `test_r7_pairing.py` (2026-12-25). Physical-phone QR scan retest remains pending.
+- **Notes:** The old `POST /pair` path and QR code remain valid for legacy v1 clients and the app's QR/fallback flow; pairing still never shares codes with approval flows.
 
 ### QA-010 — Windowed EXE aborts at startup printing the console QR
 
@@ -397,7 +401,7 @@ Scope and expected behaviour: [`M8-PLAN.md`](M8-PLAN.md) and
 - [ ] Precision loupe: tap accuracy at 2× and 4× zoom; loupe does not clip at edges
 - [ ] `pointer_abs` release on lift, `screen_stop`, monitor change, background and Wi-Fi drop
 - [ ] Quality presets: Smooth / Balanced / Sharp / Custom persist and apply
-- [ ] Cursor visible in frames; secure desktop, lock screen and sign-in path is implemented but needs real Windows verification
+- [ ] Cursor visible in frames; UAC prompts, lock screen and sign-in screen are not controlled (normal-user tray app)
 - [ ] Idle stream: static desktop drops CPU; content change resumes without a visible freeze
 - [ ] Fullscreen, landscape lock and wake lock; all release on stop/background
 - [ ] Reconnect auto-resume only if streaming was active; manual stop stays stopped
@@ -412,7 +416,6 @@ Scope and expected behaviour: [`M8-PLAN.md`](M8-PLAN.md) and
   a physical Android phone.
 - Packaged server `dist\PocketDesk.exe` and the Inno Setup installer on
   Windows 10 and Windows 11.
-- Web client from the packaged server in Chrome on Android.
 
 ## Physical-device acceptance procedure (to run before public beta)
 
@@ -433,10 +436,11 @@ PocketDesk data. Repeat the whole list on Windows 10 x64 and Windows 11 x64.
 4. Confirm exactly one firewall rule `PocketDesk Server (installed)` is inbound,
    TCP 8765, profile **Private**, program is the installed EXE.
 5. Start PocketDesk; confirm tray icon, log file under `%APPDATA%\PocketDesk`,
-   and `https://127.0.0.1:8765/` serves the web client.
+   and that `https://127.0.0.1:8765/` responds over TLS with the app-required
+   notice (no web client, no service installed).
 6. Reboot with Start with Windows and confirm the tray returns.
-7. Run the installer again (upgrade/reinstall); confirm one service, one firewall
-   rule, one startup entry, and data preserved.
+7. Run the installer again (upgrade/reinstall); confirm one firewall rule, one
+   startup entry, and data preserved.
 8. Uninstall; confirm program files, shortcuts, startup entry and firewall rule
    are gone. Confirm `%APPDATA%\PocketDesk` and `%USERPROFILE%\PocketDesk\Received`
    remain.
@@ -494,9 +498,8 @@ Record every step as pass/fail with evidence. Use a non-guest 5 GHz Wi-Fi.
 | Same 5 GHz Wi-Fi | Pair, control, screen ≥ 10 fps, upload work | Not run |
 | Wi-Fi disconnect/reconnect | Reconnect within 10 s, no re-pair, auto-resume active stream | Not run |
 | DHCP address change | Old pin rejected after new certificate/QR; re-pair works | Not run |
-| Phone on cellular, PC on home Wi-Fi (relay) | Experimental; needs hosted relay and approved deployment | Not run; blocked on hosting decision |
-| Relay restart and recovery | PC re-registers with same stable route id; phone reconnects | Not run on two networks |
-| Different networks | Relay test only; record NAT/firewall details | Not run |
+| Guest Wi-Fi / client isolation | Connection fails or is blocked; server accepts private LAN only | Not run |
+| Different networks | Not supported in v1 (no relay) | Not applicable |
 
 ## Known limitations (not bugs)
 
@@ -509,9 +512,10 @@ regresses.
 - The server is Windows-only; macOS/Linux support is post-v1.
 - The installer and EXE are unsigned, so SmartScreen shows an "unknown
   publisher" warning.
-- iOS builds are not verified; physical-device camera/QR checks remain manual
-  release gates.
-- Clipboard sync and PC→phone file transfer are not implemented.
+- iOS is not supported. Physical-device camera/QR checks remain manual release
+  gates.
+- Clipboard sync, audio streaming, internet relay, unattended access and
+  PC→phone file transfer are not implemented.
 
 ## Deferred / accepted from the 2026-12-19 architecture audit
 
@@ -529,7 +533,6 @@ Deferred or accepted for now (do not refile unless scope changes):
 
 | Item | Decision | Reason |
 |---|---|---|
-| Web client M8 parity (scroll rail, Control/View, loupe, presets, stats, fullscreen) | Implemented 2026-12-23; browser bugs QA-006–QA-009 fixed 2026-12-25 | Automated headless-Chrome smoke `server/tools/web_smoke.py` passes 16 checks; physical Android browser QA is still manual. |
 | Flutter precision loupe, quality presets, stats, wake lock, background pause/auto-resume, per-device settings | Implemented 2026-12-23; physical QA pending | Widget/unit tests pass locally; real-device wake lock, background and loupe accuracy need manual checks. A connected test phone dropped off ADB before the live pass finished. |
 | First-connection notification Disconnect/Revoke buttons | Deferred | `pystray` notifications have no action buttons; the tray menu already provides both actions. A Win32 toast library would be a new dependency (needs approval). |
 | Runtime DHCP IP-change cert regeneration | Deferred — Backlog | Cert regenerates on next start; live rotation needs restarting the TLS listener and a re-pair UX. |
@@ -537,4 +540,4 @@ Deferred or accepted for now (do not refile unless scope changes):
 | Frames above 1 MiB close with 1009 | Won't fix | Bounded-memory transport guard, documented in PROTOCOL §1. |
 | Touchpad double-tap sends two `n:1` clicks | Won't fix | Produces the same OS double-click without adding a 300 ms single-click delay. |
 | Server files over 400 lines (`ws_server.py`, `messages.py`, `cursor.py`, large tests) | Deferred — refactor | Behaviour-neutral split should be its own commit; the Flutter screen feature was split into `screen_screen.dart`, `screen_controls.dart`, `screen_input.dart`, `screen_pointer.dart`, `screen_viewer.dart` and `screen_system_ui.dart` here. |
-| Android release signing / iOS build | Deferred — release gates | Unsigned debug APK is fine for M8 QA; release signing/iOS need hardware and store decisions. |
+| Android release signing / iOS build | Deferred — release gates | Unsigned debug APK is fine for M8 QA; release signing and iOS need hardware and store decisions. |

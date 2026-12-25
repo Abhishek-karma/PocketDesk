@@ -11,16 +11,20 @@ verified. End-user steps are in `USER_GUIDE.md`; measured performance is in
 - A normal Windows 10/11 x64 user can install and run the server **without
   Python, a virtualenv, or the source tree**.
 - The packaged server keeps the v1 security model: TLS on one port, pairing,
-  token auth, LAN-only peer check, fingerprint in the QR.
-- The web client is bundled so `https://<pc>:8765/` works from a phone browser.
+  token/device-key auth, LAN-only peer check, fingerprint in the QR.
+- `https://<pc>:8765/` returns a minimal notice that the Android app is
+  required; there is no web client.
 - The tray, QR image, panic hotkey, screen capture, media/system controls and
   file transfer behave the same as in development.
 - Uninstalling removes program files and the firewall rule. **User data and
   received files are never deleted by the uninstaller.**
+- PocketDesk runs as a normal-user tray app; no Windows service or LocalSystem
+  agent is installed.
 
 ## Non-goals (v1)
 
-- macOS/Linux packaging, MSIX, auto-update, telemetry, relay/cloud access.
+- macOS/Linux packaging, MSIX, auto-update, telemetry, internet relay,
+  unattended access, cloud access.
 - Windows code signing. The executable and installer trigger a SmartScreen
   "unknown publisher" warning until a certificate is purchased; the README
   documents this. Android release signing is separate (see `docs/TESTING.md`
@@ -113,10 +117,8 @@ the named commit or build.
    `mobile/pubspec.yaml`, `server/src/pocketdesk/__init__.py` and
    `packaging/version_info.txt` (currently `0.1.0`).
 2. Run the automated checks on the release commit:
-   - server: `ruff check .`, `ruff format --check .`, `mypy src`, full `pytest`
-     (including `relay_500mb`), and
-     `pip-audit --ignore-vuln CVE-2026-137940`.
-   - web: `node --check web/*.js`.
+   - server: `ruff check .`, `ruff format --check .`, `mypy src`, full `pytest`,
+     and `pip-audit --ignore-vuln CVE-2026-137940`.
    - mobile: `flutter analyze` and `flutter test`.
    - Confirm the latest CI run is green, including `server-windows`,
      `windows-package` and `android-release-verify`.
@@ -128,41 +130,14 @@ the named commit or build.
 5. Check the published files and the APK signing certificate SHA-256 in the
    workflow summary.
 
-Manual gates still open before a public beta (tracked in
-`docs/ROADMAP-REMOTE.md` R11 and `docs/THREAT-MODEL.md` §9):
+Manual gates still open before a public release (tracked in
+`docs/TESTING.md` and `docs/QA-BUG-TRACKER.md`):
 
 - Physical Android QA and the signed release APK on a real phone
   (`docs/QA-BUG-TRACKER.md`).
 - Clean Windows 10 and Windows 11 install/uninstall with the installer.
-- Real Windows checks for service install, automatic LocalSystem agent launch,
-  pipe ACL, secure-desktop/lock/sign-in/UAC capture and input, agent kill and
-  tray indicators.
 - Physical 500 MB typing-then-click retest of QA-001 on the rebuilt EXE.
-- Hosted relay on two real networks with a physical phone, or a recorded
-  waiver.
-- 8-hour unattended soak with idle expiry and reconnect cycles.
-- Threat-model review and sign-off in `docs/THREAT-MODEL.md` §9.4.
-
-Status on 2026-12-24 (Linux dev VM, commit on `release/0.1.0-beta`): the
-server checks, web syntax check, `flutter analyze` and `flutter test` passed
-locally; `pip-audit` passed after upgrading the local `pip`.
-
-CI on commit `9527778` passed on both `main` and `release/0.1.0-beta` (runs
-`51536731481` and `51536743729`): `server`, `server-windows`, `mobile`,
-`windows-package` and `android-release-verify` all succeeded. `server-windows`
-includes the protocol, auth, WS, files and Windows-specific tests.
-
-The tag `v0.1.0-beta` is pushed at `9527778`. Release run `51539959383`
-(`validate` and `windows-build` passed) failed at `android-release` in
-`:app:packageRelease`: Gradle could not decrypt the private key from the
-decoded keystore (`Failed to read key ... from store ... Given final block not
-properly padded`). The keystore file decoded, so at least one signing secret is
-wrong. The keystore is PKCS12, which uses the store password for the key too,
-so the cause is a `POCKETDESK_KEY_PASSWORD` that differs from
-`POCKETDESK_KEYSTORE_PASSWORD` (or a wrong alias). `publish` was
-skipped and no GitHub Release exists. The workflow now runs a `keytool`
-preflight check before the APK build. After the secret is fixed, re-run the
-failed job on the tag run. Every manual gate above stays open.
+- Threat-model review in `docs/THREAT-MODEL.md`.
 
 ## Artifacts
 
@@ -183,7 +158,9 @@ antivirus false positives.
 |---|---|---|
 | `%APPDATA%\PocketDesk\config.toml` | User settings (created manually if needed) | yes |
 | `%APPDATA%\PocketDesk\cert.pem`, `key.pem` | Self-signed TLS identity (owner-only ACL) | yes |
-| `%APPDATA%\PocketDesk\tokens.json` | Hashed device tokens (owner-only ACL) | yes |
+| `%APPDATA%\PocketDesk\server_identity.key` | v2 server identity Ed25519 key (owner-only ACL) | yes |
+| `%APPDATA%\PocketDesk\devices.json` | Device records and hashed legacy tokens (owner-only ACL) | yes |
+| `%APPDATA%\PocketDesk\audit.log` | Local audit log (no secrets) | yes |
 | `%APPDATA%\PocketDesk\logs\pocketdesk.log` | Rotating diagnostic log (1 MB x 3) | yes |
 | `%USERPROFILE%\PocketDesk\Received\` | Phone-to-PC uploads | yes |
 | `C:\Program Files\PocketDesk\` | Installed `PocketDesk.exe`, uninstaller | no |
@@ -198,9 +175,8 @@ handler only changes the destination.
 
 ## Implementation notes
 
-1. **Bundled web root.** `PocketDeskServer` resolves `sys._MEIPASS / "web"` when
-   frozen and falls back to the repository path otherwise. `server/web` is
-   bundled as `web`.
+1. **Minimal root response.** `GET /` returns a short notice that the Android
+   app is required. There is no bundled web client; `server/web` is removed.
 2. **File logging in frozen builds.** `setup_logging` accepts an optional
    rotating file handler. `__main__` passes
    `%APPDATA%\PocketDesk\logs\pocketdesk.log` only when `sys.frozen` is set.
@@ -216,7 +192,7 @@ handler only changes the destination.
    `FileDescription=PocketDesk Server`, `FileVersion=<pyproject version>`, and
    the project-owned icon.
 6. **Build tooling.**
-   - `packaging/pocketdesk.spec` — one-file/windowed, web data, icon, version
+   - `packaging/pocketdesk.spec` — one-file/windowed, icon, version
      resource, hidden imports for the Windows `pynput`/`pystray` backends,
      `qrcode.image.pil` and `mss.windows`.
    - `packaging/make_icon.py`, `packaging/pocketdesk.ico` — original
@@ -241,8 +217,8 @@ The script runs, in order: `ruff format --check`, `ruff check`, `mypy`, `pytest`
 `pyinstaller --clean --noconfirm packaging\pocketdesk.spec`, then optionally
 `ISCC.exe packaging\pocketdesk.iss` when Inno Setup 6 is present. It writes
 `dist\SHA256SUMS.txt`. Release QA helpers: `packaging\smoke_exe.py` (packaged
-EXE + native window smoke), `server\tools\web_smoke.py` (headless-Chrome web
-client smoke) and `server\tools\perf_pass.py` (Windows M8 performance pass).
+EXE + native window smoke) and `server\tools\perf_pass.py` (Windows M8
+performance pass).
 
 ## Installer
 
@@ -275,29 +251,14 @@ Portable EXE users get the standard Windows Firewall prompt on first bind; the
 README explains allowing it on **Private** networks only and what to do if the
 prompt was dismissed.
 
-## Service install (optional)
-
-`packaging/install_service.ps1` (elevated PowerShell) installs the background
-service, sets the account to `LocalSystem` and startup to automatic, and enables
-service recovery restarts. It creates `%ProgramData%\PocketDesk` with an ACL
-that allows only `LocalSystem` and `Administrators`, then installs and starts the
-service. The service wrapper launches `PocketDesk.exe --agent` (or the Python
-module in a source install) as `LocalSystem` in the active console session and
-restarts it when it exits or the session changes. Stopping the service stops the
-agent. Agent IPC uses the pipe `\\.\pipe\PocketDeskAgent` with a DACL for
-`LocalSystem` and `Administrators`, first-instance creation, and remote clients
-rejected; loopback TCP with the shared token file is the fallback if the pipe
-cannot start. `packaging/uninstall_service.ps1` stops and deletes the service
-and removes the IPC token file. These scripts still need a real Windows
-verification run.
-
 ## Verification (clean-machine acceptance)
 
 Build machine:
 
 - `ruff format --check`, `ruff check`, `mypy`, `pytest` pass.
 - `PocketDesk.exe` starts with a tray icon and writes `logs\pocketdesk.log`.
-- `https://127.0.0.1:8765/` from the same PC serves the bundled web client.
+- `https://127.0.0.1:8765/` from the same PC responds over TLS with the
+  app-required notice.
 - A temporary config tests pairing, hello/caps, RTT, screen frame/ack, media,
   file upload and panic without using the source tree.
 - `SHA256SUMS.txt` matches both artifacts.
@@ -308,9 +269,9 @@ Recorded build-machine result (2026-12-18, Windows 11 x64):
   186 after the 2026-12-19 fixes — rebuild the EXE to include them).
 - `PocketDesk.exe` (33 MB) and `PocketDesk-0.1.0-Setup.exe` (34 MB) were built
   with PyInstaller 6.22.3 and Inno Setup 6.7.3.
-- A clean-config smoke ran against the packaged EXE: bundled HTTPS web client,
-  QR image decoded to the LAN URL/code/fingerprint, `/pair` issued a token,
-  hello/caps, ping/pong, a real 480x270 screen frame with ack,
+- A clean-config smoke ran against the packaged EXE: HTTPS endpoint, QR image
+  decoded to the LAN URL/code/fingerprint, `/pair` issued a token/device
+  result, hello/caps, ping/pong, a real 480x270 screen frame with ack,
   checksum-verified file upload into the temporary Received folder, tray icon
   start, and the rotating log file. No input injection was sent.
 - The installer was run on the dev PC: `Program Files\PocketDesk` was created,
@@ -331,22 +292,20 @@ Recorded build-machine result (2026-12-25, `main` `59d689f`):
 - `packaging/build_windows.ps1 -SkipTests` built `dist/PocketDesk.exe` and
   `dist/PocketDesk-0.1.0-Setup.exe` with PyInstaller 6.22.3 and Inno Setup 6.7.3
   and refreshed `dist/SHA256SUMS.txt`.
-- `packaging/smoke_exe.py` passed: bundled web client and 12 assets served over
-  TLS, bad-token `hello` rejected with 4401, config/cert/log hygiene (no
-  secrets), and the native **PocketDesk** status window appeared and its
-  **Quit** button stopped the server cleanly. This smoke caught QA-010 (the
-  windowed EXE aborted when printing Unicode QR block characters to a cp1252 or
-  redirected stdout); `show_qr()` now falls back to ASCII and skips when stdout
-  is absent.
+- `packaging/smoke_exe.py` passed: HTTPS auth gate (bad-token `hello` rejected
+  with 4401), config/cert/log hygiene (no secrets), and the native
+  **PocketDesk** status window appeared and its **Quit** button stopped the
+  server cleanly. This smoke caught QA-010 (the windowed EXE aborted when
+  printing Unicode QR block characters to a cp1252 or redirected stdout);
+  `show_qr()` now falls back to ASCII and skips when stdout is absent.
 - `flutter build apk --debug` and `flutter build apk --release` with a temporary
   CI-only keystore succeeded; `apksigner verify --print-certs` matched the
   keytool certificate SHA-256. The production keystore/GitHub secrets are still
   required for a real release APK.
-- Server tests, Flutter tests, web smoke and performance numbers from this build
-  run are recorded in `TESTING.md` and `PERF.md`.
-- Still manual: clean Windows 10/11 install/uninstall, physical Android QA
-  (camera QR, background/orientation/wake lock), real Windows service/LocalSystem
-  secure-desktop checks, hosted two-network relay and the 8-hour unattended soak.
+- Server tests, Flutter tests and performance numbers from this build run are
+  recorded in `TESTING.md` and `PERF.md`.
+- Still manual: clean Windows 10/11 install/uninstall and physical Android QA
+  (camera QR, background/orientation/wake lock).
 
 ## Windows manual verification checklist (GUI window)
 
@@ -365,16 +324,14 @@ Tick each box only after the step passes.
 5. Relaunch. If the GUI cannot start, confirm a MessageBox shows the error
    and the tray icon still works (tray-only fallback).
 6. Confirm `%APPDATA%\PocketDesk\logs\pocketdesk.log` has no token, pairing
-   code or typed text.
-7. With the service installed, repeat steps 1-4 as a normal user and as an
-   administrator.
+   code, key or typed text.
 
 Clean Windows 10/11 VM or spare PC (no Python installed):
 
 1. Run the installer; accept UAC; choose desktop/startup options.
 2. Allow the firewall rule on the private network (installed rule or prompt).
 3. Tray → **Show pairing QR**, scan from a phone, complete pairing.
-4. Verify web and Flutter clients: touchpad, keyboard, screen view, media,
+4. Verify the Flutter app: touchpad, keyboard, screen view, media,
    files, pause/resume, panic hotkey, revoke.
 5. Reboot with **Start with Windows** enabled; confirm the tray returns.
 6. Uninstall; confirm the EXE, shortcuts, startup entry and firewall rule are
@@ -388,11 +345,9 @@ ticking the Milestone 7 checkbox.
 - Windows binaries are unsigned and trigger SmartScreen; one-file extraction
   can trigger heuristic antivirus flags. Signing and an onedir variant are
   future work. An automated CI build is not a clean-machine install check.
-- Secure/UAC desktop, lock screen, sign-in and elevated-window support is
-  implemented in the service/agent code, with automatic LocalSystem agent launch
-  in the service wrapper and ACL-restricted named-pipe IPC with a loopback
-  fallback. Real Windows 10/11 verification is still open. Windows integrity
-  levels still apply.
+- UAC prompts, the lock screen and the sign-in screen are not controlled. The
+  server runs as a normal-user tray app with no service or LocalSystem agent.
+  Windows integrity levels still apply.
 - The firewall rule covers the default port 8765 only.
-- Upgrades preserve user data; a certificate or token reset still requires
+- Upgrades preserve user data; a certificate or device reset still requires
   re-pairing, as documented in `SECURITY.md`.
