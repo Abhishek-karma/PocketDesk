@@ -172,19 +172,27 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/download-artifact@v4
+      - name: Download Windows release artifact
+        uses: actions/download-artifact@v4
         with:
-          path: release-artifacts
+          name: windows-release
+          path: release-artifacts/windows-release
+      - name: Download Android release artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: android-release
+          path: release-artifacts/android-release
       - name: Collect artifacts and generate SHA-256 checksums
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p release
-          find release-artifacts -type f \( -name '*.exe' -o -name '*.apk' \) -exec cp {} release/ \;
+          cp release-artifacts/windows-release/*.exe release/
+          cp release-artifacts/android-release/*.apk release/
           ls -la release
           ls release/*.exe release/*.apk >/dev/null
           cp release-artifacts/windows-release/SHA256SUMS.txt release/SHA256SUMS-windows.txt
-          cat release-artifacts/android-release/SHA256SUMS-android.txt > release/SHA256SUMS-android.txt
+          cp release-artifacts/android-release/SHA256SUMS-android.txt release/SHA256SUMS-android.txt
           (cd release && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
