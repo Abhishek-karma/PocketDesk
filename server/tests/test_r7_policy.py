@@ -23,8 +23,6 @@ from pocketdesk.input.base import Injectors
 from pocketdesk.protocol.codec import encode_file_chunk
 from pocketdesk.screen.capture import CapturedFrame, RawCapture
 
-WEB_DIR = Path(__file__).parents[1] / "web"
-
 
 class FakeScreen:
     def __init__(self) -> None:
@@ -84,7 +82,6 @@ def _make_server(
     )
     return PocketDeskServer(
         settings,
-        web_dir=WEB_DIR,
         injectors=Injectors(),
         screen_source=screen_source,
         received_dir=tmp_path / "received",

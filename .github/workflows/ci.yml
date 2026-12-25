@@ -27,9 +27,6 @@ jobs:
           ruff format --check .
       - name: Type check
         run: mypy src
-      - name: Web client syntax
-        run: |
-          for file in web/*.js; do node --check "$file"; done
       - name: Test
         run: pytest
       - name: Audit dependencies

@@ -143,7 +143,6 @@ def _make_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> PocketDeskS
     )
     return PocketDeskServer(
         settings,
-        web_dir=Path(__file__).parents[1] / "web",
         injectors=Injectors(),
         screen_source=None,
     )

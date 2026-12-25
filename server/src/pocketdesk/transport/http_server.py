@@ -1,4 +1,4 @@
-"""aiohttp application: web client landing page, /pair and /ws on one TLS port."""
+"""aiohttp application: root notice, /pair and /ws on one TLS port."""
 
 from __future__ import annotations
 
@@ -7,7 +7,6 @@ import base64
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 from aiohttp import web
@@ -23,6 +22,7 @@ if TYPE_CHECKING:
 
 LOGGER = logging.getLogger("pocketdesk.transport.http")
 Handler = Callable[[web.Request], Awaitable[web.StreamResponse]]
+ROOT_NOTICE = "PocketDesk is running. Open the PocketDesk app on your phone to pair.\n"
 
 
 @dataclass(frozen=True)
@@ -30,7 +30,6 @@ class HttpContext:
     pairing: PairingManager
     tokens: TokenStore
     ws_server: WebSocketServer
-    web_dir: Path
     is_paused: Callable[[], bool]
     server_identity: ServerIdentity
     audit: AuditLog | None = None
@@ -53,9 +52,8 @@ def create_app(ctx: HttpContext) -> web.Application:
         response.headers.setdefault("Referrer-Policy", "no-referrer")
         response.headers.setdefault(
             "Content-Security-Policy",
-            "default-src 'none'; script-src 'self'; style-src 'self'; "
-            "connect-src 'self' wss:; img-src 'self'; base-uri 'none'; "
-            "form-action 'none'; frame-ancestors 'none'",
+            "default-src 'none'; base-uri 'none'; form-action 'none'; "
+            "frame-ancestors 'none'",
         )
         return response
 
@@ -69,26 +67,7 @@ def create_app(ctx: HttpContext) -> web.Application:
     app = web.Application(middlewares=[security_headers, lan_only])
 
     async def index(request: web.Request) -> web.StreamResponse:
-        return web.FileResponse(ctx.web_dir / "index.html")
-
-    async def asset(request: web.Request) -> web.StreamResponse:
-        name = request.match_info["name"]
-        if name not in {
-            "app.js",
-            "app_actions.js",
-            "protocol.js",
-            "touchpad.js",
-            "keyboard.js",
-            "screen.js",
-            "screen_toolbar.js",
-            "screen_gestures.js",
-            "sha256.js",
-            "files.js",
-            "style.css",
-            "style-panels.css",
-        }:
-            return _error_response(404, "bad_message", "not found")
-        return web.FileResponse(ctx.web_dir / name)
+        return web.Response(text=ROOT_NOTICE, content_type="text/plain")
 
     async def pair(request: web.Request) -> web.Response:
         peer = request.remote or ""
@@ -144,5 +123,4 @@ def create_app(ctx: HttpContext) -> web.Application:
     app.router.add_post("/pair", pair)
     app.router.add_get("/ws", ctx.ws_server.handle)
     app.router.add_get("/favicon.ico", favicon)
-    app.router.add_get("/{name}", asset)
     return app

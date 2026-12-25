@@ -33,7 +33,6 @@ def make_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> PocketDeskSe
 
     return PocketDeskServer(
         settings,
-        web_dir=Path(__file__).parents[1] / "web",
         injectors=Injectors(),
         screen_source=None,
     )
@@ -413,7 +412,6 @@ async def test_rejected_message_does_not_reset_idle(
 
     server = PocketDeskServer(
         settings,
-        web_dir=Path(__file__).parents[1] / "web",
         injectors=Injectors(),
         screen_source=None,
         idle_timeout=0.05,

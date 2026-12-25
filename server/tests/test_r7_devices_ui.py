@@ -30,8 +30,6 @@ from pocketdesk.ui.tray import (
     trust_label,
 )
 
-WEB_DIR = Path(__file__).parents[1] / "web"
-
 
 def _make_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> PocketDeskServer:
     monkeypatch.setattr(PocketDeskServer, "show_qr", lambda self: None)
@@ -46,7 +44,6 @@ def _make_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> PocketDeskS
     )
     return PocketDeskServer(
         settings,
-        web_dir=WEB_DIR,
         injectors=Injectors(),
         screen_source=None,
         received_dir=tmp_path / "received",

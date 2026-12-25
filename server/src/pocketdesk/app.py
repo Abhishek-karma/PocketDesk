@@ -50,14 +50,6 @@ class ServerSnapshot:
     pairing_code: str = ""
 
 
-def _default_web_dir() -> Path:
-    """Resolve the bundled web client in both a source tree and PyInstaller."""
-    bundled = getattr(sys, "_MEIPASS", None)
-    if bundled:
-        return Path(bundled) / "web"
-    return Path(__file__).parents[2] / "web"
-
-
 from .app_runtime import PocketDeskServerRuntime
 
 
@@ -69,7 +61,6 @@ class PocketDeskServer(PocketDeskServerRuntime):
         settings: Settings,
         clock: Clock | None = None,
         injectors: Injectors | None = None,
-        web_dir: Path | None = None,
         hello_timeout: float = 5.0,
         idle_timeout: float = 15.0,
         screen_source: ScreenSource | None | object = _UNSET,
@@ -90,7 +81,6 @@ class PocketDeskServer(PocketDeskServerRuntime):
             self.screen_source = build_screen_source()
         else:
             self.screen_source = cast(ScreenSource | None, screen_source)
-        self.web_dir = web_dir or _default_web_dir()
         self.received_dir = received_dir or default_received_dir()
         self.addresses = private_addresses()
         # TLS material is created in start() only after the network
@@ -137,7 +127,6 @@ class PocketDeskServer(PocketDeskServerRuntime):
                 self.pairing,
                 self.tokens,
                 self.ws_server,
-                self.web_dir,
                 is_paused=lambda: self.paused,
                 server_identity=self.server_identity,
                 audit=self.audit,

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import sys
 import threading
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, replace
@@ -38,14 +37,6 @@ class ServerSnapshot:
     pairing_code: str = ""
 
 
-def _default_web_dir() -> Path:
-    """Resolve the bundled web client in both a source tree and PyInstaller."""
-    bundled = getattr(sys, "_MEIPASS", None)
-    if bundled:
-        return Path(bundled) / "web"
-    return Path(__file__).parents[2] / "web"
-
-
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -69,7 +60,6 @@ class PocketDeskServerBase:
     clock: Clock
     injectors: Injectors
     screen_source: ScreenSource | None
-    web_dir: Path
     received_dir: Path
     addresses: tuple[str, ...]
     tls: TLSMaterial | None

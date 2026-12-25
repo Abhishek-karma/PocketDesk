@@ -35,7 +35,6 @@ def make_server(
     kwargs.setdefault("screen_source", None)
     return PocketDeskServer(
         settings,
-        web_dir=Path(__file__).parents[1] / "web",
         **kwargs,  # type: ignore[arg-type]
     )
 
@@ -334,7 +333,6 @@ async def test_no_private_interface_refuses_start(
         settings,
         injectors=Injectors(),
         screen_source=None,
-        web_dir=Path(__file__).parents[1] / "web",
     )
     with pytest.raises(RuntimeError, match="no private LAN interface"):
         await instance.start()
@@ -428,34 +426,21 @@ async def test_hotkey_rate_limit_reports(
     await ws.close()
 
 
-async def test_web_client_assets_are_served(
+async def test_root_serves_app_notice_without_web_client(
     client: ClientSession, server: PocketDeskServer
 ) -> None:
-    for path in (
-        "/",
-        "/app.js",
-        "/app_actions.js",
-        "/protocol.js",
-        "/touchpad.js",
-        "/keyboard.js",
-        "/screen.js",
-        "/screen_toolbar.js",
-        "/screen_gestures.js",
-        "/sha256.js",
-        "/files.js",
-        "/style.css",
-        "/style-panels.css",
-    ):
-        response = await client.get(url(server, path), ssl=False)
-        assert response.status == 200, path
-        response.close()
-
     index = await client.get(url(server, "/"), ssl=False)
+    assert index.status == 200
     assert index.headers["X-Content-Type-Options"] == "nosniff"
     assert "default-src" in index.headers["Content-Security-Policy"]
     body = await index.text()
-    assert "touchpad" in body
+    assert "PocketDesk" in body and "app" in body.lower()
     index.close()
+
+    for path in ("/app.js", "/style.css", "/index.html", "/protocol.js"):
+        response = await client.get(url(server, path), ssl=False)
+        assert response.status == 404, path
+        response.close()
 
 
 async def test_pointer_rate_limit_closes_after_abuse(

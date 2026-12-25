@@ -50,7 +50,6 @@ def make_server(
     kwargs.setdefault("received_dir", tmp_path / "Received")
     return PocketDeskServer(
         settings,
-        web_dir=Path(__file__).parents[1] / "web",
         **kwargs,  # type: ignore[arg-type]
     )
 
