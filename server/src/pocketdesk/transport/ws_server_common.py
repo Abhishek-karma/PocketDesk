@@ -20,7 +20,6 @@ from pocketdesk.auth.devices import (
 from pocketdesk.auth.pairing import PairingError
 from pocketdesk.auth.tokens import TokenStore
 from pocketdesk.clock import Clock
-from pocketdesk.desktop import active_desktop_available
 from pocketdesk.files.transfer import FileTransferService
 from pocketdesk.identity import ServerIdentity
 from pocketdesk.input.coalesce import MoveAccumulator
@@ -192,7 +191,6 @@ __all__ = [
     "SessionRegistry",
     "TokenStore",
     "WSMsgType",
-    "active_desktop_available",
     "annotations",
     "asyncio",
     "base64",

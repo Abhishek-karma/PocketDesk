@@ -74,39 +74,20 @@ class PocketDeskServer(PocketDeskServerRuntime):
         idle_timeout: float = 15.0,
         screen_source: ScreenSource | None | object = _UNSET,
         received_dir: Path | None = None,
-        service_mode: bool = False,
-        agent_ipc_port: int = 0,
     ) -> None:
         self.settings = settings
         self.allow_system_actions = settings.allow_system_actions
         self.paused = False
-        self.service_mode = bool(service_mode)
-        self.agent_ipc_port = int(agent_ipc_port)
-        self.agent_connected = False
-        self.agent_session = None
-        self.agent_ipc_token: str | None = None
         from pocketdesk.identity import ServerIdentity
 
         self.server_identity = ServerIdentity.load_or_create(
             settings.config_dir / "server_identity.key"
         )
         self.clock: Clock = clock or SystemClock()
-        if injectors is not None:
-            self.injectors = injectors
-        elif self.service_mode:
-            from pocketdesk.agent_proxy import make_remote_injectors
-
-            self.injectors = make_remote_injectors(self)
-        else:
-            self.injectors = build_injectors()
+        self.injectors = injectors if injectors is not None else build_injectors()
         self.screen_source: ScreenSource | None
         if screen_source is _UNSET:
-            if self.service_mode:
-                from pocketdesk.agent_proxy import RemoteScreenSource
-
-                self.screen_source = RemoteScreenSource(self)
-            else:
-                self.screen_source = build_screen_source()
+            self.screen_source = build_screen_source()
         else:
             self.screen_source = cast(ScreenSource | None, screen_source)
         self.web_dir = web_dir or _default_web_dir()
@@ -122,30 +103,11 @@ class PocketDeskServer(PocketDeskServerRuntime):
         self._qr_image: Path | None = None
         self._qr_cleanup: threading.Timer | None = None
 
-        from pocketdesk.desktop import (
-            DesktopKind,
-            DesktopState,
-            desktop_capabilities_available,
-            detect_desktop_state,
-        )
-        from pocketdesk.secure_desktop import has_secure_desktop_access
-
-        if self.service_mode:
-            self.desktop_state = DesktopState(DesktopKind.NONE, "")
-            self.secure_desktop_supported = False
-        else:
-            self.desktop_state = detect_desktop_state()
-            self.secure_desktop_supported = has_secure_desktop_access()
-        desktop_available = desktop_capabilities_available(
-            self.desktop_state, self.secure_desktop_supported
-        )
-        caps: list[str] = []
-        if desktop_available:
-            caps.extend(BASE_CAPS)
-            if self.screen_source is not None:
-                caps.append("screen")
-            if self.allow_system_actions:
-                caps.append("system")
+        caps: list[str] = list(BASE_CAPS)
+        if self.screen_source is not None:
+            caps.append("screen")
+        if self.allow_system_actions:
+            caps.append("system")
         caps.append("files")
         # De-duplicate while preserving order.
         seen: set[str] = set()
@@ -166,9 +128,6 @@ class PocketDeskServer(PocketDeskServerRuntime):
             hello_timeout=hello_timeout,
             idle_timeout=idle_timeout,
             single_controller=settings.single_controller,
-            desktop_available=desktop_available,
-            desktop_state=self.desktop_state,
-            secure_desktop_supported=self.secure_desktop_supported,
             server_identity=self.server_identity,
             pairing=self.pairing,
             audit=self.audit,

@@ -14,11 +14,6 @@ from pocketdesk.screen.cursor import (
     WindowsCursorProvider,
     composite_cursor,
     enable_dpi_awareness,
-    is_secure_desktop,
-)
-from pocketdesk.secure_desktop import (
-    ensure_desktop_access,
-    has_secure_desktop_access,
 )
 
 LOGGER = logging.getLogger("pocketdesk.screen.capture")
@@ -34,10 +29,6 @@ class MonitorError(ScreenError):
     """The requested monitor does not exist (protocol ``bad_message``)."""
 
     code = "bad_message"
-
-
-class SecureDesktopError(ScreenError):
-    """The lock screen / UAC secure desktop cannot be captured."""
 
 
 @dataclass(frozen=True)
@@ -107,13 +98,6 @@ class MssScreen:
         monitors = handle.monitors  # type: ignore[attr-defined]
         if monitor < 1 or monitor >= len(monitors):
             raise MonitorError("monitor out of range")
-        if platform.system() == "Windows" and is_secure_desktop():
-            if not has_secure_desktop_access():
-                raise SecureDesktopError("screen is locked or on a secure desktop")
-            with ensure_desktop_access() as allowed:
-                if not allowed:
-                    raise SecureDesktopError("screen is locked or on a secure desktop")
-                return self._grab_monitor(handle, monitors, monitor, with_cursor)
         return self._grab_monitor(handle, monitors, monitor, with_cursor)
 
     def _grab_monitor(

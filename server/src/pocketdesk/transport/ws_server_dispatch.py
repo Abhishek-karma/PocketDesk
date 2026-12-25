@@ -19,11 +19,6 @@ class WebSocketServerDispatch(WebSocketServerProtocol):
         if isinstance(message, ControlRequest):
             await self._control_request(session)
             return
-        if self._is_desktop_message(message) and not self._desktop_available:
-            await session.ws.send_str(
-                encode_message(error("not_available", "no active desktop"))
-            )
-            return
         # Enforce per-device permissions before any feature handling.
         required = self._required_permission(message, bool(session.session_id))
         if required is not None:
@@ -134,53 +129,6 @@ class WebSocketServerDispatch(WebSocketServerProtocol):
                 Media,
                 Present,
                 System,
-            ),
-        )
-
-    @staticmethod
-    def _is_desktop_message(message: BaseModel) -> bool:
-        from pocketdesk.protocol.messages import (
-            Click,
-            Down,
-            Hotkey,
-            Key,
-            Media,
-            Move,
-            PointerAbs,
-            Present,
-            ScreenAck,
-            ScreenStart,
-            ScreenStop,
-            ScreenUpdate,
-            Scroll,
-            System,
-            TapAbs,
-            Text,
-            Up,
-            Zoom,
-        )
-
-        return isinstance(
-            message,
-            (
-                Move,
-                Click,
-                Down,
-                Up,
-                Scroll,
-                Zoom,
-                TapAbs,
-                PointerAbs,
-                Text,
-                Key,
-                Hotkey,
-                Media,
-                Present,
-                System,
-                ScreenStart,
-                ScreenUpdate,
-                ScreenStop,
-                ScreenAck,
             ),
         )
 

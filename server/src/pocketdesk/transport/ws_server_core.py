@@ -5,11 +5,6 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING, Any, Protocol
 
-from pocketdesk.desktop import (
-    DesktopKind,
-    DesktopState,
-    desktop_capabilities_available,
-)
 from pocketdesk.transport.session import SessionRegistry
 
 if TYPE_CHECKING:
@@ -39,9 +34,6 @@ class WebSocketServerProtocol(Protocol):
     _single_controller: Any
     _used_nonces: Any
     _recent_drops: Any
-    _desktop_available: Any
-    _desktop_state: DesktopState
-    _secure_supported: bool
     server_identity: Any
     pairing: Any
     audit: Any
@@ -67,7 +59,6 @@ class WebSocketServerProtocol(Protocol):
     _dispatch: Any
     _hello: Any
     _hello_v2: Any
-    _is_desktop_message: Any
     _is_input_message: Any
     _notify_file: Any
     _on_file_saved: Any
@@ -80,8 +71,6 @@ class WebSocketServerProtocol(Protocol):
     _set_presenting: Any
     _set_streaming: Any
     broadcast_caps: Any
-    set_desktop_state: Any
-    release_input_all: Any
 
 
 class WebSocketServerCore(WebSocketServerProtocol):
@@ -97,9 +86,6 @@ class WebSocketServerCore(WebSocketServerProtocol):
         hello_timeout: float = 5.0,
         idle_timeout: float = 15.0,
         single_controller: bool = False,
-        desktop_available: bool | None = None,
-        desktop_state: DesktopState | None = None,
-        secure_desktop_supported: bool = False,
         server_identity: ServerIdentity | None = None,
         pairing: PairingManager | None = None,
         audit: AuditLog | None = None,
@@ -117,26 +103,6 @@ class WebSocketServerCore(WebSocketServerProtocol):
         self._single_controller = bool(single_controller)
         self._used_nonces: set[str] = set()
         self._recent_drops: dict[str, float] = {}
-        if desktop_state is None:
-            if desktop_available is None:
-                available = active_desktop_available()
-                desktop_state = DesktopState(
-                    DesktopKind.ACTIVE if available else DesktopKind.NONE,
-                    "Default" if available else "",
-                )
-            else:
-                desktop_state = DesktopState(
-                    DesktopKind.ACTIVE if desktop_available else DesktopKind.NONE,
-                    "Default" if desktop_available else "",
-                )
-        self._desktop_state = desktop_state
-        self._secure_supported = bool(secure_desktop_supported)
-        if desktop_available is None:
-            self._desktop_available = desktop_capabilities_available(
-                self._desktop_state, self._secure_supported
-            )
-        else:
-            self._desktop_available = bool(desktop_available)
         self.server_identity = server_identity
         self.pairing = pairing
         self.audit = audit
@@ -178,10 +144,6 @@ class WebSocketServerCore(WebSocketServerProtocol):
         arbiter = getattr(self, "_arbiter", None)
         if arbiter is not None:
             arbiter.single_controller = bool(value)
-
-    @property
-    def desktop_available(self) -> bool:
-        return self._desktop_available
 
     def attach_loop(self, loop: asyncio.AbstractEventLoop) -> None:
         self._loop = loop

@@ -19,7 +19,6 @@ from pocketdesk.auth.tls import (
 )
 from pocketdesk.auth.tokens import TokenRecord
 from pocketdesk.config import save_settings
-from pocketdesk.desktop import DesktopState
 from pocketdesk.transport.discovery import Discovery
 from pocketdesk.transport.ws_server import ClientInfo
 
@@ -66,12 +65,6 @@ class PocketDeskServerBase:
     settings: Settings
     allow_system_actions: bool
     paused: bool
-    service_mode: bool
-    agent_ipc_port: int
-    agent_connected: bool
-    agent_ipc_token: str | None
-    desktop_state: DesktopState
-    secure_desktop_supported: bool
     server_identity: ServerIdentity
     clock: Clock
     injectors: Injectors
@@ -86,7 +79,6 @@ class PocketDeskServerBase:
     _pair_flow_id: str
     _qr_image: Path | None
     _qr_cleanup: threading.Timer | None
-    _agent_ipc: Any
     _loop: asyncio.AbstractEventLoop | None
     _stop_event: asyncio.Event
     ws_server: WebSocketServer
@@ -104,10 +96,7 @@ class PocketDeskServerBase:
     def _schedule(self, coro: Coroutine[Any, Any, Any]) -> None: ...
 
 
-from .app_agent import AgentDesktopMixin
-
-
-class PocketDeskServerRuntime(AgentDesktopMixin, PocketDeskServerBase):
+class PocketDeskServerRuntime(PocketDeskServerBase):
     def show_pairing_code(self) -> str:
         """Create and show a fresh v2 pairing flow code for the PC UI."""
         if self._pair_flow_id:
@@ -231,27 +220,6 @@ class PocketDeskServerRuntime(AgentDesktopMixin, PocketDeskServerBase):
             )
         self._loop = asyncio.get_running_loop()
         self.ws_server.attach_loop(self._loop)
-        self._agent_ipc: AgentIPCServer | None = None
-        if self.service_mode and self.agent_ipc_port > 0:
-            import secrets
-
-            from pocketdesk.agent_ipc import agent_token_path
-            from pocketdesk.fs_security import restrict_file
-
-            token_path = agent_token_path(self.settings)
-            if token_path.exists():
-                self.agent_ipc_token = token_path.read_text(encoding="utf-8").strip()
-            else:
-                self.agent_ipc_token = secrets.token_urlsafe(32)
-                self.settings.config_dir.mkdir(parents=True, exist_ok=True)
-                token_path.write_text(self.agent_ipc_token, encoding="utf-8")
-                restrict_file(token_path)
-            from pocketdesk.agent_ipc import AgentIPCServer
-
-            self._agent_ipc = AgentIPCServer(
-                self, token=self.agent_ipc_token, port=self.agent_ipc_port
-            )
-            await self._agent_ipc.start()
         self._stop_event.clear()
         await self.runner.setup()
         self.site = web.TCPSite(
@@ -273,9 +241,6 @@ class PocketDeskServerRuntime(AgentDesktopMixin, PocketDeskServerBase):
         self.show_qr()
 
     async def stop(self) -> None:
-        if self._agent_ipc is not None:
-            await self._agent_ipc.stop()
-            self._agent_ipc = None
         self._clear_qr_image()
         if self.discovery is not None:
             await asyncio.to_thread(self.discovery.stop)
