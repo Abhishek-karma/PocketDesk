@@ -1,8 +1,8 @@
 # ADR-0008 — Central input arbitration and guaranteed release
 
-- Status: accepted
+- Status: accepted (amended 2026-12-25 — LAN-only v1 scope)
 - Date: 2026-12-21
-- Related: `docs/AUDIT.md` §3.2/§3.4, `docs/ARCHITECTURE-REMOTE.md` §5.1, `docs/THREAT-MODEL.md` T-11/T-27
+- Related: `docs/THREAT-MODEL.md` §4.2, `docs/REQUIREMENTS.md` R2
 
 ## Context
 
@@ -15,22 +15,20 @@ owns input and what is pressed.
 
 ## Decision
 
-- Add an `InputArbiter` in the interactive agent (or in-process for portable
-  mode) behind the existing injector interfaces.
+- Add an `InputArbiter` in-process behind the existing injector interfaces.
 - It maps each session to its held buttons/keys and a controller role; only
-  the controller's input messages are dispatched.
+  the controller's input messages are dispatched when single-controller mode
+  is enabled.
 - It releases all held input for a session on: session close, revoke,
-  permission removal, pause/panic, agent shutdown, and loss of the client
-  socket. Keys pressed through `type_text`/`hotkey` are already self-releasing,
-  but modifier state must still be tracked.
+  permission removal, pause/panic and loss of the client socket. Keys pressed
+  through `type_text`/`hotkey` are already self-releasing, but modifier state
+  must still be tracked.
 - Keep per-connection rate limits and `MoveAccumulator`; add a global cap.
-- v1 LAN sessions keep the current multi-client behaviour behind a flag until
-  v2 is the default; v2 sessions use single-controller.
+- v1 LAN sessions keep the current multi-client behaviour behind the
+  `single_controller` flag (default off); v2 sessions can use the
+  single-controller rule when the flag is enabled.
 
 ## Consequences
 
 - Stuck-button/stuck-modifier bugs become testable in one place.
 - Multi-client LAN compatibility is preserved but isolated.
-- The service/agent pipe must carry session-scoped input requests with the
-  controller check done in the service/policy layer, not trusted from the
-  agent.

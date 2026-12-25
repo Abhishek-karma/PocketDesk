@@ -104,7 +104,7 @@ def pick_qr_address(addresses: Iterable[str]) -> str:
     """Choose one address a phone on the LAN can reach for the QR URL.
 
     Prefer RFC 1918 IPv4, then IPv6 ULA. Link-local and loopback are not useful
-    in a QR URL, so fall back to loopback only for the on-PC web client.
+    in a QR URL, so fall back to loopback only for local tests.
     """
     parsed = [(value, ipaddress.ip_address(value)) for value in addresses]
     rfc1918 = [

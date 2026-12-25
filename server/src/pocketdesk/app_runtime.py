@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import sys
 import threading
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, replace
@@ -13,17 +12,12 @@ from typing import Any, Final
 
 from aiohttp import web
 
-from pocketdesk.auth.devices import (
-    TRUST_TRUSTED_ATTENDED,
-    TRUST_TRUSTED_UNATTENDED,
-)
 from pocketdesk.auth.tls import (
     load_or_create,
     ssl_context,
 )
 from pocketdesk.auth.tokens import TokenRecord
 from pocketdesk.config import save_settings
-from pocketdesk.desktop import DesktopState
 from pocketdesk.transport.discovery import Discovery
 from pocketdesk.transport.ws_server import ClientInfo
 
@@ -41,15 +35,6 @@ class ServerSnapshot:
     paired: tuple[TokenRecord, ...]
     connected: tuple[ClientInfo, ...]
     pairing_code: str = ""
-    approval_prompts: tuple[tuple[str, str], ...] = ()
-
-
-def _default_web_dir() -> Path:
-    """Resolve the bundled web client in both a source tree and PyInstaller."""
-    bundled = getattr(sys, "_MEIPASS", None)
-    if bundled:
-        return Path(bundled) / "web"
-    return Path(__file__).parents[2] / "web"
 
 
 from typing import TYPE_CHECKING
@@ -71,18 +56,10 @@ class PocketDeskServerBase:
     settings: Settings
     allow_system_actions: bool
     paused: bool
-    service_mode: bool
-    agent_ipc_port: int
-    relay_url: str
-    agent_connected: bool
-    agent_ipc_token: str | None
-    desktop_state: DesktopState
-    secure_desktop_supported: bool
     server_identity: ServerIdentity
     clock: Clock
     injectors: Injectors
     screen_source: ScreenSource | None
-    web_dir: Path
     received_dir: Path
     addresses: tuple[str, ...]
     tls: TLSMaterial | None
@@ -90,11 +67,8 @@ class PocketDeskServerBase:
     pairing: PairingManager
     audit: AuditLog
     _pair_flow_id: str
-    on_approval_required: Callable[[str, str], None] | None
     _qr_image: Path | None
     _qr_cleanup: threading.Timer | None
-    _relay_client: Any
-    _agent_ipc: Any
     _loop: asyncio.AbstractEventLoop | None
     _stop_event: asyncio.Event
     ws_server: WebSocketServer
@@ -103,7 +77,6 @@ class PocketDeskServerBase:
     site: web.TCPSite | None
     discovery: Discovery | None
     port: int
-    _handle_approval_required: Callable[[str, str], None]
 
     def show_qr(self) -> None: ...
     async def pause(self) -> None: ...
@@ -113,53 +86,19 @@ class PocketDeskServerBase:
     def _schedule(self, coro: Coroutine[Any, Any, Any]) -> None: ...
 
 
-from .app_agent import AgentDesktopMixin
-
-
-class PocketDeskServerRuntime(AgentDesktopMixin, PocketDeskServerBase):
+class PocketDeskServerRuntime(PocketDeskServerBase):
     def show_pairing_code(self) -> str:
         """Create and show a fresh v2 pairing flow code for the PC UI."""
         if self._pair_flow_id:
             self.pairing.cancel_flow(self._pair_flow_id)
-        flow_id, code = self.pairing.create_flow("pair")
+        flow_id, code = self.pairing.create_flow()
         self._pair_flow_id = flow_id
         return code
-
-    def set_device_unattended(self, device_id: str, enabled: bool) -> bool:
-        """Turn unattended access on or off for one device (PC UI only)."""
-        record = self.tokens.devices.get(device_id)
-        if record is None:
-            return False
-        if enabled:
-            target = TRUST_TRUSTED_UNATTENDED
-        elif record.trust == TRUST_TRUSTED_UNATTENDED:
-            target = TRUST_TRUSTED_ATTENDED
-        else:
-            target = record.trust
-        changed = self.tokens.devices.set_trust(device_id, target)
-        updated = self.tokens.devices.get(device_id)
-        if (
-            changed
-            and updated is not None
-            and (
-                updated.trust != record.trust
-                or updated.permissions != record.permissions
-            )
-        ):
-            self.audit.record(
-                "unattended_changed",
-                device_id=device_id,
-                device=record.name,
-                enabled=updated.trust == TRUST_TRUSTED_UNATTENDED,
-            )
-        return changed
 
     def set_device_permission(
         self, device_id: str, permission: str, enabled: bool
     ) -> bool:
         """Change one per-device permission (PC UI only)."""
-        if permission == "unattended":
-            return self.set_device_unattended(device_id, enabled)
         record = self.tokens.devices.get(device_id)
         if record is None:
             return False
@@ -185,9 +124,6 @@ class PocketDeskServerRuntime(AgentDesktopMixin, PocketDeskServerBase):
 
     def set_file_notifier(self, callback: Callable[[str, int], None]) -> None:
         self.ws_server.on_file_received = callback
-
-    def set_approval_notifier(self, callback: Callable[[str, str], None]) -> None:
-        self.on_approval_required = callback
 
     async def pause(self) -> None:
         if self.paused:
@@ -274,27 +210,6 @@ class PocketDeskServerRuntime(AgentDesktopMixin, PocketDeskServerBase):
             )
         self._loop = asyncio.get_running_loop()
         self.ws_server.attach_loop(self._loop)
-        self._agent_ipc: AgentIPCServer | None = None
-        if self.service_mode and self.agent_ipc_port > 0:
-            import secrets
-
-            from pocketdesk.agent_ipc import agent_token_path
-            from pocketdesk.fs_security import restrict_file
-
-            token_path = agent_token_path(self.settings)
-            if token_path.exists():
-                self.agent_ipc_token = token_path.read_text(encoding="utf-8").strip()
-            else:
-                self.agent_ipc_token = secrets.token_urlsafe(32)
-                self.settings.config_dir.mkdir(parents=True, exist_ok=True)
-                token_path.write_text(self.agent_ipc_token, encoding="utf-8")
-                restrict_file(token_path)
-            from pocketdesk.agent_ipc import AgentIPCServer
-
-            self._agent_ipc = AgentIPCServer(
-                self, token=self.agent_ipc_token, port=self.agent_ipc_port
-            )
-            await self._agent_ipc.start()
         self._stop_event.clear()
         await self.runner.setup()
         self.site = web.TCPSite(
@@ -313,22 +228,10 @@ class PocketDeskServerRuntime(AgentDesktopMixin, PocketDeskServerBase):
         # loop, so keep it off the asyncio loop.
         await asyncio.to_thread(self.discovery.start)
         LOGGER.info("server listening port=%d", self.port)
-        if self.relay_url:
-            from pocketdesk.relay.client import RelayClient
-
-            self._relay_client = RelayClient(self, self.relay_url)
-            await self._relay_client.start()
-            LOGGER.info("relay client started url=%s", self.relay_url)
         self.show_qr()
 
     async def stop(self) -> None:
-        if self._agent_ipc is not None:
-            await self._agent_ipc.stop()
-            self._agent_ipc = None
         self._clear_qr_image()
-        if self._relay_client is not None:
-            await self._relay_client.stop()
-            self._relay_client = None
         if self.discovery is not None:
             await asyncio.to_thread(self.discovery.stop)
         await self.runner.cleanup()

@@ -1,7 +1,7 @@
 # Wire Protocol — v1
 
-> v1 is the current LAN protocol and stays additive-only. The draft next
-> version (device keys, sessions, permissions, relay transport) is in
+> v1 is the current LAN protocol and stays additive-only. The v2 LAN
+> handshake (device keys, sessions, permissions) is in
 > [`PROTOCOL-V2.md`](PROTOCOL-V2.md).
 
 **Source of truth.** The server (`server/src/pocketdesk/protocol/messages.py`, `codec.py`) and every client must match this file exactly.
@@ -13,8 +13,8 @@
 - **Single TLS port**, default **8765**, served by `aiohttp`:
   | Method | Path | Purpose |
   |---|---|---|
-  | `GET` | `/` | Web client (static HTML/JS/CSS) |
-  | `POST` | `/pair` | Pairing (one-time code → device token) |
+  | `GET` | `/` | Minimal notice (the Android app is required; no web client) |
+  | `POST` | `/pair` | Pairing (one-time code → token / v2 pairing result) |
   | `GET` | `/ws` | WebSocket upgrade (WSS) |
 - Plain HTTP is never served. TLS is mandatory for all three endpoints.
 - WebSocket URL: `wss://<host>:8765/ws`.
@@ -41,23 +41,32 @@ https://<ip>:<port>/?code=<6-digit-code>&fp=<64-hex-fingerprint>
 ```
 - `<ip>` is a private LAN address from the served interface list.
 - `<fp>` is the **full lowercase SHA‑256 hex** (64 chars) of the DER certificate, no colons.
-- The QR opens the web client landing page; the client JS reads `code` and `fp`, then performs the POST below. `POST /pair` is the only endpoint that consumes a code.
-- A client that scans the QR and does not complete the POST within the code's lifetime must re-show the QR.
+- The Flutter app reads `code` and `fp` from the QR payload (or manual entry)
+  and pairs using `POST /pair` or the v2 `pair_request`. `POST /pair` is one of
+  the endpoints that consumes a code; on LAN the v2 `pair_request` also accepts
+  the QR code once (`PROTOCOL-V2.md` §5.1).
+- A client that scans the QR and does not complete pairing within the code's lifetime must re-show the QR.
 
 ### `POST /pair`
 Request body (JSON):
 ```json
-{"code": "123456", "device": "Pixel 8"}
+{"code": "123456", "device": "Pixel 8", "public_key": "<optional device public key>"}
 ```
 - `code`: exactly 6 ASCII digits.
 - `device`: 1–64 characters after trimming; used for display and logs.
+- `public_key` (optional, added for v2): the device's Ed25519 public key; when
+  present the device record is bound to that key.
 
 Response `200`:
 ```json
-{"token": "<opaque url-safe string>"}
+{"token": "<opaque url-safe string>", "device_id": "<id>", "server_key": "<b64>", "fingerprint": "<server identity sha256>"}
 ```
 - Token = `secrets.token_urlsafe(32)`: **256 bits of entropy**, 43 URL-safe characters.
 - The server stores **only** `sha256(token)` as lowercase hex, plus device name, created and last-seen timestamps. The plaintext token is never persisted or logged.
+- `token` and `device_id`/`server_key`/`fingerprint` are additive v2 fields on
+  the same response: a v2 app discards the token when `device_id` and
+  `fingerprint` are present and connects with `hello_v2`; an old v1 server
+  returns only `token`.
 
 ### Code lifecycle
 - One-time, **120 s** expiry, exactly 6 digits, generated with `secrets.randbelow(10**6)`.

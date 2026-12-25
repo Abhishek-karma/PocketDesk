@@ -249,9 +249,6 @@ class Gui:
     def notify_file(self, name: str, size: int) -> None:
         """No-op: the tray already shows the notification toast."""
 
-    def notify_approval(self, device: str, code: str) -> None:
-        """No-op: the tray already shows the approval code."""
-
     # ------------------------------------------------------------------ #
     # Internals
     # ------------------------------------------------------------------ #

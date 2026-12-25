@@ -10,7 +10,6 @@ import pytest
 
 from pocketdesk import __version__
 from pocketdesk.__main__ import _frozen_log_file, main
-from pocketdesk.app import _default_web_dir
 from pocketdesk.config import Settings
 
 
@@ -41,13 +40,6 @@ def test_frozen_log_file_only_in_pyinstaller(
     assert _frozen_log_file(settings) is None
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     assert _frozen_log_file(settings) == tmp_path / "logs" / "pocketdesk.log"
-
-
-def test_web_dir_uses_pyinstaller_bundle(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
-    assert _default_web_dir() == tmp_path / "web"
 
 
 def test_windows_version_metadata_tracks_package() -> None:

@@ -1,8 +1,8 @@
 # v1 regression checklist
 
-Baseline regression run for the frozen LAN v1 path. Run it before R1 and after
-every milestone in `docs/ROADMAP-REMOTE.md`. Do not change v1 behaviour to make
-an item pass; log failures in [`QA-BUG-TRACKER.md`](QA-BUG-TRACKER.md).
+Baseline regression run for the frozen LAN v1 path. Run it before each release
+and after every milestone in `docs/ROADMAP.md`. Do not change v1 behaviour to
+make an item pass; log failures in [`QA-BUG-TRACKER.md`](QA-BUG-TRACKER.md).
 
 Automated items run in CI (`.github/workflows/ci.yml`): server job on Linux,
 `server-windows` job on Windows, and `mobile` job on Linux.
@@ -11,7 +11,6 @@ Automated items run in CI (`.github/workflows/ci.yml`): server job on Linux,
 
 - [ ] Android: scan the PC QR code and connect on LAN.
 - [ ] Manual: enter PC address, pairing code and certificate fingerprint.
-- [ ] Web client: open `/`, check the fingerprint, pair with the 6-digit code.
 - [ ] Wrong code 5 times burns the code and locks the source; 7th request is
       rate limited; code expires after 120 s.
 - Automated: `test_auth.py` (one-time use, expiry, lockout, global limit),
@@ -90,6 +89,6 @@ Record the date, commit, platform and result for every run:
 | Date | Commit | Platform / client | Result | Notes |
 |---|---|---|---|---|
 | 2026-12-21 | 6b89d17 + R0 working tree | Linux (Freebuff VM), automated only | Partial pass | `flutter analyze` clean; `flutter test` 20 passed; doc scan clean. Server pytest not run in this VM. |
-| 2026-12-21 | b1c267f | Linux (Freebuff VM), automated only | Pass | `ruff check .` clean; `mypy src` clean (win32 target); server `pytest` 186 passed; `node --check` passed for all 7 web JS files; `flutter analyze` clean; `flutter test` 20 passed. CI run 50756399429: `server`, `server-windows` and `mobile` all succeeded. |
-| 2026-12-21 | 3afc805 | Linux (Freebuff VM), automated only | Pass | R1 split. `ruff check .` clean; `mypy src` clean; server `pytest` 216 passed (existing 186 unchanged, 30 new protocol golden tests); `node --check` passed; `flutter analyze` clean; `flutter test` 20 passed. CI run 50765096511: `server`, `server-windows` and `mobile` all succeeded. |
+| 2026-12-21 | b1c267f | Linux (Freebuff VM), automated only | Pass | `ruff check .` clean; `mypy src` clean (win32 target); server `pytest` 186 passed; `flutter analyze` clean; `flutter test` 20 passed. CI run 50756399429: `server`, `server-windows` and `mobile` all succeeded. |
+| 2026-12-21 | 3afc805 | Linux (Freebuff VM), automated only | Pass | R1 split. `ruff check .` clean; `mypy src` clean; server `pytest` 216 passed (existing 186 unchanged, 30 new protocol golden tests); `flutter analyze` clean; `flutter test` 20 passed. CI run 50765096511: `server`, `server-windows` and `mobile` all succeeded. |
 | 2026-12-21 | b1c267f | Windows PC + Android device, manual checklist | **Waived for now** | No Windows PC or Android device is available in this VM. The user waived this manual run on 2026-12-21 so R1 can start. Items above stay unchecked and must run before release. |

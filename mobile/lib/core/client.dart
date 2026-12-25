@@ -10,7 +10,6 @@ import 'device_key.dart';
 import 'models.dart';
 import 'pinning.dart';
 import 'protocol.dart';
-import 'relay_bridge.dart';
 
 part 'client_transport.dart';
 
@@ -25,9 +24,7 @@ class DeskClient {
     required this.onError,
     required this.onAuthFailed,
     required this.onFatal,
-    this.onPending,
     this.onPermissions,
-    this.onTrust,
   });
 
   final DeviceCredentials credentials;
@@ -39,9 +36,7 @@ class DeskClient {
   final void Function(String message) onError;
   final void Function(String message) onAuthFailed;
   final void Function(String message) onFatal;
-  final void Function(bool pending)? onPending;
   final void Function(List<String> permissions)? onPermissions;
-  final void Function(String trust)? onTrust;
 
   final StreamController<ScreenInfo> _screenInfos =
       StreamController<ScreenInfo>.broadcast();
@@ -59,14 +54,12 @@ class DeskClient {
 
   WebSocket? _socket;
   IOWebSocketChannel? _channel;
-  RelayBridge? _relayBridge;
   StreamSubscription<dynamic>? _subscription;
   HttpClient? _http;
   Timer? _pingTimer;
   Timer? _reconnectTimer;
   Timer? _handshakeTimer;
   bool _ready = false;
-  bool _pendingApproval = false;
   bool _manualClose = false;
   bool _disposed = false;
   int _attempt = 0;
@@ -86,30 +79,15 @@ class DeskClient {
     await _closeTransport();
     _ready = false;
     onStatus(_attempt == 0 ? LinkStatus.connecting : LinkStatus.reconnecting);
-    int? proxyPort;
-    if (credentials.relayUrl.isNotEmpty && credentials.routeId.isNotEmpty) {
-      await _closeRelayBridge();
-      _relayBridge = RelayBridge(
-        relayUrl: credentials.relayUrl,
-        routeId: credentials.routeId,
-      );
-      try {
-        proxyPort = await _relayBridge!.start();
-      } catch (_) {
-        // This attempt fails over to LAN. The next reconnect tries the relay
-        // again, so a temporary relay outage does not disable it forever.
-        await _closeRelayBridge();
-      }
-    }
-    final targetHost = proxyPort == null
-        ? credentials.endpoint.host
-        : '127.0.0.1';
-    final targetPort = proxyPort ?? credentials.endpoint.port;
-    final baseUri = Uri(scheme: 'https', host: targetHost, port: targetPort);
+    final baseUri = Uri(
+      scheme: 'https',
+      host: credentials.endpoint.host,
+      port: credentials.endpoint.port,
+    );
     final wsUri = Uri(
       scheme: 'wss',
-      host: targetHost,
-      port: targetPort,
+      host: credentials.endpoint.host,
+      port: credentials.endpoint.port,
       path: '/ws',
     );
     _http = pinnedHttpClient(credentials.fingerprint);
@@ -222,8 +200,6 @@ class DeskClient {
       _ready = true;
       _handshakeTimer?.cancel();
       _attempt = 0;
-      final pending = message['pending'] == true;
-      _pendingApproval = pending;
       final permissions = message['permissions'] is List
           ? (message['permissions'] as List).whereType<String>().toList()
           : <String>[];
@@ -233,22 +209,9 @@ class DeskClient {
         caps,
       );
       onPermissions?.call(permissions);
-      onPending?.call(pending);
       onStatus(LinkStatus.connected);
       _startPing();
-    } else if (type == 'session_approved') {
-      _pendingApproval = false;
-      onPending?.call(false);
     } else if (type == 'permissions') {
-      if (message['permissions'] is List) {
-        onPermissions?.call(
-          (message['permissions'] as List).whereType<String>().toList(),
-        );
-      }
-    } else if (type == 'trust_changed') {
-      if (message['trust'] is String) {
-        onTrust?.call(message['trust'] as String);
-      }
       if (message['permissions'] is List) {
         onPermissions?.call(
           (message['permissions'] as List).whereType<String>().toList(),
@@ -274,15 +237,6 @@ class DeskClient {
       }
       _serverErrors.add(message);
       final text = message['msg'] is String ? message['msg'] as String : code;
-      if (_pendingApproval &&
-          (code == 'auth_failed' ||
-              code == 'rate_limited' ||
-              code == 'not_approved')) {
-        // Wrong approval code or lockout: keep the pending session and
-        // do not drop the paired device credentials.
-        onError(text);
-        return;
-      }
       if (code == 'auth_failed' || code == 'unsupported') {
         _manualClose = true;
         final reason = message['msg'] is String
@@ -321,12 +275,6 @@ class DeskClient {
   bool send(Map<String, dynamic> message) {
     if (!_ready || _channel == null) return false;
     _channel!.sink.add(jsonEncode(message));
-    return true;
-  }
-
-  bool approve(String code) {
-    if (!_ready || _channel == null) return false;
-    _channel!.sink.add(jsonEncode({'t': 'approve_request', 'code': code}));
     return true;
   }
 

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from pocketdesk.desktop import DesktopKind
-
 from .ws_server_common import *
 from .ws_server_common import (
     _IDLE_ACTIVITY,
@@ -18,82 +16,9 @@ class WebSocketServerDispatch(WebSocketServerProtocol):
                 encode_message(error("bad_message", "already authenticated"))
             )
             return
-        if isinstance(message, ApproveRequest):
-            if not session.pending_approval:
-                await session.ws.send_str(
-                    encode_message(error("bad_message", "not pending"))
-                )
-                return
-            if self.pairing is None or not session.approval_flow:
-                await session.ws.send_str(
-                    encode_message(error("not_available", "pairing unavailable"))
-                )
-                return
-            internet = self._transport_profile() == "internet"
-            route_id = ""
-            if internet and self.relay_route_id is not None:
-                route_id = self.relay_route_id() or ""
-            try:
-                self.pairing.consume_approval(
-                    message.code,
-                    session.approval_flow,
-                    "" if internet else session.peer,
-                    route_id=route_id,
-                    device_id=session.device_id,
-                    relay=internet,
-                )
-            except PairingError as exc:
-                await session.ws.send_str(encode_message(error(exc.code, exc.msg)))
-                if exc.close:
-                    await self._close(session.ws, 4413)
-                return
-            session.approval_flow = ""
-            if session.approval_handle is not None:
-                cancel = getattr(session.approval_handle, "cancel", None)
-                if callable(cancel):
-                    cancel()
-                session.approval_handle = None
-            session.pending_approval = False
-            self._audit(
-                "approval_granted",
-                device_id=session.device_id,
-                device=session.device,
-            )
-            # Idle time starts when the session becomes active.
-            self._registry.touch(session)
-            await session.ws.send_str(
-                encode_message(
-                    SessionApproved(session=session.digest or session.device)
-                )
-            )
-            return
-        if session.pending_approval and not isinstance(message, Ping):
-            await session.ws.send_str(
-                encode_message(error("not_approved", "session is pending approval"))
-            )
-            return
         if isinstance(message, ControlRequest):
             await self._control_request(session)
             return
-        if self._is_desktop_message(message):
-            if not self._desktop_available:
-                await session.ws.send_str(
-                    encode_message(error("not_available", "no active desktop"))
-                )
-                return
-            if (
-                session.unattended
-                and self._desktop_state.kind is not DesktopKind.ACTIVE
-            ):
-                await session.ws.send_str(
-                    encode_message(
-                        error(
-                            "not_available",
-                            "unattended session requires an unlocked desktop",
-                        )
-                    )
-                )
-                return
         # Enforce per-device permissions before any feature handling.
         required = self._required_permission(message, bool(session.session_id))
         if required is not None:
@@ -126,28 +51,9 @@ class WebSocketServerDispatch(WebSocketServerProtocol):
         elif isinstance(message, ScreenAck):
             self._screen.ack(session, message.seq)
         elif isinstance(message, FileBegin):
-            if (
-                self._transport_profile() == "internet"
-                and message.size > self.settings.relay_session_max_bytes
-            ):
-                # Keep the relay session cap as an early rejection boundary.
-                await session.ws.send_str(
-                    encode_message(
-                        error(
-                            "too_large",
-                            "file exceeds the relay session limit",
-                            message.id,
-                        )
-                    )
-                )
-            else:
-                await self._files.begin(session, message)
+            await self._files.begin(session, message)
         elif isinstance(message, FileCreditRequest):
-            if session.pending_approval:
-                await session.ws.send_str(
-                    encode_message(error("not_approved", "session is pending approval"))
-                )
-            elif "files.upload" not in self._session_permissions(session):
+            if "files.upload" not in self._session_permissions(session):
                 await session.ws.send_str(
                     encode_message(error("forbidden", "permission denied"))
                 )
@@ -223,53 +129,6 @@ class WebSocketServerDispatch(WebSocketServerProtocol):
                 Media,
                 Present,
                 System,
-            ),
-        )
-
-    @staticmethod
-    def _is_desktop_message(message: BaseModel) -> bool:
-        from pocketdesk.protocol.messages import (
-            Click,
-            Down,
-            Hotkey,
-            Key,
-            Media,
-            Move,
-            PointerAbs,
-            Present,
-            ScreenAck,
-            ScreenStart,
-            ScreenStop,
-            ScreenUpdate,
-            Scroll,
-            System,
-            TapAbs,
-            Text,
-            Up,
-            Zoom,
-        )
-
-        return isinstance(
-            message,
-            (
-                Move,
-                Click,
-                Down,
-                Up,
-                Scroll,
-                Zoom,
-                TapAbs,
-                PointerAbs,
-                Text,
-                Key,
-                Hotkey,
-                Media,
-                Present,
-                System,
-                ScreenStart,
-                ScreenUpdate,
-                ScreenStop,
-                ScreenAck,
             ),
         )
 

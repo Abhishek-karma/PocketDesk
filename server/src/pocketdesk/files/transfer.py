@@ -20,7 +20,21 @@ from pocketdesk.auth.devices import DeviceStore
 from pocketdesk.config import Settings
 
 RECEIVED_DIR_NAME = "Received"
-EXECUTABLE_EXTENSIONS = {".exe", ".bat", ".cmd", ".ps1", ".msi", ".scr"}
+EXECUTABLE_EXTENSIONS = {
+    ".exe",
+    ".bat",
+    ".cmd",
+    ".ps1",
+    ".msi",
+    ".scr",
+    ".vbs",
+    ".js",
+    ".hta",
+    ".lnk",
+    ".jar",
+    ".reg",
+    ".com",
+}
 INVALID_FILENAME_CHARS = '<>:"|?*'
 RESERVED_NAMES = {
     "con",

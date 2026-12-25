@@ -1,4 +1,4 @@
-"""Unit tests for cursor compositing, cropping and secure-desktop helpers."""
+"""Unit tests for cursor compositing, cropping and capture helpers."""
 
 from __future__ import annotations
 
@@ -109,24 +109,8 @@ def test_crop_cursor_trims_transparent_margin_and_keeps_hotspot() -> None:
     assert cursor._crop_cursor(bytes(size * size * 4), size, 2, 0, 0) is None
 
 
-@pytest.mark.parametrize(
-    ("name", "expected"),
-    [
-        ("Default", False),
-        ("default", False),
-        ("Winlogon", True),
-        ("", True),
-        (None, True),
-    ],
-)
-def test_secure_desktop_name(name: str | None, expected: bool) -> None:
-    assert cursor.is_secure_desktop_name(name) is expected
-
-
 def test_non_windows_helpers(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cursor.platform, "system", lambda: "Linux")
-    assert cursor.input_desktop_name() == "Default"
-    assert cursor.is_secure_desktop() is False
     assert cursor.WindowsCursorProvider().snapshot() is None
 
 

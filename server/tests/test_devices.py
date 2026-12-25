@@ -23,8 +23,6 @@ from pocketdesk.config import Settings
 from pocketdesk.input.base import Injectors
 from pocketdesk.transport.discovery import Discovery
 
-WEB_DIR = Path(__file__).parents[1] / "web"
-
 
 def test_migrates_tokens_json_to_device_records(tmp_path: Path) -> None:
     clock = FakeClock()
@@ -187,7 +185,6 @@ async def test_migrated_device_connects_with_v1_token(
     )
     server = PocketDeskServer(
         settings,
-        web_dir=WEB_DIR,
         injectors=Injectors(),
         screen_source=None,
     )

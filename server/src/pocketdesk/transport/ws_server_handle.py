@@ -91,20 +91,12 @@ class WebSocketServerHandle(WebSocketServerProtocol):
                             hello_handle.cancel()
                             idle_handle.cancel()
                             self._registry.connect(digest, ws)
-                            if not session.pending_approval:
-                                self._arm_idle(session)
-                            self._arm_expiry(session)
+                            self._arm_idle(session)
                             if self.paused:
                                 await self._close(ws, 1001)
                                 break
                         continue
 
-                    if session.expires_at > 0 and self.clock.now() > session.expires_at:
-                        await ws.send_str(
-                            encode_message(error("session_expired", "session expired"))
-                        )
-                        await self._close(ws, 4401)
-                        break
                     message_type = str(getattr(parsed, "t", ""))
                     decision = session.limiter.check(message_type)
                     if decision.close:
@@ -127,10 +119,7 @@ class WebSocketServerHandle(WebSocketServerProtocol):
                     before_activity = session.last_activity
                     try:
                         await self._dispatch(session, parsed)
-                        if (
-                            session.last_activity > before_activity
-                            and not session.pending_approval
-                        ):
+                        if session.last_activity > before_activity:
                             self._arm_idle(session)
                     except Exception:
                         LOGGER.exception("input injection failed")
@@ -164,13 +153,6 @@ class WebSocketServerHandle(WebSocketServerProtocol):
                             )
                         )
                     elif frame_type == FILE_CHUNK:
-                        if session.pending_approval:
-                            await ws.send_str(
-                                encode_message(
-                                    error("not_approved", "session is pending approval")
-                                )
-                            )
-                            continue
                         if "files.upload" not in self._session_permissions(session):
                             await ws.send_str(
                                 encode_message(error("forbidden", "permission denied"))
@@ -191,8 +173,6 @@ class WebSocketServerHandle(WebSocketServerProtocol):
             hello_handle.cancel()
             idle_handle.cancel()
             self._cancel_handle(session.idle_handle)
-            self._cancel_handle(session.expiry_handle)
-            self._cancel_handle(session.approval_handle)
             self._arbiter.unregister(session)
             if session.session_id:
                 self._recent_drops[session.session_id] = self.clock.now()
@@ -200,8 +180,6 @@ class WebSocketServerHandle(WebSocketServerProtocol):
             await self._screen.cleanup(session)
             await self._files.cleanup(session)
             await self._input.cleanup(session)
-            if session.approval_flow and self.pairing is not None:
-                self.pairing.cancel_flow(session.approval_flow)
             if session.authenticated:
                 self._audit(
                     "session_end",

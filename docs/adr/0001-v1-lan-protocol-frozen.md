@@ -2,16 +2,16 @@
 
 - Status: accepted
 - Date: 2026-12-21
-- Related: `docs/PROTOCOL.md`, `docs/PROTOCOL-V2.md`, `docs/AUDIT.md`
+- Related: `docs/PROTOCOL.md`, `docs/PROTOCOL-V2.md`
 
 ## Context
 
 The repository ships a working LAN product: aiohttp TLS on port 8765, one-time
 QR pairing, hashed bearer tokens, strict pydantic message validation and the
-`0x01`/`0x02` binary frames. Existing Flutter, browser and packaged server
-versions exchange these messages. The next phase adds internet access,
-sessions and device keys. A clean rewrite would break installed phones and
-lose tested security logic.
+`0x01`/`0x02` binary frames. Existing Flutter and packaged server versions
+exchange these messages. The v2 LAN handshake adds device keys, sessions and
+permissions. A clean rewrite would break installed phones and lose tested
+security logic.
 
 ## Decision
 
@@ -19,9 +19,8 @@ lose tested security logic.
   clients. Any change to v1 is additive only (optional fields, new message
   types handled with `unknown_type` degradation).
 - New handshake, session, permission and pairing flows use a v2 handshake in
-  `docs/PROTOCOL-V2.md`. The server accepts both v1 and v2.
-- New transports carry the same session protocol inside end-to-end TLS; they
-  do not change LAN behaviour.
+  `docs/PROTOCOL-V2.md`. The server accepts both v1 and v2 on the LAN.
+- No internet transport is part of v1; the LAN behaviour is the only path.
 
 ## Consequences
 

@@ -1,0 +1,184 @@
+# Requirements and Acceptance Criteria
+
+PocketDesk v1 is a **LAN-only phone remote for your own PC**: one Android
+(Flutter) app and one Windows server running as a normal-user tray app. The
+phone and the PC are on the same private network. There is no internet relay,
+no unattended access, no browser client and no cloud account.
+
+Each requirement below has testable acceptance criteria. Automated coverage is
+named where it exists; anything that needs a physical phone, a real network
+drop or real Windows input stays a **manual** check in
+[`TESTING.md`](TESTING.md) and is not marked verified by automated runs.
+
+## R1. Pair once by QR or manual code; reconnect automatically
+
+**Behaviour**
+- The PC shows a QR payload
+  `https://<ip>:<port>/?code=<6-digit>&fp=<cert-sha256>` and a manual pairing
+  code. Codes are 6 digits, expire after 120 s and are single-use.
+- The Android app pairs with the QR payload or by entering address, port,
+  6-digit code and the 64-character certificate fingerprint.
+- Pairing binds the phone's device public key to a PC-side device record
+  (`%APPDATA%\PocketDesk\devices.json`). The app stores its private device key
+  in secure storage and pins the server identity fingerprint; it does not keep a
+  reusable bearer token for new pairings.
+- After pairing, the app reconnects automatically without re-pairing:
+  exponential backoff `1, 2, 4, 8, 10, 10 … s` (cap 10 s, ±20 % jitter). The
+  app must receive `hello_ok` again before input resumes.
+- Pairing is rate-limited: 5 wrong codes burn the code; 5 failures from one
+  source within 5 minutes lock that source for 5 minutes; global limit 20
+  pairing requests per minute per PC.
+
+**Acceptance criteria**
+- [ ] Fresh QR or manual pairing completes in under 3 s. *(manual, physical phone)*
+- [ ] Wrong code → `auth_failed`; 5 wrong codes burn the code; an expired or
+      already-used code fails; the sixth attempt → `rate_limited`.
+- [ ] Kill Wi-Fi for 10 s and restore: the app reconnects without re-pairing.
+      *(manual; reconnect logic covered by widget tests)*
+- [ ] A revoked device fails with `auth_failed` on the next connect; a live
+      socket for that device is closed on revoke.
+- [ ] QR and manual pairing both succeed against the current server, and the
+      v1 fallback works for older servers. *(QA-011, QA-012)*
+- [ ] A certificate fingerprint mismatch is rejected by the app before any
+      `hello`/`hello_v2` is sent.
+
+## R2. Touchpad and keyboard, including Unicode and shortcuts
+
+**Behaviour**
+- Touchpad: one-finger move, tap = left click, double tap = double click,
+  tap-and-hold drag, two-finger tap = right click, two-finger scroll, pinch
+  zoom, on-screen left/right/middle buttons, and the scroll rail.
+- Keyboard: native phone text input is sent as `text` (≤ 256 characters per
+  message), deletions as `backspace`, Return as `enter`; special-key bar
+  (Esc, Tab, Ctrl, Alt, Shift, Win, arrows, F1–F12, Del, Home, End, PgUp/PgDn),
+  sticky modifiers and shortcut presets (Copy, Paste, Undo, Alt+Tab, Win+D).
+- Unicode text is injected with the platform Unicode mechanism; key names are
+  restricted to the allowlist (`bad_key` otherwise).
+- Rate limits: pointer 200/s, text (`text`, `key`) 20/s, hotkey 10/s, other
+  20/s.
+
+**Acceptance criteria**
+- [ ] Typing `Hello, World! ñ 😀` in Notepad lands correctly on the PC. *(manual)*
+- [ ] Backspace, Enter, arrow keys, sticky Ctrl+C and Win+D work. *(manual)*
+- [ ] `key` with `k:"powershell"` → `bad_key`.
+- [ ] After typing text, click buttons, backspace, scroll and zoom keep working
+      (QA-001 regression test present and passing).
+- [ ] No stuck mouse button or key after lift, disconnect, pause/panic or
+      screen stop.
+- [ ] Input-to-cursor latency ≤ 50 ms on 5 GHz Wi-Fi. *(manual)*
+
+## R3. View and control the screen
+
+**Behaviour**
+- The phone starts, updates and stops a JPEG screen stream (`screen_start`,
+  `screen_update`, `screen_stop`, `screen_ack`; binary `0x01` frames ≤ 512 KiB).
+- Defaults 15 fps, quality 60, scale 0.5 with adaptive quality; presets
+  Smooth/Balanced/Sharp/Custom; cursor visible in frames; idle frames skipped.
+- Control mode sends `tap_abs`/`pointer_abs` mapped into the streamed monitor
+  rect; long-press = right click; drag, two-finger scroll, two-finger tap;
+  View mode sends no pointer messages; precision loupe; multi-monitor selection.
+- Fullscreen/landscape/wake lock while streaming; pause on background and
+  auto-resume after reconnect only if streaming was active; a stream error
+  resets the view to inactive.
+
+**Acceptance criteria**
+- [ ] 1080p desktop is viewable at ≥ 10 fps on typical home Wi-Fi; PC CPU
+      < 25 % at defaults; static desktop < 5 % of one core. *(manual/perf)*
+- [ ] A tap lands within 5 px of the tapped point; a drag moves a window and
+      releases the button on lift, `screen_stop`, monitor change and
+      disconnect. *(manual)*
+- [ ] Two clients streaming different monitors each get taps mapped into their
+      own monitor.
+- [ ] View mode sends no input messages; a stream error returns to inactive.
+- [ ] Lock screen, sign-in screen and UAC secure desktop are **not** controlled;
+      the server never weakens or bypasses Windows security.
+
+## R4. Media and presentation keys
+
+**Behaviour**
+- Media: play/pause, next, previous, volume +/-, mute.
+- Presentation: next (`pagedown`), previous (`pageup`), start (`f5`), end
+  (`esc`), blank (`b`), with a visible presentation state.
+
+**Acceptance criteria**
+- [ ] Media keys work in Spotify/YouTube and presentation keys work in
+      PowerPoint/Google Slides. *(manual)*
+- [ ] Media/presentation messages are on the key allowlist and rate-limited.
+
+## R5. Phone-to-PC file upload with SHA-256 verification
+
+**Behaviour**
+- `file_begin` → `0x02` chunks → `file_end`; the server verifies the SHA-256
+  digest and rejects a mismatch (`checksum_mismatch`), deleting the partial
+  file.
+- Files are written only inside `~/PocketDesk/Received/`; filenames are
+  sanitized (control/bidi rejection, basename, traversal removal, invalid
+  characters, reserved Windows names, 255-byte truncation, collision suffixes)
+  and never overwrite.
+- Maximum file size is 2 GiB (checked at `file_begin`), at most 2 concurrent
+  transfers, per-device and total quotas and a free-disk floor are enforced,
+  and an abandoned upload is discarded after the idle timeout.
+- Blocked executable extensions (unless `allow_executables = true`):
+  `.exe .bat .cmd .ps1 .msi .scr .vbs .js .hta .lnk .jar .reg .com` →
+  `forbidden`.
+- Progress is reported at most once per 500 ms per transfer; the PC is notified
+  on completion with the sanitized name and size.
+
+**Acceptance criteria**
+- [ ] A large file transfers intact and its SHA-256 matches. *(500 MB manual;
+      chunks/checksum automated)*
+- [ ] `../../x.txt`, `..\..\x.txt`, `C:\x.txt`, `CON.txt` and a 300-character
+      name are sanitized/rejected per `SECURITY.md` §8.
+- [ ] `payload.exe` and **every** blocked extension above return `forbidden`
+      with default settings (automated test per extension).
+- [ ] Wrong `sha256` on `file_end` → `checksum_mismatch` and no partial file.
+- [ ] Oversized chunk > 65,536 B → close 4409; disconnected mid-transfer deletes
+      only that connection's partial files.
+
+## R6. PC shows connected devices and can disconnect or revoke them; panic hotkey stops everything
+
+**Behaviour**
+- The tray/GUI lists paired devices and connected devices, with **Disconnect**
+  (closes that live socket) and **Revoke** (removes the device record and closes
+  live sessions), plus **Revoke all**.
+- Panic hotkey `Ctrl+Alt+Shift+P` (configurable) disconnects all clients,
+  releases held input and pauses the server: WS and `/pair` refuse new
+  connections until **Resume** from the tray or a restart.
+- The tray shows idle / waiting / connected / presenting / paused states.
+
+**Acceptance criteria**
+- [ ] Revoking a live device closes its session in under 2 s and the next
+      connect fails with `auth_failed`.
+- [ ] Disconnect closes only that device's live socket.
+- [ ] Panic disconnects all clients, releases held input and the server refuses
+      new connections until resumed.
+- [ ] "Revoke all" clears the device store and closes all live sessions.
+- [ ] Tray indicator shows the connected device name while a session is live.
+      *(manual, Windows tray)*
+
+## Security invariants (apply to all requirements)
+
+- **TLS only:** one self-signed TLS listener on port 8765; TLS 1.2 minimum,
+  1.3 preferred; no plaintext fallback.
+- **Certificate pinning:** the app verifies the certificate fingerprint (and
+  v2 server identity fingerprint) before sending `hello`/`hello_v2`; a mismatch
+  is rejected (close 4426 on a v2 identity change).
+- **Private networks only:** source addresses must be LAN/loopback
+  (`10/8`, `172.16/12`, `192.168/16`, `169.254/16`, `fc00::/7`, `fe80::/10`,
+  `127/8`, `::1`); foreign sources are refused before HTTP/WS handling; the
+  server refuses to start with no private interface.
+- **Auth gate:** the first WS message must authenticate within 5 s; no message
+  within 15 s on an authenticated socket closes 4000; unauthenticated sockets
+  receive nothing.
+- **Rate limits:** per-bucket limits on pairing, input, screen, files and
+  messages (`SECURITY.md` §7, §9); repeated abuse closes 4413.
+- **No secrets in logs:** tokens, pairing codes, private keys and typed text
+  are never logged.
+- **No outbound calls:** no telemetry, STUN/TURN, update check or relay.
+
+## Not in v1
+
+Internet relay / rendezvous, unattended access (no-person-at-the-PC sessions),
+UAC / lock-screen / sign-in-screen control, clipboard sync, audio streaming,
+iOS client, browser client, gamepad emulation, PC-to-phone file transfer,
+multi-user accounts.

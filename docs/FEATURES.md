@@ -1,13 +1,18 @@
 # Feature Specs & Acceptance Criteria
 
-All features run over the protocol in `PROTOCOL.md`. Settings named here map to the configuration table in `ARCHITECTURE.md`. The web client (Phase A) and Flutter app (Phase B) implement the same behaviour; Flutter adds strict TLS pinning and secure storage.
+All features run over the protocol in `PROTOCOL.md` (v1) and `PROTOCOL-V2.md`
+(v2, LAN). Settings named here map to the configuration table in
+`ARCHITECTURE.md`. The Flutter Android app is the only client. Requirements are
+summarised in [`REQUIREMENTS.md`](REQUIREMENTS.md).
 
 ## F1. Pairing & connection
 - Server shows QR + 6-digit code in the tray window and console.
-- QR opens the web landing page with `code` and `fp`; the user verifies the fingerprint (web) or the app pins it (Flutter), then pairs in **< 3 s**.
-- Client remembers the server token and reconnects automatically after Wi-Fi drop with exponential backoff: **1, 2, 4, 8, 10, 10, … s** (cap 10 s, ±20% jitter). Parsing `hello_ok` again is required before input resumes.
+- The app verifies the certificate fingerprint from the QR (or manual entry),
+  then pairs in **< 3 s** via `POST /pair` + v2 `hello_v2` (or the v2
+  `pair_request` manual flow).
+- Client remembers the device key / server identity pin and reconnects automatically after Wi-Fi drop with exponential backoff: **1, 2, 4, 8, 10, 10, … s** (cap 10 s, ±20% jitter). Parsing `hello_ok` again is required before input resumes.
 - mDNS lists nearby servers via `_pocketdesk._tcp` (TXT: name, version `v=1`, port — no codes or tokens).
-- First connection from a newly paired device shows a non-blocking PC notification with Disconnect/Revoke actions.
+- First connection from a newly paired device shows a non-blocking PC notification naming the device; Disconnect/Revoke are in the tray **Devices** menu.
 - **Accept:** pair, kill Wi-Fi 10 s, restore → reconnects without re-pairing; revoked device cannot reconnect.
 
 ## F2. Touchpad / mouse
@@ -43,11 +48,11 @@ All features run over the protocol in `PROTOCOL.md`. Settings named here map to 
 - Pick one or more files, upload with progress from `file_progress`; resume is not in v1.
 - `file_begin` → `0x02` chunks → `file_end`; SHA‑256 verified; saved to `~/PocketDesk/Received/` with the sanitizer in `SECURITY.md` §8.
 - PC notification on completion with sanitized name and size; failure shows a readable error (`too_large`, `checksum_mismatch`, `forbidden`).
-- **Accept:** a 500 MB file transfers intact (hash matches); `../../x.txt` and `payload.exe` are handled per `SECURITY.md`.
+- **Accept:** a 500 MB file transfers intact (hash matches); `../../x.txt` and `payload.exe` are handled per `SECURITY.md`; the blocked extension list includes `.vbs .js .hta .lnk .jar .reg .com`.
 
 ## F7. System controls & tray
 - Lock and sleep are opt-in (`allow_system_actions = false` by default); enabling in the PC UI adds the `system` cap and enables the phone buttons.
-- Tray menu: show QR, connected devices (disconnect/revoke), "Revoke all", settings, pause/resume, panic hotkey display, quit.
+- Tray menu: show QR, show pairing code, connected devices (disconnect/revoke), "Revoke all", per-device permissions, settings, pause/resume, panic hotkey display, quit.
 - Indicator colours/states per `SECURITY.md` §5; screen streaming shows an additional indicator.
 - **Accept:** disabled by default; enabling in the PC UI enables the buttons on the phone; panic hotkey disconnects all clients and pauses the server.
 
@@ -69,7 +74,7 @@ All features run over the protocol in `PROTOCOL.md`. Settings named here map to 
 - **Accept:** drag a window across the desktop from the phone; text is legible at the Sharp preset; taps land within 5 px at 2× zoom; right click works via long-press and two-finger tap; no stuck button after stop or Wi-Fi drop; View mode sends no pointer messages.
 
 ## F10. Screen streaming quality & lifecycle (Milestone 8)
-- The Windows cursor is visible in frames (server config `screen_capture_cursor`, default on). Remote control of the secure desktop, lock screen, sign-in screen and UAC prompts is implemented through the service/agent path and requires LocalSystem agent access in the active console session; the Windows service launches that agent automatically. Unattended sessions and agents without that access get `not_available`. Real Windows 10/11 verification is still open.
+- The Windows cursor is visible in frames (server config `screen_capture_cursor`, default on). UAC prompts, the lock screen and the sign-in screen are **not** controlled; the server runs as a normal-user tray app and never weakens or bypasses Windows security.
 - Idle detection: unchanged frames are not encoded or sent; capture drops to 2 fps after 1 s idle and 1 fps after 10 s. Cursor-only movement streams at a capped 10 fps; large changes resume the requested fps immediately.
 - Presets: Smooth (10 fps/40/0.4), Balanced (15/60/0.5, default), Sharp (20/80/0.75), Custom sliders. Values persist per device and are sent as `screen_update`; adaptive quality/fps from `PROTOCOL.md` §4.4 remains.
 - Immersive fullscreen with landscape lock (where supported) and a screen wake lock while streaming; both release on stop, background or error.
@@ -78,10 +83,12 @@ All features run over the protocol in `PROTOCOL.md`. Settings named here map to 
 - **Accept:** static desktop server CPU < 5% of one core (M7 measured ~49% while streaming); no visible freeze when content changes; 30-minute session has stable memory; Wi-Fi drop/reconnect resumes within 10 s; wake lock is released on stop.
 
 ## Out of scope for v1
-Gamepad emulation (removed from scope), audio streaming, remote file browser, clipboard sync (candidate v1.1), multi-user accounts, internet relay, Wayland, voice input, PC→phone file transfer.
+Internet relay, unattended access, UAC/lock/sign-in screen control, browser
+client, gamepad emulation, audio streaming, remote file browser, clipboard
+sync, iOS, multi-user accounts, Wayland, voice input, PC→phone file transfer.
 
 ## UX principles
 - Landscape for screen view; portrait for touchpad/keyboard.
 - Always show connection status and RTT (ms) from the `ping` timestamp; if RTT > 300 ms, show "Poor connection".
 - Errors are human-readable ("PC not reachable — are both devices on the same Wi-Fi?") and never expose tokens or codes.
-- The web client requires the one-time "I verified this fingerprint" step before storing a token; the Flutter app does this automatically via pinning.
+- The app pins the certificate and server identity fingerprints automatically.

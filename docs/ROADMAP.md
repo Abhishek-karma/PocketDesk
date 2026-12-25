@@ -1,8 +1,12 @@
 # Roadmap & Task Checklist
 
-> This file tracks the v1 LAN milestones (0–8). The next phase (internet,
-> device keys, sessions, service/agent split, relay) has its own roadmap in
-> [`ROADMAP-REMOTE.md`](ROADMAP-REMOTE.md).
+> This file tracks the v1 LAN milestones (0–8). The v1 scope is LAN-only; the
+> internet relay, unattended access, service/agent split and browser client
+> were removed from v1 and are preserved on the `archive/remote-features`
+> branch. Requirements are in [`REQUIREMENTS.md`](REQUIREMENTS.md).
+>
+> M2–M5 and M8 originally shipped a browser client; its items below are kept
+> as historical record only — the app is the only client in v1.
 
 Work top to bottom. Tick a box **in the same commit** as the work. Do not start a milestone until the previous one's **Done when** passes. Docs (`PROTOCOL.md`, `SECURITY.md`) are updated before code when behaviour changes.
 
@@ -59,8 +63,8 @@ Work top to bottom. Tick a box **in the same commit** as the work. Do not start 
 - [x] Features: touchpad, keyboard, screen, media/presentation, file upload
 - [x] Settings screen (sensitivity, scroll, natural scrolling, haptics, theme), connection status + latency
 - [x] Security test **14** from `SECURITY.md` §12
-**Done when:** every feature in `FEATURES.md` works from the native app on a real Android device (iOS builds).
-**Status:** `flutter analyze`, `flutter test`, Android debug APK build, and live core pairing/pinning/screen/file-upload smoke pass; physical-device acceptance and an iOS build remain manual checks.
+**Done when:** every feature in `FEATURES.md` works from the native app on a real Android device.
+**Status:** `flutter analyze`, `flutter test`, Android debug APK build, and live core pairing/pinning/screen/file-upload smoke pass; physical-device acceptance remains a manual check.
 
 ## Milestone 7 — Packaging & polish
 - [x] PyInstaller build; Windows installer (Inno Setup or MSIX); optional start-with-Windows
@@ -86,10 +90,10 @@ Plan and design notes: [`M8-PLAN.md`](M8-PLAN.md). Protocol changes are additive
 **Done when:** F8–F10 pass on a real phone over 5 GHz Wi-Fi, a 30-minute stream soak is clean, and `pytest`, `ruff check .`, `mypy src`, `flutter analyze` and `flutter test` are green.
 **Status (2026-12-25):** M8 implementation and automated checks are green: `flutter analyze`, `flutter test` (35 passed), server `ruff`/`mypy`, `npm`/Node JS syntax for all web files, headless-Chrome web smoke (`server/tools/web_smoke.py`, 16 checks), packaged EXE smoke (including native status window + Quit) and real Windows idle/static-desktop performance (4.5–4.7% of one core, zero idle encodes; see `PERF.md`). Release QA on 2026-12-25 fixed web screen-view crash/zoom/fling/lifecycle bugs, windowed-EXE startup crash on cp1252 console QR output, LAN QR-to-v2 pairing, and Windows test portability; findings are logged in `QA-BUG-TRACKER.md` (QA-006–QA-011). M8 is **not complete**: physical-phone QA, multi-monitor QA, 30-minute phone soak and clean Windows 10/11 install remain open (a connected Android device dropped off ADB before the live phone pass could finish). `FEATURES.md` F8–F10 acceptance on a physical phone is not verified.
 
-**Stretch (not required for Done when):** three-finger tap = middle click and three-finger swipe = Task View/Show desktop · picture-in-picture screen preview on the touchpad · WebP frame type `0x03` with JPEG fallback · text clipboard sync (candidate M9).
+**Stretch (not required for Done when):** three-finger tap = middle click and three-finger swipe = Task View/Show desktop · picture-in-picture screen preview on the touchpad · WebP frame type `0x03` with JPEG fallback.
 
 ## Backlog (post v1)
-Clipboard sync (M9 candidate) · PC→phone file transfer (M10 candidate) · audio
-streaming · WebRTC/H.264 video (R9) · monitor-spanning UI · relay server for
-remote use (R6). macOS, Linux, biometric app lock and localization are not in
-the active roadmap (frozen scope); existing working code is preserved.
+Out of v1 scope: internet connectivity, unattended access, clipboard sync,
+audio streaming, PC→phone file transfer, video codecs, multi-monitor UI.
+macOS, Linux, iOS, biometric app lock and localization are not in the active
+roadmap (frozen scope); existing working code is preserved.

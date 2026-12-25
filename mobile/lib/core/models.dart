@@ -72,8 +72,6 @@ class DeviceCredentials {
     this.serverName = '',
     this.deviceId = '',
     this.serverIdentityFingerprint = '',
-    this.relayUrl = '',
-    this.routeId = '',
     this.trust = '',
   });
 
@@ -85,8 +83,6 @@ class DeviceCredentials {
   final String serverName;
   final String deviceId;
   final String serverIdentityFingerprint;
-  final String relayUrl;
-  final String routeId;
   final String trust;
 
   bool get isKeyPaired =>
@@ -106,8 +102,6 @@ class DeviceCredentials {
     'server': serverName,
     'device_id': deviceId,
     'server_identity_fp': serverIdentityFingerprint,
-    'relay_url': relayUrl,
-    'route_id': routeId,
     'trust': trust,
   };
 
@@ -123,8 +117,6 @@ class DeviceCredentials {
       final device = map['device'];
       final deviceId = map['device_id'];
       final serverIdentityFingerprint = map['server_identity_fp'];
-      final relayUrl = map['relay_url'];
-      final routeId = map['route_id'];
       final trust = map['trust'];
       if (host is! String ||
           port is! int ||
@@ -144,8 +136,6 @@ class DeviceCredentials {
         serverIdentityFingerprint: serverIdentityFingerprint is String
             ? serverIdentityFingerprint
             : '',
-        relayUrl: relayUrl is String ? relayUrl : '',
-        routeId: routeId is String ? routeId : '',
         trust: trust is String ? trust : '',
       );
     } on FormatException {
@@ -157,8 +147,6 @@ class DeviceCredentials {
     String? serverName,
     String? deviceId,
     String? serverIdentityFingerprint,
-    String? relayUrl,
-    String? routeId,
     String? trust,
   }) => DeviceCredentials(
     host: host,
@@ -170,8 +158,6 @@ class DeviceCredentials {
     deviceId: deviceId ?? this.deviceId,
     serverIdentityFingerprint:
         serverIdentityFingerprint ?? this.serverIdentityFingerprint,
-    relayUrl: relayUrl ?? this.relayUrl,
-    routeId: routeId ?? this.routeId,
     trust: trust ?? this.trust,
   );
 }

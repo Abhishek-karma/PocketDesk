@@ -18,12 +18,11 @@ from pocketdesk.fs_security import restrict_file
 LAST_SEEN_SAVE_INTERVAL_S = 30.0
 DEVICE_ID_BYTES = 16
 STORE_VERSION = 1
-TRUST_ATTENDED_ONLY = "attended_only"
 TRUST_TRUSTED_ATTENDED = "trusted_attended"
-TRUST_TRUSTED_UNATTENDED = "trusted_unattended"
-VALID_TRUST_STATES = frozenset(
-    {TRUST_ATTENDED_ONLY, TRUST_TRUSTED_ATTENDED, TRUST_TRUSTED_UNATTENDED}
-)
+# Older records may store attended_only/trusted_unattended; they normalize to
+# trusted_attended on load (unattended access is not part of v1).
+_LEGACY_TRUST_STATES = frozenset({"attended_only", "trusted_unattended"})
+VALID_TRUST_STATES = frozenset({TRUST_TRUSTED_ATTENDED})
 # Least-privilege v2 set for legacy bearer tokens (docs/PROTOCOL-V2.md §4.2).
 LEGACY_PERMISSIONS: tuple[str, ...] = (
     "input.pointer",
@@ -83,9 +82,7 @@ class DeviceStore(DeviceStoreMixin):
         self._by_token_hash: dict[str, str] = {}
         self._lock = threading.RLock()
         self.revoke_hook: Callable[[str], None] | None = None
-        # Called with a device id when unattended access is turned off.
-        self.unattended_off_hook: Callable[[str], None] | None = None
-        # Called with a device id when trust or permissions change.
+        # Called with a device id when permissions change.
         self.policy_hook: Callable[[str], None] | None = None
         self._load()
 
@@ -141,9 +138,11 @@ class DeviceStore(DeviceStoreMixin):
             raise TypeError("bad permissions")
         if not all(isinstance(item, str) for item in raw_permissions):
             raise TypeError("bad permissions")
+        permissions = tuple(item for item in raw_permissions if item != "unattended")
         trust = value.get("trust", TRUST_TRUSTED_ATTENDED)
-        if trust not in VALID_TRUST_STATES:
+        if trust not in VALID_TRUST_STATES and trust not in _LEGACY_TRUST_STATES:
             raise ValueError("bad trust state")
+        trust = TRUST_TRUSTED_ATTENDED
         created = _as_float(value["created"])
         last_seen = _as_float(value["last_seen"])
         raw_upload_files = value.get("upload_files", {})
@@ -162,7 +161,7 @@ class DeviceStore(DeviceStoreMixin):
             name=name,
             token_hash=raw_hash,
             public_key=public_key,
-            permissions=tuple(raw_permissions),
+            permissions=permissions,
             trust=str(trust),
             created=created,
             last_seen=last_seen,
@@ -260,26 +259,14 @@ class DeviceStore(DeviceStoreMixin):
             self._save()
         return token
 
-    @staticmethod
-    def _sync_unattended(trust: str, permissions: tuple[str, ...]) -> tuple[str, ...]:
-        """Keep the `unattended` permission in line with the trust state."""
-        kept = tuple(item for item in permissions if item != "unattended")
-        if trust == TRUST_TRUSTED_UNATTENDED:
-            return (*kept, "unattended")
-        return kept
-
     def issue_device(
         self,
         name: str,
         public_key: str,
         *,
-        trust: str = TRUST_TRUSTED_ATTENDED,
         permissions: tuple[str, ...] = LEGACY_PERMISSIONS,
     ) -> DeviceRecord:
         """Create a key-only v2 device record and return it."""
-        if trust not in VALID_TRUST_STATES:
-            raise ValueError("bad trust state")
-        permissions = self._sync_unattended(trust, tuple(permissions))
         with self._lock:
             now = self._clock.now()
             record = DeviceRecord(
@@ -287,8 +274,8 @@ class DeviceStore(DeviceStoreMixin):
                 name=name,
                 token_hash=None,
                 public_key=public_key,
-                permissions=permissions,
-                trust=trust,
+                permissions=tuple(permissions),
+                trust=TRUST_TRUSTED_ATTENDED,
                 created=now,
                 last_seen=now,
             )

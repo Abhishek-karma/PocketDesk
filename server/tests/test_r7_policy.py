@@ -17,15 +17,11 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from pocketdesk.app import PocketDeskServer
 from pocketdesk.auth.devices import (
     LEGACY_PERMISSIONS,
-    TRUST_TRUSTED_ATTENDED,
-    TRUST_TRUSTED_UNATTENDED,
 )
 from pocketdesk.config import Settings
 from pocketdesk.input.base import Injectors
 from pocketdesk.protocol.codec import encode_file_chunk
 from pocketdesk.screen.capture import CapturedFrame, RawCapture
-
-WEB_DIR = Path(__file__).parents[1] / "web"
 
 
 class FakeScreen:
@@ -86,7 +82,6 @@ def _make_server(
     )
     return PocketDeskServer(
         settings,
-        web_dir=WEB_DIR,
         injectors=Injectors(),
         screen_source=screen_source,
         received_dir=tmp_path / "received",
@@ -102,11 +97,10 @@ async def _connect(
     server: PocketDeskServer,
     *,
     permissions: tuple[str, ...] = LEGACY_PERMISSIONS,
-    trust: str = TRUST_TRUSTED_ATTENDED,
 ) -> tuple[Any, str]:
     key = Ed25519PrivateKey.generate()
     record = server.tokens.devices.issue_device(
-        "Phone", _public_b64(key), trust=trust, permissions=permissions
+        "Phone", _public_b64(key), permissions=permissions
     )
     ws = await client.ws_connect(f"https://127.0.0.1:{server.port}/ws", ssl=False)
     await ws.receive_json()  # challenge
@@ -192,12 +186,10 @@ async def test_live_permission_change_pushes_and_applies_immediately(
 
             assert server.set_device_permission(device_id, "input.pointer", False)
             assert server.set_device_permission(device_id, "input.system", True)
+            await _recv_type(ws, "permissions")
             pushed = await _recv_type(ws, "permissions")
             assert "input.system" in pushed["permissions"]
             assert "input.pointer" not in pushed["permissions"]
-            trust = await _recv_type(ws, "trust_changed")
-            assert trust["trust"] == TRUST_TRUSTED_ATTENDED
-            assert "input.system" in trust["permissions"]
 
             await ws.send_str(json.dumps({"t": "move", "dx": 3, "dy": 0}))
             assert (await _recv_type(ws, "error"))["code"] == "forbidden"
@@ -236,7 +228,6 @@ async def test_removing_screen_view_stops_active_stream(
             assert info["w"] == 64
             assert server.set_device_permission(device_id, "screen.view", False)
             await _recv_type(ws, "permissions")
-            await _recv_type(ws, "trust_changed")
             for _ in range(100):
                 session = next(iter(server.ws_server._registry.sessions()))
                 if session.screen.streamer is None and not session.streaming:
@@ -269,7 +260,6 @@ async def test_removing_files_upload_cancels_partial_upload(
 
             assert server.set_device_permission(device_id, "files.upload", False)
             await _recv_type(ws, "permissions")
-            await _recv_type(ws, "trust_changed")
             for _ in range(100):
                 if not list(received.glob("*.part")):
                     break
@@ -307,51 +297,6 @@ async def test_v1_system_keeps_server_cap_rule(
             await ws.send_str(json.dumps({"t": "ping", "n": 3}))
             assert await ws.receive_json() == {"t": "pong", "n": 3}
             assert ("system", "lock") in server.injectors.media.calls
-            await ws.close()
-    finally:
-        await server.stop()
-
-
-@pytest.mark.asyncio
-async def test_trusted_unattended_without_permission_needs_approval(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    server = _make_server(tmp_path, monkeypatch)
-    key = Ed25519PrivateKey.generate()
-    record = server.tokens.devices.issue_device(
-        "Phone", _public_b64(key), trust=TRUST_TRUSTED_UNATTENDED
-    )
-    server.tokens.devices.set_permissions(
-        record.device_id, tuple(p for p in record.permissions if p != "unattended")
-    )
-    await server.start()
-    try:
-        async with ClientSession() as client:
-            ws = await client.ws_connect(
-                f"https://127.0.0.1:{server.port}/ws", ssl=False
-            )
-            await ws.receive_json()
-            nonce = secrets.token_hex(8)
-            data = (
-                f"{record.device_id}:{nonce}:{server.server_identity.fingerprint}"
-            ).encode()
-            await ws.send_str(
-                json.dumps(
-                    {
-                        "t": "hello_v2",
-                        "v": 2,
-                        "device_id": record.device_id,
-                        "nonce": nonce,
-                        "signature": base64.b64encode(key.sign(data)).decode(),
-                        "timestamp": int(time.time()),
-                    }
-                )
-            )
-            reply = await ws.receive_json()
-            assert reply["t"] == "hello_ok"
-            assert reply.get("pending") is True
-            await ws.send_str(json.dumps({"t": "move", "dx": 1, "dy": 1}))
-            assert (await ws.receive_json())["code"] == "not_approved"
             await ws.close()
     finally:
         await server.stop()

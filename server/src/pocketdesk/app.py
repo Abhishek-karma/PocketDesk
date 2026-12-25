@@ -8,10 +8,9 @@ import os
 import sys
 import tempfile
 import threading
-from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Final, cast
+from typing import Final, cast
 
 from aiohttp import web
 
@@ -49,15 +48,6 @@ class ServerSnapshot:
     paired: tuple[TokenRecord, ...]
     connected: tuple[ClientInfo, ...]
     pairing_code: str = ""
-    approval_prompts: tuple[tuple[str, str], ...] = ()
-
-
-def _default_web_dir() -> Path:
-    """Resolve the bundled web client in both a source tree and PyInstaller."""
-    bundled = getattr(sys, "_MEIPASS", None)
-    if bundled:
-        return Path(bundled) / "web"
-    return Path(__file__).parents[2] / "web"
 
 
 from .app_runtime import PocketDeskServerRuntime
@@ -71,49 +61,26 @@ class PocketDeskServer(PocketDeskServerRuntime):
         settings: Settings,
         clock: Clock | None = None,
         injectors: Injectors | None = None,
-        web_dir: Path | None = None,
         hello_timeout: float = 5.0,
         idle_timeout: float = 15.0,
         screen_source: ScreenSource | None | object = _UNSET,
         received_dir: Path | None = None,
-        service_mode: bool = False,
-        agent_ipc_port: int = 0,
-        relay_url: str = "",
     ) -> None:
         self.settings = settings
         self.allow_system_actions = settings.allow_system_actions
         self.paused = False
-        self.service_mode = bool(service_mode)
-        self.agent_ipc_port = int(agent_ipc_port)
-        self.relay_url = relay_url or getattr(settings, "relay_url", "")
-        self.agent_connected = False
-        self.agent_session = None
-        self.agent_ipc_token: str | None = None
         from pocketdesk.identity import ServerIdentity
 
         self.server_identity = ServerIdentity.load_or_create(
             settings.config_dir / "server_identity.key"
         )
         self.clock: Clock = clock or SystemClock()
-        if injectors is not None:
-            self.injectors = injectors
-        elif self.service_mode:
-            from pocketdesk.agent_proxy import make_remote_injectors
-
-            self.injectors = make_remote_injectors(self)
-        else:
-            self.injectors = build_injectors()
+        self.injectors = injectors if injectors is not None else build_injectors()
         self.screen_source: ScreenSource | None
         if screen_source is _UNSET:
-            if self.service_mode:
-                from pocketdesk.agent_proxy import RemoteScreenSource
-
-                self.screen_source = RemoteScreenSource(self)
-            else:
-                self.screen_source = build_screen_source()
+            self.screen_source = build_screen_source()
         else:
             self.screen_source = cast(ScreenSource | None, screen_source)
-        self.web_dir = web_dir or _default_web_dir()
         self.received_dir = received_dir or default_received_dir()
         self.addresses = private_addresses()
         # TLS material is created in start() only after the network
@@ -123,34 +90,14 @@ class PocketDeskServer(PocketDeskServerRuntime):
         self.pairing = PairingManager(settings, self.clock)
         self.audit = AuditLog(settings.config_dir / "audit.log", self.clock)
         self._pair_flow_id = ""
-        self.on_approval_required: Callable[[str, str], None] | None = None
         self._qr_image: Path | None = None
         self._qr_cleanup: threading.Timer | None = None
 
-        from pocketdesk.desktop import (
-            DesktopKind,
-            DesktopState,
-            desktop_capabilities_available,
-            detect_desktop_state,
-        )
-        from pocketdesk.secure_desktop import has_secure_desktop_access
-
-        if self.service_mode:
-            self.desktop_state = DesktopState(DesktopKind.NONE, "")
-            self.secure_desktop_supported = False
-        else:
-            self.desktop_state = detect_desktop_state()
-            self.secure_desktop_supported = has_secure_desktop_access()
-        desktop_available = desktop_capabilities_available(
-            self.desktop_state, self.secure_desktop_supported
-        )
-        caps: list[str] = []
-        if desktop_available:
-            caps.extend(BASE_CAPS)
-            if self.screen_source is not None:
-                caps.append("screen")
-            if self.allow_system_actions:
-                caps.append("system")
+        caps: list[str] = list(BASE_CAPS)
+        if self.screen_source is not None:
+            caps.append("screen")
+        if self.allow_system_actions:
+            caps.append("system")
         caps.append("files")
         # De-duplicate while preserving order.
         seen: set[str] = set()
@@ -160,7 +107,6 @@ class PocketDeskServer(PocketDeskServerRuntime):
                 seen.add(cap)
                 deduped.append(cap)
         caps = deduped
-        self._relay_client: Any = None
         self.ws_server = WebSocketServer(
             settings,
             self.tokens,
@@ -172,31 +118,17 @@ class PocketDeskServer(PocketDeskServerRuntime):
             hello_timeout=hello_timeout,
             idle_timeout=idle_timeout,
             single_controller=settings.single_controller,
-            desktop_available=desktop_available,
-            desktop_state=self.desktop_state,
-            secure_desktop_supported=self.secure_desktop_supported,
             server_identity=self.server_identity,
             pairing=self.pairing,
-            relay_route_id=lambda: (
-                self._relay_client.route_id if self._relay_client is not None else ""
-            ),
             audit=self.audit,
         )
-        self.ws_server.on_approval_required = self._handle_approval_required
         self.app = create_app(
             HttpContext(
                 self.pairing,
                 self.tokens,
                 self.ws_server,
-                self.web_dir,
                 is_paused=lambda: self.paused,
                 server_identity=self.server_identity,
-                relay_url=self.relay_url,
-                relay_route_id=lambda: (
-                    self._relay_client.route_id
-                    if self._relay_client is not None
-                    else ""
-                ),
                 audit=self.audit,
             )
         )
@@ -277,13 +209,6 @@ class PocketDeskServer(PocketDeskServerRuntime):
         except OSError:
             LOGGER.debug("could not open the QR image", exc_info=True)
 
-    def _handle_approval_required(self, device: str, code: str) -> None:
-        if self.on_approval_required is not None:
-            try:
-                self.on_approval_required(device, code)
-            except Exception:
-                LOGGER.debug("approval notifier failed", exc_info=True)
-
     def snapshot(self) -> ServerSnapshot:
         code = ""
         if self._pair_flow_id:
@@ -294,5 +219,4 @@ class PocketDeskServer(PocketDeskServerRuntime):
             paired=self.tokens.all(),
             connected=self.ws_server.client_snapshot(),
             pairing_code=code,
-            approval_prompts=self.ws_server.pending_approvals(),
         )

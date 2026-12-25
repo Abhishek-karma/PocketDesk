@@ -18,11 +18,6 @@ class Challenge(_Model):
     methods: list[str] = Field(default_factory=lambda: ["device_key", "legacy_token"])
 
 
-class SessionApproved(_Model):
-    t: Literal["session_approved"] = "session_approved"
-    session: str
-
-
 class PairOk(_Model):
     t: Literal["pair_ok"] = "pair_ok"
     device_id: str
@@ -39,8 +34,7 @@ class HelloOk(_Model):
     caps: list[str]
     server_key: str | None = None
     fingerprint: str | None = None
-    # v2 only; omitted for v1 and for active sessions (keeps v1 golden output).
-    pending: bool | None = None
+    # v2 only; omitted for v1 (keeps v1 golden output unchanged).
     permissions: list[str] | None = None
 
 
@@ -48,12 +42,6 @@ class Permissions(_Model):
     t: Literal["permissions"] = "permissions"
     permissions: list[str]
     session: str
-
-
-class TrustChanged(_Model):
-    t: Literal["trust_changed"] = "trust_changed"
-    trust: str
-    permissions: list[str]
 
 
 class Pong(_Model):

@@ -111,7 +111,6 @@ def make_server(
         settings,
         injectors=Injectors(),
         screen_source=screen_source,
-        web_dir=Path(__file__).parents[1] / "web",
     )
 
 

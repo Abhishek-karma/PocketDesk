@@ -8,7 +8,6 @@ extension DeskClientTransport on DeskClient {
   void _onDone() {
     final closeCode = _socket?.closeCode;
     _ready = false;
-    _pendingApproval = false;
     _handshakeTimer?.cancel();
     _stopPing();
     _subscription = null;
@@ -63,12 +62,6 @@ extension DeskClientTransport on DeskClient {
     _channel?.sink.add(jsonEncode(message));
   }
 
-  Future<void> _closeRelayBridge() async {
-    final bridge = _relayBridge;
-    _relayBridge = null;
-    if (bridge != null) await bridge.close();
-  }
-
   Future<void> _closeTransport() async {
     await _subscription?.cancel();
     _subscription = null;
@@ -77,6 +70,5 @@ extension DeskClientTransport on DeskClient {
     _channel = null;
     _http?.close(force: true);
     _http = null;
-    await _closeRelayBridge();
   }
 }

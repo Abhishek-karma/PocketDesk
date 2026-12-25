@@ -145,7 +145,6 @@ def _server(
         settings,
         injectors=Injectors(),
         screen_source=screen,
-        web_dir=Path(__file__).parents[1] / "web",
     )
 
 

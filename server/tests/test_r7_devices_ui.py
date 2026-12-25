@@ -1,4 +1,4 @@
-"""R7 PC Devices UI/tray, audit log, pairing codes and live revoke."""
+"""PC Devices UI/tray, audit log, pairing codes and live revoke."""
 
 from __future__ import annotations
 
@@ -17,10 +17,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from pocketdesk.app import PocketDeskServer, ServerSnapshot
 from pocketdesk.auth.audit import AuditLog
-from pocketdesk.auth.devices import (
-    TRUST_TRUSTED_ATTENDED,
-    TRUST_TRUSTED_UNATTENDED,
-)
+from pocketdesk.auth.devices import TRUST_TRUSTED_ATTENDED
 from pocketdesk.auth.tokens import TokenRecord
 from pocketdesk.clock import FakeClock
 from pocketdesk.config import Settings
@@ -32,8 +29,6 @@ from pocketdesk.ui.tray import (
     format_last_seen,
     trust_label,
 )
-
-WEB_DIR = Path(__file__).parents[1] / "web"
 
 
 def _make_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> PocketDeskServer:
@@ -49,7 +44,6 @@ def _make_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> PocketDeskS
     )
     return PocketDeskServer(
         settings,
-        web_dir=WEB_DIR,
         injectors=Injectors(),
         screen_source=None,
         received_dir=tmp_path / "received",
@@ -134,9 +128,9 @@ def test_audit_log_writes_events_without_secrets(tmp_path: Path) -> None:
         assert secret not in raw
 
 
-def test_tray_devices_help_and_unattended_confirmation() -> None:
+def test_tray_devices_help_and_permission_actions() -> None:
     assert format_last_seen(0) == "never"
-    assert trust_label(TRUST_TRUSTED_UNATTENDED) == "unattended"
+    assert trust_label(TRUST_TRUSTED_ATTENDED) == "trusted (attended)"
 
     calls: list[tuple[str, ...]] = []
     record = TokenRecord(
@@ -155,7 +149,6 @@ def test_tray_devices_help_and_unattended_confirmation() -> None:
         paired=(record,),
         connected=(),
         pairing_code="123456",
-        approval_prompts=(("Pixel 8", "654321"),),
     )
     actions = TrayActions(
         show_qr=lambda: calls.append(("qr",)),
@@ -164,9 +157,6 @@ def test_tray_devices_help_and_unattended_confirmation() -> None:
         revoke=lambda digest: calls.append(("revoke", digest)),
         revoke_all=lambda: calls.append(("revoke_all",)),
         set_allow_system=lambda enabled: calls.append(("system", str(enabled))),
-        set_unattended=lambda digest, enabled: calls.append(
-            ("unattended", digest, str(enabled))
-        ),
         set_permission=lambda digest, perm, enabled: calls.append(
             ("permission", digest, perm, str(enabled))
         ),
@@ -175,28 +165,16 @@ def test_tray_devices_help_and_unattended_confirmation() -> None:
         panic=lambda: None,
         quit=lambda: None,
     )
-    answer = False
-    tray = Tray(
-        lambda: snapshot, actions, "ctrl+alt+shift+p", confirm=lambda _t: answer
-    )
+    tray = Tray(lambda: snapshot, actions, "ctrl+alt+shift+p")
 
-    tray._toggle_unattended("dev-1", True, "Pixel 8")
-    assert calls == []
-    answer = True
-    tray._toggle_unattended("dev-1", True, "Pixel 8")
-    assert calls == [("unattended", "dev-1", "True")]
-
-    calls.clear()
     tray._permission_action("dev-1", "input.pointer", "Pixel 8")(None, None)
     assert calls == [("permission", "dev-1", "input.pointer", "False")]
-    # The unattended toggle always asks for confirmation first.
     calls.clear()
-    answer = False
-    tray._permission_action("dev-1", "unattended", "Pixel 8")(None, None)
-    assert calls == []
+    tray._permission_action("dev-1", "screen.view", "Pixel 8")(None, None)
+    assert calls == [("permission", "dev-1", "screen.view", "True")]
 
 
-def test_snapshot_and_device_admin_update_trust_permissions_and_audit(
+def test_snapshot_and_device_admin_update_permissions_and_audit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     server = _make_server(tmp_path, monkeypatch)
@@ -216,28 +194,21 @@ def test_snapshot_and_device_admin_update_trust_permissions_and_audit(
     assert server.pairing.consume_pair(server.snapshot().pairing_code, "10.0.0.1")
     assert server.snapshot().pairing_code == ""
 
-    assert server.set_device_unattended(record.device_id, True)
-    updated = server.tokens.devices.get(record.device_id)
-    assert updated is not None and updated.trust == TRUST_TRUSTED_UNATTENDED
-    assert "unattended" in updated.permissions
     assert server.set_device_permission(record.device_id, "input.pointer", False)
     updated = server.tokens.devices.get(record.device_id)
     assert updated is not None and "input.pointer" not in updated.permissions
 
     events = [entry["event"] for entry in server.audit.read()]
-    assert "unattended_changed" in events
     assert "permission_changed" in events
     raw = (tmp_path / "audit.log").read_text(encoding="utf-8")
     assert code not in raw
 
 
 @pytest.mark.asyncio
-async def test_pairing_code_pending_approval_snapshot_and_audit(
+async def test_pairing_code_snapshot_and_audit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     server = _make_server(tmp_path, monkeypatch)
-    prompted: list[tuple[str, str]] = []
-    server.set_approval_notifier(lambda device, code: prompted.append((device, code)))
     await server.start()
     try:
         code = server.show_pairing_code()
@@ -255,40 +226,18 @@ async def test_pairing_code_pending_approval_snapshot_and_audit(
                         "device": "Pixel 8",
                         "device_key": _public_b64(key),
                         "alg": "ed25519",
-                        "remember": False,
                     }
                 )
             )
             pair_ok = await ws.receive_json()
             assert pair_ok["t"] == "pair_ok"
-            device_id = pair_ok["device_id"]
             await ws.close()
             assert server.snapshot().pairing_code == ""
 
-            pending_ws = await _connect_v2(client, server, device_id, key)
-            for _ in range(100):
-                if prompted:
-                    break
-                await asyncio.sleep(0.01)
-            assert len(prompted) == 1 and prompted[0][0] == "Pixel 8"
-            approval_code = prompted[0][1]
-            prompts = server.snapshot().approval_prompts
-            assert prompts == (("Pixel 8", approval_code),)
-
-            await pending_ws.send_str(
-                json.dumps({"t": "approve_request", "code": approval_code})
-            )
-            assert (await pending_ws.receive_json())["t"] == "session_approved"
-            assert server.snapshot().approval_prompts == ()
-            await pending_ws.close()
-
         pairing_events = await _wait_audit(server.audit, "pairing")
         assert pairing_events[0]["device"] == "Pixel 8"
-        await _wait_audit(server.audit, "approval_requested")
-        await _wait_audit(server.audit, "approval_granted")
         raw = (tmp_path / "audit.log").read_text(encoding="utf-8")
         assert code not in raw
-        assert approval_code not in raw
     finally:
         await server.stop()
 
@@ -299,9 +248,7 @@ async def test_live_revoke_closes_within_two_seconds_and_audits(
 ) -> None:
     server = _make_server(tmp_path, monkeypatch)
     key = Ed25519PrivateKey.generate()
-    record = server.tokens.devices.issue_device(
-        "LostPhone", _public_b64(key), trust=TRUST_TRUSTED_UNATTENDED
-    )
+    record = server.tokens.devices.issue_device("LostPhone", _public_b64(key))
     await server.start()
     try:
         async with ClientSession() as client:
@@ -336,9 +283,7 @@ async def test_revoke_all_and_file_saved_audit(
 ) -> None:
     server = _make_server(tmp_path, monkeypatch)
     key = Ed25519PrivateKey.generate()
-    record = server.tokens.devices.issue_device(
-        "Pixel 8", _public_b64(key), trust=TRUST_TRUSTED_UNATTENDED
-    )
+    record = server.tokens.devices.issue_device("Pixel 8", _public_b64(key))
     await server.start()
     try:
         async with ClientSession() as client:

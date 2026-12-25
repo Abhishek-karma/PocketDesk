@@ -17,8 +17,6 @@ from pocketdesk.files.transfer import sanitize_filename
 from pocketdesk.input.base import Injectors
 from pocketdesk.screen.capture import CapturedFrame, MssScreen, RawCapture
 
-WEB_DIR = Path(__file__).parents[1] / "web"
-
 
 def test_bind_address_must_stay_on_lan() -> None:
     assert Settings(bind_address="127.0.0.1").bind_address == "127.0.0.1"
@@ -96,7 +94,6 @@ def make_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> PocketDeskSe
         settings,
         injectors=Injectors(),
         screen_source=None,
-        web_dir=WEB_DIR,
     )
 
 
@@ -172,7 +169,6 @@ async def test_refused_start_leaves_no_tls_material(
         settings,
         injectors=Injectors(),
         screen_source=None,
-        web_dir=WEB_DIR,
     )
     with pytest.raises(RuntimeError, match="no private LAN interface"):
         await server.start()

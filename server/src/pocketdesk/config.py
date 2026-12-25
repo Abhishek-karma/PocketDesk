@@ -48,17 +48,11 @@ class Settings:
     max_pair_attempts: int = 5
     ip_lockout_minutes: int = 5
     pairing_global_rate_per_min: int = 20
-    # Unattended session limits. They cannot be disabled (ADR-0005).
-    unattended_idle_timeout_s: int = 900
-    unattended_session_max_s: int = 7 * 24 * 3600
     max_file_size_bytes: int = 2 * 1024**3
     per_device_quota_bytes: int = 10 * 1024**3
     total_quota_bytes: int = 100 * 1024**3
     free_disk_floor_bytes: int = 5 * 1024**3
     file_credit_window_bytes: int = 256 * 1024
-    # R10 allows a 500 MB upload plus protocol overhead. The relay still has
-    # independent frame, byte-rate, idle and configured session limits.
-    relay_session_max_bytes: int = 600_000_000
     allow_executables: bool = False
     allow_system_actions: bool = False
     single_controller: bool = False
@@ -69,8 +63,6 @@ class Settings:
     panic_hotkey: str = "ctrl+alt+shift+p"
     screen_capture_cursor: bool = True
     log_level: str = "INFO"
-    transport_profile: str = "lan"
-    relay_url: str = ""
 
     def __post_init__(self) -> None:
         if not 0 <= self.port <= 65535:  # 0 = ephemeral port for tests
@@ -85,8 +77,6 @@ class Settings:
             raise ValueError("free_disk_floor_bytes must be non-negative")
         if self.file_credit_window_bytes < 1:
             raise ValueError("file_credit_window_bytes must be at least 1")
-        if self.relay_session_max_bytes < 1:
-            raise ValueError("relay_session_max_bytes must be at least 1")
         if self.max_concurrent_transfers < 1:
             raise ValueError("max_concurrent_transfers must be at least 1")
         if self.file_transfer_idle_timeout_s < 1:
@@ -103,12 +93,6 @@ class Settings:
             raise ValueError("ip_lockout_minutes must be non-negative")
         if self.pairing_global_rate_per_min < 1:
             raise ValueError("pairing_global_rate_per_min must be at least 1")
-        if self.unattended_idle_timeout_s < 1:
-            raise ValueError("unattended_idle_timeout_s must be at least 1")
-        if self.unattended_session_max_s < 1:
-            raise ValueError("unattended_session_max_s must be at least 1")
-        if self.transport_profile not in {"lan", "internet"}:
-            raise ValueError("transport_profile must be lan or internet")
         try:
             bind = ipaddress.ip_address(self.bind_address)
         except ValueError as exc:

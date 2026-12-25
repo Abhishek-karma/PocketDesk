@@ -7,7 +7,6 @@ import json
 import logging
 from collections.abc import AsyncIterator
 from pathlib import Path
-from types import SimpleNamespace
 
 import aiohttp
 import pytest
@@ -18,7 +17,7 @@ from pocketdesk.clock import FakeClock
 from pocketdesk.config import Settings
 from pocketdesk.input.base import Injectors
 from pocketdesk.transport.discovery import Discovery
-from pocketdesk.transport.ws_server import WebSocketServer, is_private_ip
+from pocketdesk.transport.ws_server import is_private_ip
 
 
 def make_server(
@@ -36,7 +35,6 @@ def make_server(
     kwargs.setdefault("screen_source", None)
     return PocketDeskServer(
         settings,
-        web_dir=Path(__file__).parents[1] / "web",
         **kwargs,  # type: ignore[arg-type]
     )
 
@@ -335,7 +333,6 @@ async def test_no_private_interface_refuses_start(
         settings,
         injectors=Injectors(),
         screen_source=None,
-        web_dir=Path(__file__).parents[1] / "web",
     )
     with pytest.raises(RuntimeError, match="no private LAN interface"):
         await instance.start()
@@ -429,34 +426,21 @@ async def test_hotkey_rate_limit_reports(
     await ws.close()
 
 
-async def test_web_client_assets_are_served(
+async def test_root_serves_app_notice_without_web_client(
     client: ClientSession, server: PocketDeskServer
 ) -> None:
-    for path in (
-        "/",
-        "/app.js",
-        "/app_actions.js",
-        "/protocol.js",
-        "/touchpad.js",
-        "/keyboard.js",
-        "/screen.js",
-        "/screen_toolbar.js",
-        "/screen_gestures.js",
-        "/sha256.js",
-        "/files.js",
-        "/style.css",
-        "/style-panels.css",
-    ):
-        response = await client.get(url(server, path), ssl=False)
-        assert response.status == 200, path
-        response.close()
-
     index = await client.get(url(server, "/"), ssl=False)
+    assert index.status == 200
     assert index.headers["X-Content-Type-Options"] == "nosniff"
     assert "default-src" in index.headers["Content-Security-Policy"]
     body = await index.text()
-    assert "touchpad" in body
+    assert "PocketDesk" in body and "app" in body.lower()
     index.close()
+
+    for path in ("/app.js", "/style.css", "/index.html", "/protocol.js"):
+        response = await client.get(url(server, path), ssl=False)
+        assert response.status == 404, path
+        response.close()
 
 
 async def test_pointer_rate_limit_closes_after_abuse(
@@ -533,41 +517,3 @@ async def test_no_secrets_in_logs(
     assert reply["t"] == "hello_ok"
     assert token not in caplog.text
     assert code not in caplog.text
-
-
-async def test_expire_session_guards_broken_socket() -> None:
-    server = WebSocketServer.__new__(WebSocketServer)
-    closed: list[int] = []
-
-    async def fake_close(ws: object, code: int) -> None:
-        closed.append(code)
-
-    server._close = fake_close  # type: ignore[method-assign]
-
-    class BrokenWS:
-        closed = False
-
-        async def send_str(self, _payload: str) -> None:
-            raise RuntimeError("Cannot call write() after write_eof()")
-
-    session = SimpleNamespace(ws=BrokenWS(), expiry_handle=None)
-    await server._expire_session(session)  # type: ignore[arg-type]
-    assert closed == []
-
-
-async def test_expire_session_guards_close_error() -> None:
-    server = WebSocketServer.__new__(WebSocketServer)
-
-    async def broken_close(ws: object, code: int) -> None:
-        raise ConnectionError("socket closed")
-
-    server._close = broken_close  # type: ignore[method-assign]
-
-    class OpenWS:
-        closed = False
-
-        async def send_str(self, _payload: str) -> None:
-            return None
-
-    session = SimpleNamespace(ws=OpenWS(), expiry_handle=None)
-    await server._expire_session(session)  # type: ignore[arg-type]

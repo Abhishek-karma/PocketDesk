@@ -12,12 +12,8 @@ from pathlib import Path
 LAST_SEEN_SAVE_INTERVAL_S = 30.0
 DEVICE_ID_BYTES = 16
 STORE_VERSION = 1
-TRUST_ATTENDED_ONLY = "attended_only"
 TRUST_TRUSTED_ATTENDED = "trusted_attended"
-TRUST_TRUSTED_UNATTENDED = "trusted_unattended"
-VALID_TRUST_STATES = frozenset(
-    {TRUST_ATTENDED_ONLY, TRUST_TRUSTED_ATTENDED, TRUST_TRUSTED_UNATTENDED}
-)
+VALID_TRUST_STATES = frozenset({TRUST_TRUSTED_ATTENDED})
 # Least-privilege v2 set for legacy bearer tokens (docs/PROTOCOL-V2.md §4.2).
 LEGACY_PERMISSIONS: tuple[str, ...] = (
     "input.pointer",
@@ -56,13 +52,9 @@ class DeviceStoreProtocol(Protocol):
     _by_token_hash: dict[str, str]
     _lock: threading.RLock
     revoke_hook: Callable[[str], None] | None
-    unattended_off_hook: Callable[[str], None] | None
     policy_hook: Callable[[str], None] | None
 
     def _save(self) -> None: ...
-    def _sync_unattended(
-        self, trust: str, permissions: tuple[str, ...]
-    ) -> tuple[str, ...]: ...
     def _notify_policy(self, device_id: str) -> None: ...
     def _notify_revoke(self, record: DeviceRecord) -> None: ...
 
@@ -120,35 +112,6 @@ class DeviceStoreMixin(DeviceStoreProtocol):
 
     update_permissions = set_permissions
     set_device_permissions = set_permissions
-
-    def set_trust(self, device_id: str, trust: str) -> bool:
-        """Change one device's trust state and sync the `unattended` permission.
-
-        Turning unattended off calls ``unattended_off_hook`` so live sessions
-        close at once.
-        """
-        if trust not in VALID_TRUST_STATES:
-            raise ValueError("bad trust state")
-        turned_off = False
-        with self._lock:
-            record = self._devices.get(device_id)
-            if record is None:
-                return False
-            permissions = self._sync_unattended(trust, record.permissions)
-            if record.trust == trust and permissions == record.permissions:
-                return True
-            turned_off = (
-                record.trust == TRUST_TRUSTED_UNATTENDED
-                and trust != TRUST_TRUSTED_UNATTENDED
-            )
-            self._devices[device_id] = replace(
-                record, trust=trust, permissions=permissions
-            )
-            self._save()
-        self._notify_policy(device_id)
-        if turned_off and self.unattended_off_hook is not None:
-            self.unattended_off_hook(device_id)
-        return True
 
     def _notify_policy(self, device_id: str) -> None:
         if self.policy_hook is not None:

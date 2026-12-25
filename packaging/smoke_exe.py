@@ -1,14 +1,14 @@
-"""Packaged EXE smoke test: TLS web assets, auth gate, log hygiene and GUI.
+"""Packaged EXE smoke test: TLS root notice, auth gate, log hygiene and GUI.
 
 Usage (from the repo root, using the server venv Python):
 
     server\\.venv\\Scripts\\python.exe packaging\\smoke_exe.py
 
 Launches dist/PocketDesk.exe with a throwaway config dir and port, verifies
-that the bundled web client/assets are served over TLS, that a bad-token hello
-is rejected with 4401, that the native status window appears and its Quit
-button stops the server cleanly, and that the rotating log is written without
-secrets. It never sends input to the OS and never pairs a real device.
+that `GET /` returns the app-required notice over TLS and that a bad-token
+hello is rejected with 4401, that the native status window appears and its
+Quit button stops the server cleanly, and that the rotating log is written
+without secrets. It never sends input to the OS and never pairs a real device.
 """
 
 from __future__ import annotations
@@ -17,7 +17,6 @@ import asyncio
 import ctypes
 import json
 import os
-import re
 import socket
 import subprocess
 import sys
@@ -137,26 +136,13 @@ async def run(exe: Path) -> None:
                             break
                     except Exception:  # noqa: BLE001 - port not open yet
                         await asyncio.sleep(0.2)
-                assert ready, "packaged web client did not become reachable"
-                print("PASS packaged EXE serves bundled web client")
+                assert ready, "packaged server did not become reachable"
+                print("PASS packaged EXE serves TLS root notice")
 
-                assets = sorted(
-                    set(re.findall(r'(?:src|href)="/([^"]+)"', body))
-                )
-                assert len(assets) >= 12, assets
-                for name in assets:
-                    async with client.get(base + f"/{name}", ssl=False) as response:
-                        assert response.status == 200, name
-                        await response.read()
-                for marker in (
-                    "screenStatsButton",
-                    "screenToolbar",
-                    "scrollRail",
-                    "screen_gestures.js",
-                    "style-panels.css",
-                ):
-                    assert marker in body, marker
-                print(f"PASS {len(assets)} bundled assets")
+                async with client.get(base + "/app.js", ssl=False) as response:
+                    assert response.status == 404, response.status
+                    await response.read()
+                print("PASS web client assets are not served")
 
                 async with client.ws_connect(base + "/ws", ssl=False) as ws:
                     await ws.send_str(

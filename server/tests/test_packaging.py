@@ -24,9 +24,10 @@ def test_installer_has_private_firewall_rule_and_startup() -> None:
     assert "runasoriginaluser" in script
 
 
-def test_pyinstaller_spec_bundles_web_and_windowed_binary() -> None:
+def test_pyinstaller_spec_is_windowed_without_web_client() -> None:
     spec = (PACKAGING / "pocketdesk.spec").read_text(encoding="utf-8")
-    assert 'datas=[(str(web), "web")]' in spec
+    assert "datas=[]" in spec
+    assert 'datas=[(str(web), "web")]' not in spec
     assert "console=False" in spec
     assert "icon=" in spec
     assert '"pystray._win32"' in spec

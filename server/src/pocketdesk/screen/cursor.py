@@ -1,4 +1,4 @@
-"""Windows cursor compositing and secure-desktop detection for screen capture."""
+"""Windows cursor compositing for screen capture."""
 
 from __future__ import annotations
 
@@ -19,8 +19,6 @@ from pocketdesk.screen.cursor_types import CursorImage, CursorSnapshot
 
 LOGGER = logging.getLogger("pocketdesk.screen.cursor")
 
-_DESKTOP_READOBJECTS = 0x0001
-_UOI_NAME = 2
 _DPI_SET = False
 
 __all__ = [
@@ -36,9 +34,6 @@ __all__ = [
     "composite_image",
     "composite_ring",
     "enable_dpi_awareness",
-    "input_desktop_name",
-    "is_secure_desktop",
-    "is_secure_desktop_name",
 ]
 
 
@@ -59,63 +54,6 @@ def enable_dpi_awareness() -> None:
             ctypes.windll.user32.SetProcessDPIAware()
         except (AttributeError, OSError):
             LOGGER.debug("could not enable DPI awareness", exc_info=True)
-
-
-def is_secure_desktop_name(name: str | None) -> bool:
-    """Return True when the input desktop is not the normal ``Default``."""
-    return name is None or name.lower() != "default"
-
-
-def input_desktop_name() -> str | None:
-    """Return the active input desktop name, or None when unavailable."""
-    if platform.system() != "Windows":
-        return "Default"
-    from ctypes import wintypes
-
-    try:
-        user32 = ctypes.WinDLL("user32", use_last_error=True)
-        user32.OpenInputDesktop.argtypes = [
-            wintypes.DWORD,
-            wintypes.BOOL,
-            wintypes.DWORD,
-        ]
-        user32.OpenInputDesktop.restype = wintypes.HANDLE
-        user32.GetUserObjectInformationW.argtypes = [
-            wintypes.HANDLE,
-            ctypes.c_int,
-            ctypes.c_void_p,
-            wintypes.DWORD,
-            ctypes.POINTER(wintypes.DWORD),
-        ]
-        user32.GetUserObjectInformationW.restype = wintypes.BOOL
-        user32.CloseDesktop.argtypes = [wintypes.HANDLE]
-        user32.CloseDesktop.restype = wintypes.BOOL
-        handle = user32.OpenInputDesktop(0, False, _DESKTOP_READOBJECTS)
-        if not handle:
-            return None
-        try:
-            buffer = ctypes.create_unicode_buffer(256)
-            needed = wintypes.DWORD()
-            ok = user32.GetUserObjectInformationW(
-                handle,
-                _UOI_NAME,
-                buffer,
-                ctypes.sizeof(buffer),
-                ctypes.byref(needed),
-            )
-            return buffer.value if ok else None
-        finally:
-            user32.CloseDesktop(handle)
-    except Exception:
-        LOGGER.debug("input desktop query failed", exc_info=True)
-        return None
-
-
-def is_secure_desktop() -> bool:
-    """True on the lock screen / UAC secure desktop (capture must fail)."""
-    if platform.system() != "Windows":
-        return False
-    return is_secure_desktop_name(input_desktop_name())
 
 
 class WindowsCursorProvider:

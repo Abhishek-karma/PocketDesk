@@ -94,7 +94,6 @@ def make_server(
     kwargs.setdefault("screen_source", None)
     return PocketDeskServer(
         settings,
-        web_dir=Path(__file__).parents[1] / "web",
         **kwargs,  # type: ignore[arg-type]
     )
 

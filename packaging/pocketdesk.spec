@@ -4,7 +4,6 @@
 from pathlib import Path
 
 project = Path(SPECPATH).parent
-web = project / "server" / "web"
 
 hiddenimports = [
     # Platform backends selected at runtime by pynput/pystray/mss.
@@ -21,7 +20,7 @@ a = Analysis(
     [str(project / "server" / "src" / "pocketdesk" / "__main__.py")],
     pathex=[str(project / "server" / "src")],
     binaries=[],
-    datas=[(str(web), "web")],
+    datas=[],
     hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},
