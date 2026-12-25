@@ -331,9 +331,11 @@ Tick each box only after the step passes.
 
 1. Launch `PocketDesk.exe` from `Program Files` (or the portable EXE).
 2. Confirm a window titled "PocketDesk" appears with the status label
-   "PocketDesk is running" and a "Quit" button, alongside the tray icon.
+   "PocketDesk running (no device)", a "Show pairing QR" button and a "Quit"
+   button, alongside the tray icon.
 3. Confirm the window status label changes after pairing a phone (for example
-   "Waiting for device", then "Controlled by <device>").
+   "Waiting for device", then "Controlled by <device>", "Presenting: <device>",
+   "Screen shared with <device>").
 4. Click "Quit" in the window. Confirm the server stops, the tray icon
    disappears and no `PocketDesk.exe` process remains.
 5. Relaunch. If the GUI cannot start, confirm a MessageBox shows the error

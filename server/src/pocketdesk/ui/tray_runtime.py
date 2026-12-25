@@ -1,15 +1,11 @@
-"""Tray icon, status colours and device actions (Windows)."""
+"""Tray menu and device actions (Windows)."""
 
 from __future__ import annotations
 
-import ctypes
 import logging
-import sys
 import threading
-import time
 from collections.abc import Callable
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
     from pocketdesk.app import ServerSnapshot
@@ -17,105 +13,6 @@ if TYPE_CHECKING:
     from .tray import TrayActions
 
 LOGGER = logging.getLogger("pocketdesk.ui.tray")
-
-IDLE_COLOR = "#6b7280"
-PAIRED_COLOR = "#22c55e"
-CONNECTED_COLOR = "#f59e0b"
-STREAMING_COLOR = "#3b82f6"
-
-DEVICE_PERMISSIONS = (
-    "input.pointer",
-    "input.keyboard",
-    "input.media",
-    "input.system",
-    "screen.view",
-    "files.upload",
-    "files.download",
-    "unattended",
-)
-TRUST_LABELS = {
-    "attended_only": "attended only",
-    "trusted_attended": "trusted (attended)",
-    "trusted_unattended": "unattended",
-}
-
-
-@dataclass(frozen=True)
-class TrayState:
-    color: str
-    label: str
-
-
-def _format_size(size: int) -> str:
-    value = float(max(0, size))
-    for unit in ("B", "KB", "MB", "GB"):
-        if value < 1024 or unit == "GB":
-            return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
-        value /= 1024
-    return f"{value:.1f} GB"
-
-
-def trust_label(trust: str) -> str:
-    return TRUST_LABELS.get(trust, trust or "unknown")
-
-
-def format_last_seen(last_seen: float) -> str:
-    if last_seen <= 0:
-        return "never"
-    return time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(last_seen))
-
-
-def unattended_prompt(device: str, enabled: bool) -> str:
-    if enabled:
-        return (
-            f"Enable unattended access for {device}?\n\n"
-            "This device can then connect and control this PC without a person "
-            "at the PC. Turn it off or revoke the device if the phone is lost."
-        )
-    return (
-        f"Turn off unattended access for {device}?\n\n"
-        "Live sessions for this device will be closed."
-    )
-
-
-def _confirm_windows(text: str) -> bool:
-    if sys.platform != "win32":
-        return False
-    try:
-        result = ctypes.windll.user32.MessageBoxW(
-            None,
-            text,
-            "PocketDesk",
-            0x134,  # Yes/No + warning, default No
-        )
-        return bool(result == 6)  # IDYES
-    except Exception:
-        LOGGER.debug("confirmation dialog failed", exc_info=True)
-        return False
-
-
-def tray_state(snapshot: ServerSnapshot) -> TrayState:
-    """Map the server snapshot to the SECURITY.md §5 indicator states."""
-    if snapshot.paused:
-        return TrayState(IDLE_COLOR, "PocketDesk paused")
-    connected = snapshot.connected
-    for client in connected:
-        if client.streaming:
-            return TrayState(STREAMING_COLOR, f"Screen shared with {client.device}")
-    for client in connected:
-        if client.presenting:
-            return TrayState(CONNECTED_COLOR, f"Presenting: {client.device}")
-    if connected:
-        return TrayState(CONNECTED_COLOR, f"Controlled by {connected[0].device}")
-    if snapshot.paired:
-        return TrayState(PAIRED_COLOR, "Waiting for device")
-    return TrayState(IDLE_COLOR, "PocketDesk running (no device)")
-
-
-from typing import TYPE_CHECKING, Protocol
-
-if TYPE_CHECKING:
-    from pocketdesk.app import ServerSnapshot
 
 
 class TrayProtocol(Protocol):
@@ -138,6 +35,8 @@ class TrayProtocol(Protocol):
 class TrayMixin(TrayProtocol):
     def _menu(self, snapshot: ServerSnapshot) -> Any:
         import pystray
+
+        from .tray import DEVICE_PERMISSIONS, format_last_seen, trust_label
 
         connected = list(snapshot.connected)
         items: list[Any] = []
@@ -184,6 +83,8 @@ class TrayMixin(TrayProtocol):
                 status = "connected"
                 if client.streaming:
                     status = "connected, sharing screen"
+                elif client.presenting:
+                    status = "connected, presenting"
             else:
                 status = trust_label(record.trust)
             submenu: list[Any] = [

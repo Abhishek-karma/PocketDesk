@@ -14,12 +14,34 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from pocketdesk.app import ServerSnapshot
 
+from .status import (
+    CONNECTED_COLOR,
+    IDLE_COLOR,
+    PAIRED_COLOR,
+    STREAMING_COLOR,
+    StatusKind,
+    TrayState,
+    tray_state,
+)
+
 LOGGER = logging.getLogger("pocketdesk.ui.tray")
 
-IDLE_COLOR = "#6b7280"
-PAIRED_COLOR = "#22c55e"
-CONNECTED_COLOR = "#f59e0b"
-STREAMING_COLOR = "#3b82f6"
+__all__ = [
+    "CONNECTED_COLOR",
+    "DEVICE_PERMISSIONS",
+    "IDLE_COLOR",
+    "PAIRED_COLOR",
+    "STREAMING_COLOR",
+    "TRUST_LABELS",
+    "StatusKind",
+    "Tray",
+    "TrayActions",
+    "TrayState",
+    "format_last_seen",
+    "tray_state",
+    "trust_label",
+    "unattended_prompt",
+]
 
 DEVICE_PERMISSIONS = (
     "input.pointer",
@@ -36,12 +58,6 @@ TRUST_LABELS = {
     "trusted_attended": "trusted (attended)",
     "trusted_unattended": "unattended",
 }
-
-
-@dataclass(frozen=True)
-class TrayState:
-    color: str
-    label: str
 
 
 @dataclass(frozen=True)
@@ -107,24 +123,6 @@ def _confirm_windows(text: str) -> bool:
     except Exception:
         LOGGER.debug("confirmation dialog failed", exc_info=True)
         return False
-
-
-def tray_state(snapshot: ServerSnapshot) -> TrayState:
-    """Map the server snapshot to the SECURITY.md §5 indicator states."""
-    if snapshot.paused:
-        return TrayState(IDLE_COLOR, "PocketDesk paused")
-    connected = snapshot.connected
-    for client in connected:
-        if client.streaming:
-            return TrayState(STREAMING_COLOR, f"Screen shared with {client.device}")
-    for client in connected:
-        if client.presenting:
-            return TrayState(CONNECTED_COLOR, f"Presenting: {client.device}")
-    if connected:
-        return TrayState(CONNECTED_COLOR, f"Controlled by {connected[0].device}")
-    if snapshot.paired:
-        return TrayState(PAIRED_COLOR, "Waiting for device")
-    return TrayState(IDLE_COLOR, "PocketDesk running (no device)")
 
 
 from .tray_runtime import TrayMixin

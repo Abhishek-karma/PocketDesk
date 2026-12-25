@@ -33,9 +33,10 @@ The tray icon shows state by colour and tooltip:
 
 | State | Meaning |
 |---|---|
-| Idle | No paired devices |
+| PocketDesk running (no device) | No paired devices |
 | Waiting for device | At least one device token exists |
 | Controlled by `<device>` | A client is connected |
+| Presenting: `<device>` | A client started a presentation |
 | Screen shared with `<device>` | Streaming is active |
 | PocketDesk paused | Connections are refused until resumed |
 

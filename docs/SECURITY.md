@@ -50,10 +50,12 @@ PocketDesk can type, click, and read the screen of a PC. Treat it as remote-acce
 - Tray indicator states:
   | State | Colour | Label |
   |---|---|---|
-  | Idle, no clients | grey | `PocketDesk idle` |
+  | Idle, no clients | grey | `PocketDesk running (no device)` |
   | Paired, no live client | green | `Waiting for device` |
   | Client connected | orange | `Controlled by <most recently active device>` |
+  | Presenting | orange | `Presenting: <device>` |
   | Screen streaming | blue | `Screen shared with <device>` |
+  | Paused | grey | `PocketDesk paused` |
 - Revocation takes effect on the next `hello`; an already-connected socket is closed immediately.
 
 ## 6. Bind address and network boundary

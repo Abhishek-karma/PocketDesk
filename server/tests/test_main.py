@@ -57,6 +57,15 @@ def test_windows_version_metadata_tracks_package() -> None:
     assert f'StringStruct("ProductVersion", "{__version__}")' in metadata
 
 
+def test_gui_start_falls_back_off_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    from pocketdesk.ui.gui import Gui
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    gui = Gui(lambda: None, object())
+    assert gui.start() is False
+    gui.stop()
+
+
 def test_startup_error_is_visible(monkeypatch: pytest.MonkeyPatch) -> None:
     errors: list[str] = []
 

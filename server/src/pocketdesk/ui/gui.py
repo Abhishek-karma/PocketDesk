@@ -16,6 +16,8 @@ import threading
 from collections.abc import Callable
 from typing import Any
 
+from pocketdesk.ui.status import StatusKind, tray_state, ui_state
+
 LOGGER = logging.getLogger("pocketdesk.ui.gui")
 
 if sys.platform == "win32":
@@ -107,6 +109,12 @@ if sys.platform == "win32":
 
     _user32.PostQuitMessage.argtypes = [ctypes.c_int]
 
+    _user32.IsIconic.restype = wintypes.BOOL
+    _user32.IsIconic.argtypes = [wintypes.HWND]
+
+    _user32.KillTimer.restype = wintypes.BOOL
+    _user32.KillTimer.argtypes = [wintypes.HWND, ctypes.c_size_t]
+
     _user32.MessageBoxW.restype = ctypes.c_int
     _user32.MessageBoxW.argtypes = [
         wintypes.HWND,
@@ -142,6 +150,7 @@ _BS_PUSHBUTTON = 0x00000000
 _SW_SHOW = 5
 _SW_SHOWNORMAL = 1
 _SW_HIDE = 0
+_SW_RESTORE = 9
 _CW_USEDEFAULT = 0x80000000
 _WM_CLOSE = 0x0010
 _WM_DESTROY = 0x0002
@@ -154,6 +163,7 @@ _IDC_ARROW = 32512
 _COLOR_BTNFACE = 15
 _DEFAULT_GUI_FONT = 17
 
+_TIMER_ID = 1
 _BTN_SHOW_QR = 1001
 _BTN_QUIT = 1002
 
@@ -173,6 +183,7 @@ class Gui:
         self._hotkey = hotkey
         self._poll_seconds = poll_seconds
         self._running = False
+        self._stop_requested = threading.Event()
         self._thread: threading.Thread | None = None
         self._hwnd: Any = None
         self._status_hwnd: Any = None
@@ -183,22 +194,26 @@ class Gui:
         self._font: Any = None
 
     def start(self) -> bool:
-        """Start the window. Returns False when no GUI is available."""
+        """Start the window on a background thread. Does not block."""
         if sys.platform != "win32":
             return False
+        if self._thread is not None and self._thread.is_alive():
+            return True
+        self._stop_requested.clear()
+        self._running = True
         try:
-            self._running = True
             self._thread = threading.Thread(
                 target=self._run, daemon=True, name="pocketdesk-gui"
             )
             self._thread.start()
-            return True
         except Exception as exc:  # noqa: BLE001
             LOGGER.warning("gui unavailable: %s", type(exc).__name__)
             self._running = False
             return False
+        return True
 
     def stop(self) -> None:
+        self._stop_requested.set()
         self._running = False
         hwnd = self._hwnd
         if hwnd is not None:
@@ -213,14 +228,17 @@ class Gui:
         self._hwnd = None
 
     def show(self) -> None:
-        """Bring the window to the foreground."""
+        """Bring the window to the foreground, restoring it if minimized."""
         if sys.platform != "win32":
             return
         hwnd = self._hwnd
         if hwnd is None:
             return
         try:
-            _user32.ShowWindow(hwnd, _SW_SHOW)
+            if _user32.IsIconic(hwnd):
+                _user32.ShowWindow(hwnd, _SW_RESTORE)
+            else:
+                _user32.ShowWindow(hwnd, _SW_SHOW)
             _user32.SetForegroundWindow(hwnd)
         except Exception:
             LOGGER.debug("gui show failed", exc_info=True)
@@ -240,7 +258,13 @@ class Gui:
 
     def _run(self) -> None:
         try:
+            if self._stop_requested.is_set():
+                return
             self._create_window()
+            if self._stop_requested.is_set():
+                if self._hwnd is not None:
+                    _user32.DestroyWindow(self._hwnd)
+                return
             self._message_loop()
         except Exception as exc:
             LOGGER.exception("gui loop failed")
@@ -258,7 +282,7 @@ class Gui:
 
     def _wndproc(self, hwnd: Any, msg: int, wparam: int, lparam: int) -> int:
         if msg == _WM_TIMER:
-            self._refresh(hwnd)
+            self._refresh()
             return 0
         if msg == _WM_COMMAND:
             if lparam == self._show_qr_hwnd:
@@ -287,6 +311,10 @@ class Gui:
             _user32.DestroyWindow(hwnd)
             return 0
         if msg == _WM_DESTROY:
+            try:
+                _user32.KillTimer(hwnd, _TIMER_ID)
+            except Exception:
+                LOGGER.debug("gui timer cleanup failed", exc_info=True)
             self._running = False
             _user32.PostQuitMessage(0)
             return 0
@@ -382,7 +410,7 @@ class Gui:
         status = _user32.CreateWindowExW(
             0,
             "STATIC",
-            "Starting...",
+            ui_state(StatusKind.STARTING).label,
             _WS_CHILD | _WS_VISIBLE | _SS_LEFT,
             16,
             42,
@@ -447,24 +475,17 @@ class Gui:
 
         _user32.ShowWindow(hwnd, _SW_SHOWNORMAL)
         _user32.UpdateWindow(hwnd)
-        _user32.SetTimer(hwnd, 1, int(self._poll_seconds * 1000), None)
-        self._refresh(hwnd)
+        _user32.SetTimer(hwnd, _TIMER_ID, int(self._poll_seconds * 1000), None)
+        self._refresh()
 
-    def _refresh(self, hwnd: Any) -> None:
+    def _refresh(self) -> None:
         try:
-            snap = self._snapshot()
-            label_text = "PocketDesk running"
-            try:
-                from pocketdesk.ui.tray import tray_state
-
-                label_text = tray_state(snap).label
-            except Exception:
-                LOGGER.debug("tray_state unavailable", exc_info=True)
-            if self._status_hwnd is not None:
-                _user32.SetWindowTextW(self._status_hwnd, label_text)
-            _user32.SetWindowTextW(hwnd, f"PocketDesk - {label_text}")
+            state = tray_state(self._snapshot())
         except Exception:
             LOGGER.debug("gui refresh failed", exc_info=True)
+            state = ui_state(StatusKind.UNAVAILABLE)
+        if self._status_hwnd is not None:
+            _user32.SetWindowTextW(self._status_hwnd, state.label)
 
     def _message_loop(self) -> None:
         msg = wintypes.MSG()
