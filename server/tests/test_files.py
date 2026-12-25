@@ -17,6 +17,7 @@ from pocketdesk.auth.devices import DeviceStore
 from pocketdesk.clock import FakeClock
 from pocketdesk.config import Settings
 from pocketdesk.files.transfer import (
+    EXECUTABLE_EXTENSIONS,
     FileTransferService,
     TransferError,
     executable_allowed,
@@ -129,6 +130,34 @@ def test_sanitizer_security_cases() -> None:
     assert executable_allowed("payload.exe", False) is False
     assert executable_allowed("payload.exe", True) is True
     assert executable_allowed("document.pdf", False) is True
+
+
+@pytest.mark.parametrize(
+    "extension",
+    [
+        ".exe",
+        ".bat",
+        ".cmd",
+        ".ps1",
+        ".msi",
+        ".scr",
+        ".vbs",
+        ".js",
+        ".hta",
+        ".lnk",
+        ".jar",
+        ".reg",
+        ".com",
+    ],
+)
+def test_blocked_executable_extensions(extension: str) -> None:
+    from pocketdesk.files import transfer_runtime
+
+    assert extension in EXECUTABLE_EXTENSIONS
+    assert transfer_runtime.EXECUTABLE_EXTENSIONS == EXECUTABLE_EXTENSIONS
+    assert executable_allowed(f"payload{extension}", False) is False
+    assert executable_allowed(f"payload{extension.upper()}", False) is False
+    assert executable_allowed(f"payload{extension}", True) is True
 
 
 def test_service_limits(tmp_path: Path) -> None:
@@ -515,7 +544,17 @@ async def test_executable_and_reserved_names_are_forbidden(
     await instance.start()
     try:
         ws = await auth_ws(client, instance, await pair_token(client, instance))
-        for name in ("payload.exe", "CON.txt"):
+        for name in (
+            "payload.exe",
+            "CON.txt",
+            "script.vbs",
+            "script.js",
+            "page.hta",
+            "shortcut.lnk",
+            "app.jar",
+            "keys.reg",
+            "old.com",
+        ):
             await ws.send_str(
                 json.dumps({"t": "file_begin", "id": "x", "name": name, "size": 0})
             )
