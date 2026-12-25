@@ -188,7 +188,7 @@ _instance_mutex: Any = None
 def _already_running() -> bool:
     """Return True if another PocketDesk instance is already running."""
     global _instance_mutex
-    if sys.platform != "win32":
+    if sys.platform != "win32" or _instance_mutex is not None:
         return False
     from ctypes import wintypes
 

@@ -37,6 +37,7 @@ class ScreenView {
     this.recentFrames = [];
     this.lastFrameAt = 0;
     this.droppedFrames = 0;
+    this.lastSequence = null;
     this.frameWidth = 0;
     this.frameHeight = 0;
     this.statsTimer = null;
@@ -69,6 +70,8 @@ class ScreenView {
       if (document.hidden) {
         if (this.active) {
           this.resumeAfterVisible = true;
+          this._releasePointer();
+          this.send({ t: "screen_stop" });
           this._stopInternal();
         }
       } else if (this.resumeAfterVisible && this.isReady()) {
@@ -134,6 +137,7 @@ class ScreenView {
     e.mode.hidden = !visible;
     e.preset.hidden = !visible;
     e.loupeToggle.hidden = !visible;
+    e.stats.hidden = !visible;
     e.fullscreen.hidden = !visible;
     e.reset.hidden = !visible;
     e.toolbar.hidden = !visible;
@@ -156,21 +160,29 @@ class ScreenView {
     this.recentFrames = [];
     this.lastFrameAt = 0;
     this.droppedFrames = 0;
+    this.lastSequence = null;
     this._requestWakeLock();
     this._startStats();
     this._showActiveChrome(true);
     this.refresh();
-    this.send({
+    const sent = this.send({
       t: "screen_start",
       ...config,
       monitor: this.requestedMonitor,
     });
+    if (!sent) {
+      this._stopInternal();
+      this.elements.status.textContent = "";
+    }
   }
 
   _stopInternal() {
     if (!this.active) return;
     this.active = false;
+    this._clearLong();
     this._releasePointer();
+    this.one = null;
+    this.two = null;
     this._hideLoupe();
     this._releaseWakeLock();
     this._stopStats();
@@ -184,6 +196,7 @@ class ScreenView {
     if (!this.active) return;
     this.resumeAfterReconnect = false;
     this.resumeAfterVisible = false;
+    this._releasePointer();
     this.send({ t: "screen_stop" });
     this._stopInternal();
   }
@@ -191,6 +204,7 @@ class ScreenView {
   disconnect() {
     if (this.active) {
       this.resumeAfterReconnect = true;
+      this._releasePointer();
       this.send({ t: "screen_stop" });
       this._stopInternal();
     }
@@ -231,6 +245,8 @@ class ScreenView {
   }
 
   handleInfo(message) {
+    // Ignore a late screen_info from a stream that was already stopped.
+    if (!this.active) return;
     this.info = message;
     this.monitors = Number(message.monitors) || 1;
     if (this.requestedMonitor > this.monitors) this.requestedMonitor = 1;
@@ -280,6 +296,10 @@ class ScreenView {
     const width = view.getUint16(5);
     const height = view.getUint16(7);
     if (width === 0 || height === 0) return;
+    if (this.lastSequence !== null && sequence > this.lastSequence + 1) {
+      this.droppedFrames += sequence - this.lastSequence - 1;
+    }
+    this.lastSequence = sequence;
     this.busy = true;
     const jpeg = new Blob([new Uint8Array(buffer, 9)], { type: "image/jpeg" });
     createImageBitmap(jpeg)

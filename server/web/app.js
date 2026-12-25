@@ -59,6 +59,7 @@ const elements = {
   screenMode: document.getElementById("screenMode"),
   screenPreset: document.getElementById("screenPreset"),
   screenLoupe: document.getElementById("screenLoupe"),
+  screenStatsButton: document.getElementById("screenStatsButton"),
   screenFullscreen: document.getElementById("screenFullscreen"),
   screenLoupeBox: document.getElementById("screenLoupeBox"),
   screenLoupeCanvas: document.getElementById("screenLoupeCanvas"),

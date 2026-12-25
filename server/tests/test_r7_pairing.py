@@ -55,10 +55,35 @@ def test_pair_flows_are_separate_and_single_use(tmp_path: Path) -> None:
     assert pairing.consume_pair(second_code, "") == second_id
 
 
+def test_lan_qr_code_is_accepted_by_pair_request_once(tmp_path: Path) -> None:
+    pairing = _pairing(tmp_path)
+    qr_code = pairing.current_code()
+    assert pairing.consume_pair(qr_code, "192.168.1.20") == "legacy"
+    with pytest.raises(PairingError) as exc:
+        pairing.consume_pair(qr_code, "192.168.1.20")
+    assert exc.value.code == "auth_failed"
+    # The legacy POST /pair cannot reuse the same QR code either.
+    with pytest.raises(PairingError) as exc:
+        pairing.consume(qr_code, "192.168.1.20")
+    assert exc.value.code == "auth_failed"
+
+
+def test_relay_pair_request_rejects_the_lan_qr_code(tmp_path: Path) -> None:
+    pairing = _pairing(tmp_path)
+    qr_code = pairing.current_code()
+    with pytest.raises(PairingError) as exc:
+        pairing.consume_pair(qr_code, "", route_id="route-1", relay=True)
+    assert exc.value.code == "auth_failed"
+
+
 def test_single_pair_flow_burns_after_five_wrong_codes(tmp_path: Path) -> None:
     pairing = _pairing(tmp_path)
     flow_id, code = pairing.create_flow("pair")
-    wrong = "000000" if code != "000000" else "111111"
+    wrong = next(
+        value
+        for value in ("000000", "111111")
+        if value not in (code, pairing.current_code())
+    )
     for _ in range(5):
         with pytest.raises(PairingError) as exc:
             pairing.consume_pair(wrong, "10.0.0.1")
@@ -80,9 +105,9 @@ def test_multi_flow_wrong_codes_burn_every_active_pair_flow(
     first_id, first_code = pairing.create_flow("pair")
     second_id, second_code = pairing.create_flow("pair")
     wrong = next(
-        code
-        for code in ("000000", "111111", "222222")
-        if code not in (first_code, second_code)
+        value
+        for value in ("000000", "111111", "222222")
+        if value not in (first_code, second_code, pairing.current_code())
     )
     for _ in range(5):
         with pytest.raises(PairingError) as exc:
@@ -168,7 +193,9 @@ def test_approval_flow_single_use_and_ttl(tmp_path: Path) -> None:
 def test_pair_flow_uses_layered_relay_keys(tmp_path: Path) -> None:
     pairing = _pairing(tmp_path)
     pairing.create_flow("pair")
-    wrong = "000000" if pairing.current_code() != "000000" else "111111"
+    wrong = next(
+        value for value in ("000000", "111111") if value != pairing.current_code()
+    )
     for _ in range(5):
         with pytest.raises(PairingError) as exc:
             pairing.consume_pair(wrong, "", route_id="route-1", relay=True)

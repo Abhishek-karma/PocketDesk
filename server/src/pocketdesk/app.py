@@ -219,8 +219,21 @@ class PocketDeskServer(PocketDeskServerRuntime):
     def show_qr(self) -> None:
         """Print the pairing URL and QR to the console (never persisted)."""
         url = self.qr_url()
-        print(f"\n{url}\n")
-        print(qr_ascii(url))
+        stream = sys.stdout
+        if stream is None:
+            # Windowed builds have no console; the tray/GUI shows the QR.
+            return
+        text = qr_ascii(url)
+        encoding = getattr(stream, "encoding", None) or "utf-8"
+        try:
+            text.encode(encoding)
+        except (LookupError, UnicodeEncodeError):
+            text = qr_ascii(url, ascii_only=True)
+        try:
+            print(f"\n{url}\n", file=stream, flush=True)
+            print(text, file=stream, flush=True)
+        except (OSError, UnicodeEncodeError):
+            LOGGER.debug("console QR output unavailable", exc_info=True)
 
     def _clear_qr_image(self) -> None:
         timer = self._qr_cleanup

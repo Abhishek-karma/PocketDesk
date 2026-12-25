@@ -112,6 +112,32 @@ def test_show_qr_does_not_persist_png(
     assert not (tmp_path / "pairing-qr.png").exists()
 
 
+def test_show_qr_falls_back_to_ascii_on_cp1252_stdout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import io
+
+    server = make_server(tmp_path, monkeypatch)
+    server.tls = load_or_create(tmp_path, ("192.168.1.10",), "TEST-PC")
+    stream = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+    monkeypatch.setattr("pocketdesk.app.sys.stdout", stream)
+    server.show_qr()
+    stream.flush()
+    output = stream.buffer.getvalue().decode("cp1252")  # type: ignore[attr-defined]
+    assert "https://192.168.1.10:8765/?code=" in output
+    assert "##" in output
+    assert "██" not in output
+
+
+def test_show_qr_skips_when_stdout_is_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server = make_server(tmp_path, monkeypatch)
+    server.tls = load_or_create(tmp_path, ("192.168.1.10",), "TEST-PC")
+    monkeypatch.setattr("pocketdesk.app.sys.stdout", None)
+    server.show_qr()  # must not raise in a windowed build
+
+
 def test_display_qr_uses_cleanable_temp_image(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

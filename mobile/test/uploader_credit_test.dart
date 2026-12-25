@@ -15,7 +15,7 @@ String _fixture(String name) =>
 
 String _pemFingerprint(String pem) {
   final body = pem
-      .split('\n')
+      .split(RegExp(r'\r?\n'))
       .where((line) => !line.startsWith('-----'))
       .join()
       .trim();

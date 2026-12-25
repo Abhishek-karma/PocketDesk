@@ -134,6 +134,7 @@ function init() {
       monitor: elements.screenMonitor,
       preset: elements.screenPreset,
       loupeToggle: elements.screenLoupe,
+      stats: elements.screenStatsButton,
       fullscreen: elements.screenFullscreen,
       reset: elements.screenReset,
       viewport: elements.screenViewport,

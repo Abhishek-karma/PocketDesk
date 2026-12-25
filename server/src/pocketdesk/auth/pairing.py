@@ -273,7 +273,13 @@ class PairingManager:
         device_id: str = "",
         relay: bool = False,
     ) -> str:
-        """Consume one active v2 pair flow; return its flow id."""
+        """Consume one active v2 pair flow (or the LAN QR code); return its id.
+
+        The LAN QR URL carries the v1 process-wide code. A v2 phone scanning
+        that QR sends it in ``pair_request``, so LAN flows also accept and
+        consume the legacy code (same TTL/attempt/single-use rules). Internet
+        relay profiles accept only per-flow codes.
+        """
         with self._lock:
             now, lock_keys = self._begin(ip, route_id, device_id, relay)
             pair_flows = [f for f in self._flows.values() if f.purpose == "pair"]
@@ -285,7 +291,17 @@ class PairingManager:
                 (f for f in pair_flows if secrets.compare_digest(f.code, code)),
                 None,
             )
-            if match is None:
+            qr_match = False
+            if match is None and not relay and self._code is not None:
+                expired = (
+                    now - self._code.created >= self._settings.pairing_code_ttl_s
+                    or self._code.attempts >= self._settings.max_pair_attempts
+                )
+                if expired:
+                    self._code = None
+                elif secrets.compare_digest(self._code.value, code):
+                    qr_match = True
+            if match is None and not qr_match:
                 # A wrong code fails against every active pair flow, so each
                 # flow counts the attempt and burns at the limit. Otherwise
                 # concurrent flows would never burn and allow brute force.
@@ -294,7 +310,15 @@ class PairingManager:
                     flow.attempts += 1
                     if flow.attempts >= self._settings.max_pair_attempts:
                         del self._flows[flow.flow_id]
+                if not relay and self._code is not None:
+                    self._code.attempts += 1
+                    if self._code.attempts >= self._settings.max_pair_attempts:
+                        self._code = None
                 raise PairingError("auth_failed", "wrong pairing code")
+            if qr_match:
+                self._code = None
+                return "legacy"
+            assert match is not None
             del self._flows[match.flow_id]
             return match.flow_id
 

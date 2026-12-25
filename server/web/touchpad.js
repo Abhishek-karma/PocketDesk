@@ -296,6 +296,7 @@ class ScrollRail {
     if (this.thumb) {
       this.thumb.style.transform = `translateY(${offset}px)`;
     }
+    this.element.setAttribute("aria-valuenow", String(Math.round(offset)));
   }
 
   _stopFling() {
@@ -324,7 +325,8 @@ class ScrollRail {
         return;
       }
       const speed = Number(this.getSettings().scrollRailSpeed) || 1;
-      this._sendSteps(this._addTravel(this.velocity * 16, speed));
+      // velocity is px/s; 0.016 s is one 16 ms frame.
+      this._sendSteps(this._addTravel(this.velocity * 0.016, speed));
     }, 16);
   }
 
@@ -337,8 +339,10 @@ class ScrollRail {
     this.lastTime = performance.now();
     this.pending = 0;
     this._setThumb(0);
-    if (this.element.setPointerCapture) {
-      this.element.setPointerCapture(event.pointerId);
+    try {
+      this.element.setPointerCapture?.(event.pointerId);
+    } catch (error) {
+      // Synthetic events or already-released pointers are fine.
     }
   }
 
@@ -366,6 +370,11 @@ class ScrollRail {
     this._setThumb(0);
     const velocity = this.velocity;
     this.pointerId = null;
+    try {
+      this.element.releasePointerCapture?.(event.pointerId);
+    } catch (error) {
+      // Not captured.
+    }
     this._startFling(velocity);
   }
 

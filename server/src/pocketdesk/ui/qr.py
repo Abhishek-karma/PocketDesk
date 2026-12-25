@@ -10,13 +10,18 @@ import qrcode
 from pocketdesk.fs_security import restrict_file
 
 
-def qr_ascii(text: str) -> str:
-    """Render a QR code as terminal-friendly block characters."""
+def qr_ascii(text: str, *, ascii_only: bool = False) -> str:
+    """Render a QR code as terminal-friendly characters.
+
+    ``ascii_only`` avoids Unicode block characters for Windows consoles and
+    redirected pipes whose encoding cannot represent them (for example cp1252).
+    """
     code = qrcode.QRCode(border=1)
     code.add_data(text)
     code.make(fit=True)
+    filled = "##" if ascii_only else "██"
     return "\n".join(
-        "".join("██" if cell else "  " for cell in row) for row in code.get_matrix()
+        "".join(filled if cell else "  " for cell in row) for row in code.get_matrix()
     )
 
 

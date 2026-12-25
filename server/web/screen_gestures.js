@@ -103,7 +103,9 @@ Object.assign(window.ScreenView.prototype, {
             this._updateLoupe(touch.clientX, touch.clientY);
           }
           this.longTimer = setTimeout(() => {
-            if (!this.one || this.one.moved || this.one.longFired) return;
+            if (!this.active || !this.one || this.one.moved || this.one.longFired) {
+              return;
+            }
             if (!this.controlMode) return;
             this.one.longFired = true;
             this._tap(this.one.lastX, this.one.lastY, "right");
@@ -211,7 +213,7 @@ Object.assign(window.ScreenView.prototype, {
             if (previousDistance > 0) {
               this.zoom = Math.min(
                 4,
-                Math.max(1, this.two.zoom * (distance / previousDistance))
+                Math.max(1, this.zoom * (distance / previousDistance))
               );
               this._applyZoom();
             }
@@ -278,7 +280,7 @@ Object.assign(window.ScreenView.prototype, {
             this.haptic();
           }
           this.one = null;
-          if (!this.getSettings().screenPrecisionLoupe) this._hideLoupe();
+          this._hideLoupe();
         }
       },
       { passive: false }

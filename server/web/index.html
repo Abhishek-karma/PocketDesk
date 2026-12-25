@@ -56,6 +56,9 @@
           <button id="screenLoupe" type="button" class="chip" hidden>
             Loupe
           </button>
+          <button id="screenStatsButton" type="button" class="chip" hidden>
+            Stats
+          </button>
           <button id="screenFullscreen" type="button" class="chip" hidden>
             Full
           </button>
@@ -96,6 +99,9 @@
             tabindex="0"
             aria-label="Vertical scroll"
             aria-orientation="vertical"
+            aria-valuemin="-36"
+            aria-valuemax="36"
+            aria-valuenow="0"
           >
             <div class="scroll-rail-track"></div>
             <div class="scroll-rail-thumb"></div>
