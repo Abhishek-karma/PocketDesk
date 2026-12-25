@@ -383,6 +383,10 @@ Code rules (v2 pairing and session approval):
 - Exactly 6 ASCII digits from `secrets.randbelow(10**6)`. Each active flow
   gets its own code (the v1 process-wide single code stays only for v1
   `POST /pair` and QR). Concurrent flows do not invalidate each other.
+- LAN QR compatibility: the QR URL still carries the v1 process-wide code;
+  on the LAN profile `pair_request` also accepts and consumes that QR code
+  once under the same TTL, attempt and single-use rules. Relay/internet
+  profiles accept only per-flow codes.
 - TTL: default 120 s and hard maximum 120 s. An expired code fails with
   `auth_failed`.
 - Single use: the first successful `pair_request` consumes the code

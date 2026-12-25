@@ -116,12 +116,32 @@ passed in 1800 s (26,488 frames, 14.7 fps, RSS +2.2%, 6.0% of one core,
 zero errors). The default test run skips it unless `POCKETDESK_SOAK_SECONDS`
 is set; the 8-hour unattended soak is still open.
 
-### M8 notes (2026-12-23)
+### M8 Windows measurements (2026-12-25)
 
-M8 added idle-frame skipping, cursor compositing, quality presets, loupe,
-statistics, wake lock and background/reconnect handling. **No new performance
-numbers were measured** in the Linux VM or on Windows/physical devices for
-those features. The static-desktop < 5% CPU target, Sharp preset CPU, Web full
-screen behavior and physical Android rendering stay open release checks.
-Linux VM soaks are useful evidence but do not replace Windows and
-physical-device measurements.
+Measured on the Windows 11 test host (Ryzen 5 5600G, 1920x1080) on `main`
+at `59d689f`, in-process `ScreenStreamer` with real `mss` capture and Pillow
+JPEG encode. No input was injected. Reproduce with
+`cd server && .venv/Scripts/python.exe tools/perf_pass.py`.
+
+| Metric | Result | Method |
+|---|---|---|
+| Idle server CPU | 0.0% of one core | 8 s sample, no client |
+| Static desktop, Balanced (15/60/0.5) | 0 encoded frames in 8 s; 4.5% of one core (~0.4% of PC) | after 12 s idle settle; unchanged frames skipped, 1 fps capture/signature |
+| Static desktop, Sharp (20/80/0.75) | 0 encoded frames in 8 s; 4.7% of one core (~0.4% of PC) | after 12 s idle settle; unchanged frames skipped |
+| Changing 1080p, Balanced | 12.9 fps, 8.8 KB/frame, 42.0% of one core (~3.5% of PC) | synthetic changing BGRA source, 8 s, immediate acks |
+| Changing 1080p, Sharp | 16.1 fps, 19.0 KB/frame, 72.1% of one core (~6.0% of PC) | synthetic changing BGRA source, 8 s, immediate acks |
+
+Status against M8 targets:
+
+- Static desktop `< 5%` of one core: **passes on this host** (4.5–4.7% steady
+  state after the 12 s idle settle, zero frames encoded/sent). The earlier
+  M7 streaming measurement was ~48.6% of one core.
+- Streaming total PC CPU `< 25%`: **passes** (~3.5–6.0% of the 12-thread
+  machine for Balanced/Sharp).
+- The synthetic 1080p frames are solid-color and compress unusually well
+  (8.8 KB Balanced, 19.0 KB Sharp) compared with the ~42.8 KB typical desktop
+  frame in M7. Expect real-content fps between the M7 and synthetic numbers.
+- Limits: this ran in-process (not the packaged EXE), with a synthetic
+  changing source for the encode rows; no Wi-Fi/phone path, multi-monitor or
+  Windows 10 measurement. Physical-device and 30-minute phone soak checks
+  remain open release gates.

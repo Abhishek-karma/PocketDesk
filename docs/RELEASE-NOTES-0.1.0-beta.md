@@ -122,6 +122,13 @@ package version is `0.1.0`.
   loopback TCP. The Windows token-file test now checks the `icacls` entry on a
   temporary `ProgramData` path.
 - Split oversized web, Flutter and server source files to stay under 400 lines.
+- Release QA on 2026-12-25 (commit `59d689f`, QA-006–QA-011): fixed the web
+  screen view crash (missing stats button), web pinch zoom accumulation,
+  scroll-rail fling scaling, web background/stop/late-`screen_info` lifecycle,
+  and allowed LAN `pair_request` to consume the QR code once; fixed windowed
+  EXE startup on cp1252/null stdout (Unicode QR output) and made the Windows
+  test suite portable (CRLF PEM fixtures, soak RSS, single-instance test
+  isolation).
 
 ## New protocol and APIs
 

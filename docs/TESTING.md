@@ -14,11 +14,10 @@
 `.github/workflows/ci.yml` runs:
 
 - `server` (Linux): `ruff check`, `ruff format --check`, `mypy src`, web JS
-  `node --check`, full `pytest`, and `pip-audit` with the documented Pillow
-  ignore.
-- `server-windows` (Windows): protocol, auth, WS, files, security fixes,
-  service/agent, tray, packaging, config, rate limits, relay hardening/security
-  and v2 handshake tests, plus the Windows-specific modules.
+  `node --check` for every `web/*.js`, full `pytest`, and `pip-audit` with the
+  documented Pillow ignore.
+- `server-windows` (Windows): full `pytest -q -k "not relay_500mb"` (all server
+  tests except the 9-minute 500 MB relay upload, which runs in the Linux job).
 - `mobile`: `flutter pub get`, `flutter analyze`, `flutter test`, debug APK
   build and debug APK artifact.
 - `android-release-verify`: builds a release APK with a temporary CI-only
@@ -264,6 +263,37 @@ growth above 10% after warm-up. Ran on 2026-12-23 in the Linux dev VM:
 1800 s, 26,488 frames, 14.7 fps, RSS 103.5 -> 105.8 MiB, 6.0% of one core,
 zero errors. This uses fake capture and a loopback client; the 8-hour
 unattended soak and physical-device/Windows checks remain manual.
+
+## Local Windows verification (2026-12-25, `main` `59d689f`)
+
+Run on the Windows 11 test host (Ryzen 5 5600G) after the QA-006–QA-011 fixes:
+
+- `ruff check .`, `ruff format --check .`, `mypy src`: pass.
+- `pip-audit --ignore-vuln CVE-2026-137940`: pass (documented unreachable
+  Pillow advisory).
+- `pytest -q -k "not relay_500mb"`: 382 passed, 1 skipped (`test_soak.py`,
+  opt-in), 1 deselected. The full `pytest -q` suite including the 500 MB relay
+  upload also passed on this host: 382 passed, 1 skipped in 9:39.
+- `for f in web/*.js; do node --check "$f"; done`: pass for all 10 web scripts.
+- `flutter analyze`: clean; `flutter test`: 35 passed.
+- `flutter build apk --debug`: pass. `flutter build apk --release` with a
+  temporary CI-only keystore: pass; `apksigner verify --print-certs` matched the
+  keytool certificate SHA-256. Production secrets are still required for the
+  actual release APK.
+- `server/.venv/Scripts/python.exe tools/web_smoke.py`: 16 checks passed
+  (pairing, rail drag+fling bound, screen start/frames, presets, tap, drag,
+  two-finger tap/scroll, pinch zoom, loupe, stats, View mode, background pause,
+  late `screen_info`, reconnect auto-resume/manual stop, no JS errors).
+- `packaging/smoke_exe.py`: 5 checks passed against `dist/PocketDesk.exe`
+  (bundled 12 assets, WSS auth gate 4401, config/cert/log hygiene, native
+  status window + Quit).
+- `tools/perf_pass.py`: Windows M8 numbers recorded in `docs/PERF.md`.
+- Test-portability fixes on Windows: CRLF PEM fixture parsing in Flutter tests,
+  `test_soak.py` no longer imports Unix-only `resource` (Windows RSS/CPU
+  fallbacks), and `test_main.py` isolates the Windows single-instance mutex.
+- Physical Android QA was attempted with a connected phone, but the device
+  dropped off ADB before the live pairing pass; physical-device results remain
+  manual and unrecorded.
 
 ## Failure-case coverage index
 The security cases are enumerated in `SECURITY.md` §12 items 1–18 (with milestone tags): no-hello timeout, bad token, version mismatch, lockout, path traversal, bad key, oversized text frame, unknown binary type, oversized chunk → 4409, checksum mismatch, executable rejection, system gating, foreign IP, fingerprint mismatch, rate limits, panic, revocation, log hygiene.

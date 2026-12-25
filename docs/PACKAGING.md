@@ -239,8 +239,10 @@ powershell -ExecutionPolicy Bypass -File packaging\build_windows.ps1
 
 The script runs, in order: `ruff format --check`, `ruff check`, `mypy`, `pytest`,
 `pyinstaller --clean --noconfirm packaging\pocketdesk.spec`, then optionally
-`ISCC.exe packaging\pocketdesk.iss` when Inno Setup 6 is installed. It writes
-`dist\SHA256SUMS.txt`.
+`ISCC.exe packaging\pocketdesk.iss` when Inno Setup 6 is present. It writes
+`dist\SHA256SUMS.txt`. Release QA helpers: `packaging\smoke_exe.py` (packaged
+EXE + native window smoke), `server\tools\web_smoke.py` (headless-Chrome web
+client smoke) and `server\tools\perf_pass.py` (Windows M8 performance pass).
 
 ## Installer
 
@@ -323,6 +325,28 @@ Recorded build-machine result (2026-12-18, Windows 11 x64):
   `%USERPROFILE%\PocketDesk\Received` data were preserved.
 - Still manual: a truly clean machine without Python, camera QR scanning, and
   packaged touchpad/media/panic actions on physical hardware.
+
+Recorded build-machine result (2026-12-25, `main` `59d689f`):
+
+- `packaging/build_windows.ps1 -SkipTests` built `dist/PocketDesk.exe` and
+  `dist/PocketDesk-0.1.0-Setup.exe` with PyInstaller 6.22.3 and Inno Setup 6.7.3
+  and refreshed `dist/SHA256SUMS.txt`.
+- `packaging/smoke_exe.py` passed: bundled web client and 12 assets served over
+  TLS, bad-token `hello` rejected with 4401, config/cert/log hygiene (no
+  secrets), and the native **PocketDesk** status window appeared and its
+  **Quit** button stopped the server cleanly. This smoke caught QA-010 (the
+  windowed EXE aborted when printing Unicode QR block characters to a cp1252 or
+  redirected stdout); `show_qr()` now falls back to ASCII and skips when stdout
+  is absent.
+- `flutter build apk --debug` and `flutter build apk --release` with a temporary
+  CI-only keystore succeeded; `apksigner verify --print-certs` matched the
+  keytool certificate SHA-256. The production keystore/GitHub secrets are still
+  required for a real release APK.
+- Server tests, Flutter tests, web smoke and performance numbers from this build
+  run are recorded in `TESTING.md` and `PERF.md`.
+- Still manual: clean Windows 10/11 install/uninstall, physical Android QA
+  (camera QR, background/orientation/wake lock), real Windows service/LocalSystem
+  secure-desktop checks, hosted two-network relay and the 8-hour unattended soak.
 
 ## Windows manual verification checklist (GUI window)
 

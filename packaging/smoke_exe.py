@@ -211,7 +211,13 @@ async def run(exe: Path) -> None:
                         break
                     await asyncio.sleep(0.1)
                 assert hwnd, "native PocketDesk status window was not found"
-                assert click_gui_quit(hwnd), "Quit button was not found"
+                clicked = False
+                for _ in range(100):
+                    if click_gui_quit(hwnd):
+                        clicked = True
+                        break
+                    await asyncio.sleep(0.05)
+                assert clicked, "Quit button was not found"
                 for _ in range(50):
                     if process.poll() is not None:
                         break

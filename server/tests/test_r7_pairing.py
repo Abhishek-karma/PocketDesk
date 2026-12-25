@@ -258,6 +258,76 @@ async def _hello_v2(
 
 
 @pytest.mark.asyncio
+async def test_lan_qr_code_pairs_v2_once_and_reconnects(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pocketdesk.transport.discovery import Discovery
+
+    monkeypatch.setattr(PocketDeskServer, "show_qr", lambda self: None)
+    monkeypatch.setattr(Discovery, "start", lambda self: None)
+    settings = Settings(
+        config_dir=tmp_path,
+        port=0,
+        server_name="TEST-PC",
+        transport_profile="lan",
+        pairing_global_rate_per_min=1000,
+    )
+    server = PocketDeskServer(
+        settings,
+        web_dir=Path(__file__).parents[1] / "web",
+        injectors=Injectors(),
+        screen_source=None,
+    )
+    await server.start()
+    try:
+        qr_code = server.pairing.current_code()
+        key = Ed25519PrivateKey.generate()
+        async with ClientSession() as client:
+            ws = await client.ws_connect(
+                f"https://127.0.0.1:{server.port}/ws", ssl=False
+            )
+            assert (await ws.receive_json())["t"] == "challenge"
+            await ws.send_str(
+                json.dumps(
+                    {
+                        "t": "pair_request",
+                        "code": qr_code,
+                        "device": "Pixel 8",
+                        "device_key": _public_b64(key),
+                        "alg": "ed25519",
+                        "remember": True,
+                    }
+                )
+            )
+            pair_ok = await ws.receive_json()
+            assert pair_ok["t"] == "pair_ok", pair_ok
+            device_id = pair_ok["device_id"]
+            assert pair_ok["server_identity"] == server.server_identity.fingerprint
+
+            # The single-use QR code cannot also be used by the v1 /pair route.
+            response = await client.post(
+                f"https://127.0.0.1:{server.port}/pair",
+                json={"code": qr_code, "device": "Browser"},
+                ssl=False,
+            )
+            assert response.status == 401
+            await response.text()
+
+            # The new key-only device connects with hello_v2.
+            ws2 = await client.ws_connect(
+                f"https://127.0.0.1:{server.port}/ws", ssl=False
+            )
+            challenge = await ws2.receive_json()
+            assert challenge["t"] == "challenge"
+            hello = await _hello_v2(ws2, server, device_id, key, challenge["nonce"])
+            assert hello["t"] == "hello_ok"
+            await ws2.close()
+            await ws.close()
+    finally:
+        await server.stop()
+
+
+@pytest.mark.asyncio
 async def test_pair_request_then_approval_over_internet_profile(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

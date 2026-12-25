@@ -57,6 +57,12 @@ introduced it — retest on the build that contains the fix.
 | QA-003 | 2026-12-18 | Screen | Major | Verified | M8 | `17563f3` source, in-process WSS repro | Screen taps use another client's monitor geometry |
 | QA-004 | 2026-12-18 | Keyboard | Major | Verified | M8 | `17563f3` source, Flutter widget test | Flutter keyboard desyncs after text is typed while disconnected |
 | QA-005 | 2026-12-18 | Keyboard | Minor | Verified | M8 | `17563f3` source, Flutter widget test | Special keys and shortcuts overtake queued keyboard text |
+| QA-006 | 2026-12-25 | Screen | Critical | Verified | M8 | `main` `7e97c51`, headless Chrome | Web screen view crashes on start/preset: missing stats toggle element |
+| QA-007 | 2026-12-25 | Touchpad | Major | Verified | M8 | `main` `7e97c51`, headless Chrome | Web scroll-rail fling moves the page about 1000× too far |
+| QA-008 | 2026-12-25 | Screen | Major | Verified | M8 | `main` `7e97c51`, headless Chrome | Web pinch zoom does not accumulate |
+| QA-009 | 2026-12-25 | Screen | Major | Verified | M8 | `main` `7e97c51`, headless Chrome | Web background pause leaves stream running; stop ordering; late `screen_info` reactivates view |
+| QA-010 | 2026-12-25 | Packaging | Blocker | Verified | M8 | `main` `7e97c51` packaged EXE | Windowed EXE aborts at startup printing Unicode QR on cp1252/null stdout |
+| QA-011 | 2026-12-25 | Pairing | Critical | Fixed | M8 | `main` `7e97c51`, server tests | Flutter QR scan sends the v1 QR code to `pair_request`, which rejected it |
 
 **Area values:** Pairing · Touchpad · Keyboard · Screen · Media · Files ·
 Tray/System · Packaging · Performance · Docs · Security.
@@ -92,6 +98,130 @@ Copy this block for every entry, newest at the top of the details section.
 ```
 
 ## Bug details
+
+### QA-011 — LAN QR code rejected by v2 `pair_request`
+
+- **Area:** Pairing
+- **Severity:** Critical
+- **Status:** Fixed
+- **Target:** M8
+- **Build:** `main` at `7e97c51`; found during release QA on 2026-12-25
+- **Device / PC:** Server-side audit + integration test · no physical phone retest completed (connected device dropped off ADB)
+- **Network:** In-process WSS on loopback
+- **Frequency:** Always when scanning the PC QR code with the Flutter app (v2 client)
+- **Steps:**
+  1. Start the server; the QR URL carries the v1 process-wide 6-digit code.
+  2. Scan the QR with the Flutter app, which sends `pair_request` with its device key.
+  3. Observe the pairing result.
+- **Expected:** The phone pairs with the QR code and stores a v2 key-only device record.
+- **Actual:** `PairingManager.consume_pair` only matched per-flow codes created by `show_pairing_code`; the v1 QR code returned `auth_failed` (`wrong pairing code`), and the Flutter client only falls back for old servers on `unknown_type`/`unsupported`/`closed`.
+- **Evidence:** `server/src/pocketdesk/auth/pairing.py` `consume_pair` vs `qr_url`/`current_code`; no test covered `pair_request` with the QR code.
+- **Workaround:** Tray **Show pairing code** creates a per-flow code for manual entry; QR scanning was broken.
+- **Fix:** commit `59d689f` — on the LAN profile `consume_pair` also accepts and consumes the v1 QR code once (same TTL/attempt/single-use rules; relay/internet profiles still accept only per-flow codes); `PROTOCOL-V2.md` §5.1 updated. Regression tests in `server/tests/test_r7_pairing.py`.
+- **Verified:** Automated: `test_lan_qr_code_is_accepted_by_pair_request_once`, `test_relay_pair_request_rejects_the_lan_qr_code`, `test_lan_qr_code_pairs_v2_once_and_reconnects` pass (`13 passed` in `test_r7_pairing.py`, 2026-12-25). Physical-phone QR scan retest remains pending.
+- **Notes:** The old `POST /pair` legacy flow and QR code remain valid for the browser web client; pairing still never shares codes with approval flows.
+
+### QA-010 — Windowed EXE aborts at startup printing the console QR
+
+- **Area:** Packaging
+- **Severity:** Blocker
+- **Status:** Verified
+- **Target:** M8
+- **Build:** packaged `dist\PocketDesk.exe` built from `7e97c51`; reproduced 2026-12-25
+- **Device / PC:** Windows 11 Pro x64, Ryzen 5 5600G · packaged one-file EXE with stdout redirected or cp1252 console
+- **Network:** Loopback startup only
+- **Frequency:** Always in a windowed/redirected/cp1252 console environment
+- **Steps:**
+  1. Launch `PocketDesk.exe` with a clean config dir (stdout redirected to a file/pipe or a cp1252 console).
+  2. Watch startup and the log file.
+- **Expected:** Server starts, tray icon and native status window appear, and the pairing URL/QR prints or is available from the tray.
+- **Actual:** `server.start()` called `show_qr()`, and `print(qr_ascii(url))` raised `UnicodeEncodeError: 'charmap' codec can't encode characters` (or no-op/blocked when stdout is None). The unhandled exception exited startup before the tray/GUI or tray hotkey started; log showed `PocketDesk failed to start`.
+- **Evidence:** `%APPDATA%\PocketDesk\logs\pocketdesk.log` traceback at `app.py:223 show_qr` via `app_runtime.py:322 start`; `PocketDesk.exe exited early with 0/1` in `packaging/smoke_exe.py`.
+- **Workaround:** Run from a UTF-8 console or set `PYTHONIOENCODING=utf-8` (not available to normal installer users).
+- **Fix:** commit `59d689f` — `qr_ascii(..., ascii_only=True)` fallback, skip when `sys.stdout is None`, catch output errors, and flush prints. Unit tests in `test_security_fixes.py`; `packaging/smoke_exe.py` checks native GUI startup and Quit.
+- **Verified:** 2026-12-25 on commit `59d689f`: `python -m pytest tests/test_security_fixes.py -k qr` (4 passed); `packaging/smoke_exe.py` passed bundled web/TLS, auth gate, log hygiene and native status window + Quit.
+- **Notes:** GUI/tray is the real pairing UI in a windowed EXE; console QR printing is best-effort for development terminals.
+
+### QA-009 — Web screen lifecycle bugs (background, stop order, late info)
+
+- **Area:** Screen
+- **Severity:** Major
+- **Status:** Verified
+- **Target:** M8
+- **Build:** `main` at `7e97c51`; verified against `59d689f` with headless Chrome
+- **Device / PC:** Headless Chrome 159 on Windows 11 host · in-process server with fake screen
+- **Network:** Loopback WSS
+- **Frequency:** Always when backgrounding (visibility change), stopping during a drag/start, or receiving a late `screen_info`
+- **Steps:**
+  1. Start screen sharing in the web client.
+  2. Hide the tab (or Stop while dragging / immediately after start).
+  3. Return to the tab, or deliver a delayed `screen_info` after Stop.
+- **Expected:** Backgrounding sends `screen_stop`, releases the wake lock and resumes only after returning; Stop releases `pointer_abs` before `screen_stop`; a late `screen_info` is ignored when inactive.
+- **Actual:** Visibility hidden called `_stopInternal()` without `screen_stop` (server kept streaming); `stop()` sent `screen_stop` before releasing the held pointer; `handleInfo` unconditionally set `active = true` and could re-show a stopped stream; the long-press timer did not check `active`.
+- **Evidence:** `server/web/screen.js` visibility handler/`stop()`/`handleInfo` and `server/web/screen_gestures.js` long timer at `7e97c51`; reproduced by the new headless-Chrome smoke.
+- **Workaround:** Stop sharing manually before leaving the tab; avoid tapping during start/stop races.
+- **Fix:** commit `59d689f` — send `screen_stop` on background, release pointer before stop, cancel pending gesture timers in `_stopInternal`, ignore `screen_info` when inactive, guard long-press by `active`, and bound dropped-frame sequence gaps.
+- **Verified:** 2026-12-25 `server/tools/web_smoke.py` passed background pause+resume, late `screen_info` ignored, reconnect auto-resume/manual stop and no JS errors (`PASS` 16 checks).
+- **Notes:** Matches the Flutter F10 behavior and QA-002 expectations.
+
+### QA-008 — Web pinch zoom does not accumulate
+
+- **Area:** Screen
+- **Severity:** Major
+- **Status:** Verified
+- **Target:** M8
+- **Build:** `main` at `7e97c51`; verified against `59d689f` with headless Chrome
+- **Device / PC:** Headless Chrome 151 on Windows 11 host; touch events
+- **Network:** No device; fake screen
+- **Frequency:** Always on any pinch gesture
+- **Steps:**
+  1. Start screen sharing in the web client.
+  2. Pinch two fingers from 100 px to 180 px apart across several touch moves.
+- **Expected:** Local zoom accumulates to ~1.8×; Fit resets to `scale(1)`.
+- **Actual:** Zoom was computed as `this.two.zoom (initial) * (current/previous distance)`, so each move only applied the last incremental ratio to the starting zoom; continuous pinches stayed near 1×.
+- **Evidence:** `server/web/screen_gestures.js` pinch branch at `7e97c51`.
+- **Workaround:** None in web; use Flutter app for zoomed control.
+- **Fix:** commit `59d689f` — multiply `this.zoom` by `distance / previousDistance` and clamp 1–4.
+- **Verified:** 2026-12-25 `server/tools/web_smoke.py` pinch sequence (100→144→180 px) asserts `screenView.zoom > 1.5` and Fit resets transform.
+
+### QA-007 — Web scroll-rail fling 1000× too far
+
+- **Area:** Touchpad
+- **Severity:** Major
+- **Status:** Verified
+- **Target:** M8
+- **Build:** `main` at `7e97c51`; verified against `59d689f` with headless Chrome
+- **Device / PC:** Headless Chrome on Windows 11 host; synthetic pointer drag + release velocity
+- **Network:** Loopback WSS
+- **Frequency:** Always on a flick with inertia enabled
+- **Steps:**
+  1. Open the web client and flick the touchpad scroll rail down/up.
+  2. Observe the `scroll` messages/pages moved.
+- **Expected:** Fling emits bounded decaying wheel steps (tens of steps over ≤ 1.2 s).
+- **Actual:** `_startFling` passed `velocity * 16` instead of `velocity * 0.016` to `_addTravel`: a 750 px/s flick became ~857 steps per 16 ms tick instead of ~0.86.
+- **Evidence:** `server/web/touchpad.js` `ScrollRail._startFling` at `7e97c51`.
+- **Workaround:** Disable **Rail fling momentum** in Settings.
+- **Fix:** commit `59d689f` — convert px/s to per-16 ms travel with `velocity * 0.016`, clear pointer state on release, guard pointer capture calls, update ARIA slider value.
+- **Verified:** 2026-12-25 `server/tools/web_smoke.py` rail drag+fling asserts scroll messages exist, direction is negative, no `move`, and total steps `< 100`; rail test passed.
+
+### QA-006 — Web screen view crashes on start/preset (missing stats button)
+
+- **Area:** Screen
+- **Severity:** Critical
+- **Status:** Verified
+- **Target:** M8
+- **Build:** `main` at `7e97c51`; verified against `59d689f` with headless Chrome
+- **Device / PC:** Headless Chrome on Windows 11 host · in-process server with fake screen
+- **Network:** Loopback WSS
+- **Frequency:** Always when starting screen sharing or changing a preset in the web client
+- **Steps:**
+  1. Pair in the web client and tap **Share screen** (or change the quality preset while active).
+- **Expected:** Screen stream starts, viewport shows frames, toolbar works.
+- **Actual:** `ScreenView.refresh()` called `e.stats.classList.toggle(...)`, but no `stats` element was passed from `app_actions.js` (no toolbar stats button existed), throwing `TypeError` and aborting start/preset refresh.
+- **Evidence:** `server/web/screen.js:90` and `server/web/app_actions.js` elements map at `7e97c51`.
+- **Workaround:** None for web screen view; Flutter client unaffected.
+- **Fix:** commit `59d689f` — add `screenStatsButton` to `index.html`, wire `elements.screenStatsButton`/`ScreenView` `stats`, hide it with active chrome, and keep `statsLine` separate.
+- **Verified:** 2026-12-25 `server/tools/web_smoke.py` passed `screen_start + frames`, quality presets, tap/drag/two-finger/loupe/stats/view/background/reconnect checks with no page errors.
 
 ### QA-005 — Special keys and shortcuts overtake queued keyboard text
 
@@ -377,8 +507,8 @@ Deferred or accepted for now (do not refile unless scope changes):
 
 | Item | Decision | Reason |
 |---|---|---|
-| Web client M8 parity (scroll rail, Control/View, loupe, presets, stats, fullscreen) | Implemented 2026-12-23; manual browser QA pending | Code and Node syntax checks pass; no automated browser interaction test. |
-| Flutter precision loupe, quality presets, stats, wake lock, background pause/auto-resume, per-device settings | Implemented 2026-12-23; physical QA pending | Widget/unit tests pass locally; real-device wake lock, background and loupe accuracy need manual checks. |
+| Web client M8 parity (scroll rail, Control/View, loupe, presets, stats, fullscreen) | Implemented 2026-12-23; browser bugs QA-006–QA-009 fixed 2026-12-25 | Automated headless-Chrome smoke `server/tools/web_smoke.py` passes 16 checks; physical Android browser QA is still manual. |
+| Flutter precision loupe, quality presets, stats, wake lock, background pause/auto-resume, per-device settings | Implemented 2026-12-23; physical QA pending | Widget/unit tests pass locally; real-device wake lock, background and loupe accuracy need manual checks. A connected test phone dropped off ADB before the live pass finished. |
 | First-connection notification Disconnect/Revoke buttons | Deferred | `pystray` notifications have no action buttons; the tray menu already provides both actions. A Win32 toast library would be a new dependency (needs approval). |
 | Runtime DHCP IP-change cert regeneration | Deferred — Backlog | Cert regenerates on next start; live rotation needs restarting the TLS listener and a re-pair UX. |
 | Hash-pinned lockfile in `server/` | Deferred | Requires network access to generate hashes; dependency bounds are pinned in `pyproject.toml`. Revisit in CI/backlog. |
