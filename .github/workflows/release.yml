@@ -158,13 +158,13 @@ jobs:
           echo "Release signing certificate SHA-256: $apk_fp_clean"
           echo "Release signing certificate SHA-256: $apk_fp_clean" >> "$GITHUB_STEP_SUMMARY"
           mkdir -p ../dist
-          cp "$apk" "../dist/PocketDesk-${{ needs.validate.outputs.version }}-beta.apk"
+          cp "$apk" "../dist/PocketDesk-${{ needs.validate.outputs.version }}.apk"
           (cd ../dist && sha256sum *.apk > SHA256SUMS-android.txt && cat SHA256SUMS-android.txt)
       - uses: actions/upload-artifact@v4
         with:
           name: android-release
           path: |
-            dist/PocketDesk-*-beta.apk
+            dist/PocketDesk-*.apk
             dist/SHA256SUMS-android.txt
 
   publish:
@@ -200,8 +200,8 @@ jobs:
           name: PocketDesk ${{ github.ref_name }}
           tag_name: ${{ github.ref_name }}
           draft: false
-          prerelease: true
-          body_path: docs/RELEASE-NOTES-0.1.0-beta.md
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          body_path: docs/RELEASE-NOTES-${{ needs.validate.outputs.version }}.md
           files: |
             release/*.exe
             release/*.apk
