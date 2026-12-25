@@ -3,11 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 import json
-import secrets
 import socket
-import time
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any, ClassVar, Self
@@ -15,10 +12,8 @@ from typing import Any, ClassVar, Self
 import aiohttp
 import pytest
 from aiohttp import ClientSession, WSMsgType
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from pocketdesk.app import PocketDeskServer
-from pocketdesk.auth.devices import TRUST_TRUSTED_UNATTENDED
 from pocketdesk.config import Settings
 from pocketdesk.desktop import (
     DesktopKind,
@@ -174,35 +169,6 @@ async def wait_until(predicate: Any, timeout: float = 2.0) -> None:
     raise AssertionError("condition not reached")
 
 
-async def connect_unattended(
-    client: ClientSession, server: PocketDeskServer
-) -> aiohttp.ClientWebSocketResponse:
-    key = Ed25519PrivateKey.generate()
-    public_b64 = base64.b64encode(key.public_key().public_bytes_raw()).decode()
-    record = server.tokens.devices.issue_device(
-        "Phone", public_b64, trust=TRUST_TRUSTED_UNATTENDED
-    )
-    ws = await client.ws_connect(url(server, "/ws"), ssl=False)
-    await ws.receive_json()  # challenge
-    nonce = secrets.token_hex(8)
-    data = f"{record.device_id}:{nonce}:{server.server_identity.fingerprint}".encode()
-    await ws.send_str(
-        json.dumps(
-            {
-                "t": "hello_v2",
-                "v": 2,
-                "device_id": record.device_id,
-                "nonce": nonce,
-                "signature": base64.b64encode(key.sign(data)).decode(),
-                "timestamp": int(time.time()),
-            }
-        )
-    )
-    reply = await ws.receive_json()
-    assert reply["t"] == "hello_ok"
-    return ws
-
-
 @pytest.mark.parametrize(
     ("name", "signed_in", "consent", "expected"),
     [
@@ -271,7 +237,7 @@ async def test_locked_desktop_without_access_rejects_but_keeps_session(
 
 
 @pytest.mark.asyncio
-async def test_secure_access_allows_attended_but_not_unattended_on_locked(
+async def test_secure_access_allows_attended_on_locked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, client: ClientSession
 ) -> None:
     server = _make_server(tmp_path, monkeypatch, service_mode=True)
@@ -286,20 +252,7 @@ async def test_secure_access_allows_attended_but_not_unattended_on_locked(
         assert "mouse" in reply["caps"]
         await attended.send_str(json.dumps({"t": "move", "dx": 1, "dy": 0}))
         await wait_for_call(server.injectors.mouse.calls, "move")
-
-        unattended = await connect_unattended(client, server)
-        calls_before = len(server.injectors.mouse.calls)
-        await unattended.send_str(json.dumps({"t": "move", "dx": 1, "dy": 0}))
-        denied = await receive_reply(unattended)
-        assert denied["code"] == "not_available"
-        assert "unlocked desktop" in str(denied["msg"])
-        assert len(server.injectors.mouse.calls) == calls_before
-
-        await server.on_agent_desktop_state({"kind": "active", "name": "Default"})
-        await unattended.send_str(json.dumps({"t": "move", "dx": 2, "dy": 0}))
-        await wait_until(lambda: len(server.injectors.mouse.calls) > calls_before)
         await attended.close()
-        await unattended.close()
     finally:
         await server.stop()
 

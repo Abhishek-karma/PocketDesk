@@ -21,8 +21,6 @@ class PairingResult {
     required this.token,
     required this.deviceId,
     this.serverIdentityFingerprint = '',
-    this.relayUrl = '',
-    this.routeId = '',
     this.trust = '',
     this.permissions = const [],
   });
@@ -30,8 +28,6 @@ class PairingResult {
   final String token;
   final String deviceId;
   final String serverIdentityFingerprint;
-  final String relayUrl;
-  final String routeId;
   final String trust;
   final List<String> permissions;
 }
@@ -158,8 +154,6 @@ class PairingService {
       token: '',
       deviceId: result.deviceId,
       serverIdentityFingerprint: result.serverIdentityFingerprint,
-      relayUrl: result.relayUrl,
-      routeId: result.routeId,
       trust: result.trust.isEmpty ? 'trusted_attended' : result.trust,
       permissions: result.permissions,
     );
@@ -173,7 +167,6 @@ class PairingService {
     required String code,
     required String device,
     required String deviceKey,
-    bool remember = true,
     Duration challengeTimeout = const Duration(seconds: 3),
   }) async {
     final client = pinnedHttpClient(endpoint.fingerprint);
@@ -245,7 +238,6 @@ class PairingService {
           'device': device,
           'device_key': deviceKey,
           'alg': 'ed25519',
-          'remember': remember,
         }),
       );
       final reply = await replyCompleter.future.timeout(_replyLimit);
@@ -362,18 +354,10 @@ class PairingService {
       final serverIdentityFingerprint = payload['fingerprint'] is String
           ? payload['fingerprint'] as String
           : '';
-      final relayUrl = payload['relay_url'] is String
-          ? payload['relay_url'] as String
-          : '';
-      final routeId = payload['route_id'] is String
-          ? payload['route_id'] as String
-          : '';
       return PairingResult(
         token: token,
         deviceId: deviceId,
         serverIdentityFingerprint: serverIdentityFingerprint,
-        relayUrl: relayUrl,
-        routeId: routeId,
       );
     } on TimeoutException {
       throw const PairingException('timeout', 'PC did not respond');

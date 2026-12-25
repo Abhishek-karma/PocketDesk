@@ -275,7 +275,7 @@ class SettingsScreen extends ConsumerWidget {
                 builder: (context) => AlertDialog(
                   title: const Text('Forget this PC?'),
                   content: const Text(
-                    'The saved token will be deleted. Pair again with the QR code.',
+                    'The saved pairing will be deleted. Pair again with the QR code.',
                   ),
                   actions: [
                     TextButton(

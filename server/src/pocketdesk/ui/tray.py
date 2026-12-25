@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import ctypes
 import logging
-import sys
 import threading
 import time
 from collections.abc import Callable
@@ -40,7 +38,6 @@ __all__ = [
     "format_last_seen",
     "tray_state",
     "trust_label",
-    "unattended_prompt",
 ]
 
 DEVICE_PERMISSIONS = (
@@ -51,12 +48,9 @@ DEVICE_PERMISSIONS = (
     "screen.view",
     "files.upload",
     "files.download",
-    "unattended",
 )
 TRUST_LABELS = {
-    "attended_only": "attended only",
     "trusted_attended": "trusted (attended)",
-    "trusted_unattended": "unattended",
 }
 
 
@@ -68,7 +62,6 @@ class TrayActions:
     revoke: Callable[[str], None]
     revoke_all: Callable[[], None]
     set_allow_system: Callable[[bool], None]
-    set_unattended: Callable[[str, bool], object]
     set_permission: Callable[[str, str, bool], object]
     pause: Callable[[], None]
     resume: Callable[[], None]
@@ -96,35 +89,6 @@ def format_last_seen(last_seen: float) -> str:
     return time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(last_seen))
 
 
-def unattended_prompt(device: str, enabled: bool) -> str:
-    if enabled:
-        return (
-            f"Enable unattended access for {device}?\n\n"
-            "This device can then connect and control this PC without a person "
-            "at the PC. Turn it off or revoke the device if the phone is lost."
-        )
-    return (
-        f"Turn off unattended access for {device}?\n\n"
-        "Live sessions for this device will be closed."
-    )
-
-
-def _confirm_windows(text: str) -> bool:
-    if sys.platform != "win32":
-        return False
-    try:
-        result = ctypes.windll.user32.MessageBoxW(
-            None,
-            text,
-            "PocketDesk",
-            0x134,  # Yes/No + warning, default No
-        )
-        return bool(result == 6)  # IDYES
-    except Exception:
-        LOGGER.debug("confirmation dialog failed", exc_info=True)
-        return False
-
-
 from .tray_runtime import TrayMixin
 
 
@@ -137,13 +101,11 @@ class Tray(TrayMixin):
         actions: TrayActions,
         hotkey: str,
         poll_seconds: float = 0.5,
-        confirm: Callable[[str], bool] | None = None,
     ) -> None:
         self._snapshot = snapshot
         self._actions = actions
         self._hotkey = hotkey
         self._poll_seconds = poll_seconds
-        self._confirm = confirm or _confirm_windows
         self._icon: Any = None
         self._running = False
         self._thread: threading.Thread | None = None
@@ -210,18 +172,6 @@ class Tray(TrayMixin):
         except Exception:
             LOGGER.debug("file notification failed", exc_info=True)
 
-    def notify_approval(self, device: str, code: str) -> None:
-        """Show the pending session approval code on the PC."""
-        if self._icon is None:
-            return
-        try:
-            self._icon.notify(
-                f"Approval code for {device}: {code} (expires soon)",
-                "PocketDesk",
-            )
-        except Exception:
-            LOGGER.debug("approval notification failed", exc_info=True)
-
     def _run(self) -> None:
         try:
             self._icon.run()
@@ -260,11 +210,6 @@ class Tray(TrayMixin):
         )
         return image
 
-    def _toggle_unattended(self, digest: str, enabled: bool, device: str) -> None:
-        if not self._confirm(unattended_prompt(device, enabled)):
-            return
-        self._actions.set_unattended(digest, enabled)
-
     def _permission_action(
         self, digest: str, permission: str, device: str
     ) -> Callable[..., None]:
@@ -277,10 +222,7 @@ class Tray(TrayMixin):
                 if record is None:
                     return
                 enabled = permission not in record.permissions
-                if permission == "unattended":
-                    self._toggle_unattended(digest, enabled, device)
-                else:
-                    self._actions.set_permission(digest, permission, enabled)
+                self._actions.set_permission(digest, permission, enabled)
             except Exception:
                 LOGGER.exception("tray permission action failed")
 

@@ -8,10 +8,9 @@ import os
 import sys
 import tempfile
 import threading
-from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Final, cast
+from typing import Final, cast
 
 from aiohttp import web
 
@@ -49,7 +48,6 @@ class ServerSnapshot:
     paired: tuple[TokenRecord, ...]
     connected: tuple[ClientInfo, ...]
     pairing_code: str = ""
-    approval_prompts: tuple[tuple[str, str], ...] = ()
 
 
 def _default_web_dir() -> Path:
@@ -78,14 +76,12 @@ class PocketDeskServer(PocketDeskServerRuntime):
         received_dir: Path | None = None,
         service_mode: bool = False,
         agent_ipc_port: int = 0,
-        relay_url: str = "",
     ) -> None:
         self.settings = settings
         self.allow_system_actions = settings.allow_system_actions
         self.paused = False
         self.service_mode = bool(service_mode)
         self.agent_ipc_port = int(agent_ipc_port)
-        self.relay_url = relay_url or getattr(settings, "relay_url", "")
         self.agent_connected = False
         self.agent_session = None
         self.agent_ipc_token: str | None = None
@@ -123,7 +119,6 @@ class PocketDeskServer(PocketDeskServerRuntime):
         self.pairing = PairingManager(settings, self.clock)
         self.audit = AuditLog(settings.config_dir / "audit.log", self.clock)
         self._pair_flow_id = ""
-        self.on_approval_required: Callable[[str, str], None] | None = None
         self._qr_image: Path | None = None
         self._qr_cleanup: threading.Timer | None = None
 
@@ -160,7 +155,6 @@ class PocketDeskServer(PocketDeskServerRuntime):
                 seen.add(cap)
                 deduped.append(cap)
         caps = deduped
-        self._relay_client: Any = None
         self.ws_server = WebSocketServer(
             settings,
             self.tokens,
@@ -177,12 +171,8 @@ class PocketDeskServer(PocketDeskServerRuntime):
             secure_desktop_supported=self.secure_desktop_supported,
             server_identity=self.server_identity,
             pairing=self.pairing,
-            relay_route_id=lambda: (
-                self._relay_client.route_id if self._relay_client is not None else ""
-            ),
             audit=self.audit,
         )
-        self.ws_server.on_approval_required = self._handle_approval_required
         self.app = create_app(
             HttpContext(
                 self.pairing,
@@ -191,12 +181,6 @@ class PocketDeskServer(PocketDeskServerRuntime):
                 self.web_dir,
                 is_paused=lambda: self.paused,
                 server_identity=self.server_identity,
-                relay_url=self.relay_url,
-                relay_route_id=lambda: (
-                    self._relay_client.route_id
-                    if self._relay_client is not None
-                    else ""
-                ),
                 audit=self.audit,
             )
         )
@@ -277,13 +261,6 @@ class PocketDeskServer(PocketDeskServerRuntime):
         except OSError:
             LOGGER.debug("could not open the QR image", exc_info=True)
 
-    def _handle_approval_required(self, device: str, code: str) -> None:
-        if self.on_approval_required is not None:
-            try:
-                self.on_approval_required(device, code)
-            except Exception:
-                LOGGER.debug("approval notifier failed", exc_info=True)
-
     def snapshot(self) -> ServerSnapshot:
         code = ""
         if self._pair_flow_id:
@@ -294,5 +271,4 @@ class PocketDeskServer(PocketDeskServerRuntime):
             paired=self.tokens.all(),
             connected=self.ws_server.client_snapshot(),
             pairing_code=code,
-            approval_prompts=self.ws_server.pending_approvals(),
         )

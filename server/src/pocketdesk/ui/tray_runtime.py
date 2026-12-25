@@ -20,7 +20,6 @@ class TrayProtocol(Protocol):
     _actions: TrayActions
     _hotkey: str
     _poll_seconds: float
-    _confirm: Callable[[str], bool]
     _icon: Any
     _running: bool
     _thread: threading.Thread | None
@@ -36,7 +35,7 @@ class TrayMixin(TrayProtocol):
     def _menu(self, snapshot: ServerSnapshot) -> Any:
         import pystray
 
-        from .tray import DEVICE_PERMISSIONS, format_last_seen, trust_label
+        from .tray import DEVICE_PERMISSIONS, format_last_seen
 
         connected = list(snapshot.connected)
         items: list[Any] = []
@@ -67,12 +66,6 @@ class TrayMixin(TrayProtocol):
                     self._wrap(self._actions.show_pair_code),
                 )
             )
-        for device, code in snapshot.approval_prompts:
-            items.append(
-                pystray.MenuItem(
-                    f"Approval code for {device}: {code}", None, enabled=False
-                )
-            )
 
         connected_by_digest = {client.digest: client for client in connected}
         paired_digests = {record.hash for record in snapshot.paired}
@@ -86,9 +79,8 @@ class TrayMixin(TrayProtocol):
                 elif client.presenting:
                     status = "connected, presenting"
             else:
-                status = trust_label(record.trust)
+                status = "not connected"
             submenu: list[Any] = [
-                pystray.MenuItem(trust_label(record.trust), None, enabled=False),
                 pystray.MenuItem(
                     f"Last seen: {format_last_seen(record.last_seen)}",
                     None,

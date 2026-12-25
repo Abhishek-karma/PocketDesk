@@ -16,12 +16,7 @@ from pocketdesk.auth.pairing import PairingError, PairingManager
 from pocketdesk.auth.tokens import TokenStore
 from pocketdesk.identity import ServerIdentity
 from pocketdesk.protocol.messages import clean_device_name, error
-from pocketdesk.transport.ws_server import (
-    WebSocketServer,
-    is_private_ip,
-    reset_transport_profile,
-    set_transport_profile,
-)
+from pocketdesk.transport.ws_server import WebSocketServer, is_private_ip
 
 if TYPE_CHECKING:
     from pocketdesk.auth.audit import AuditLog
@@ -38,8 +33,6 @@ class HttpContext:
     web_dir: Path
     is_paused: Callable[[], bool]
     server_identity: ServerIdentity
-    relay_url: str = ""
-    relay_route_id: Callable[[], str] | None = None
     audit: AuditLog | None = None
 
 
@@ -124,12 +117,6 @@ def create_app(ctx: HttpContext) -> web.Application:
             return _error_response(400, "bad_message", "invalid public key")
         token = await asyncio.to_thread(ctx.tokens.issue, device, public_key)
         record = await asyncio.to_thread(ctx.tokens.lookup, token)
-        route_id = ""
-        if ctx.relay_route_id is not None:
-            try:
-                route_id = ctx.relay_route_id() or ""
-            except Exception:  # noqa: BLE001
-                route_id = ""
         if ctx.audit is not None:
             ctx.audit.record(
                 "pairing",
@@ -147,8 +134,6 @@ def create_app(ctx: HttpContext) -> web.Application:
                     "ascii"
                 ),
                 "fingerprint": ctx.server_identity.fingerprint,
-                "relay_url": ctx.relay_url or "",
-                "route_id": route_id,
             }
         )
 
@@ -160,19 +145,4 @@ def create_app(ctx: HttpContext) -> web.Application:
     app.router.add_get("/ws", ctx.ws_server.handle)
     app.router.add_get("/favicon.ico", favicon)
     app.router.add_get("/{name}", asset)
-    return app
-
-
-def create_relay_app(ws_server: WebSocketServer) -> web.Application:
-    """Loopback-only app for relay traffic: /ws on the internet profile."""
-    app = web.Application()
-
-    async def relay_ws(request: web.Request) -> web.StreamResponse:
-        token = set_transport_profile("internet")
-        try:
-            return await ws_server.handle(request)
-        finally:
-            reset_transport_profile(token)
-
-    app.router.add_get("/ws", relay_ws)
     return app

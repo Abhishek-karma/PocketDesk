@@ -29,53 +29,15 @@ async def _monitor_desktop(server: PocketDeskServer) -> None:
         await asyncio.sleep(2.0)
 
 
-async def run(
-    settings: Settings,
-    service_mode: bool = False,
-    relay: bool = False,
-    relay_port: int = 8767,
-    relay_url: str = "",
-    relay_cert: str = "",
-    relay_key: str = "",
-    relay_public_url: str = "",
-) -> None:
+async def run(settings: Settings, service_mode: bool = False) -> None:
     """Start the server, tray and panic hotkey until the tray asks to quit."""
     agent_port = 8766 if service_mode else 0
     server = PocketDeskServer(
         settings,
         service_mode=service_mode,
         agent_ipc_port=agent_port,
-        relay_url=relay_url or getattr(settings, "relay_url", ""),
     )
     await server.start()
-    relay_runner = None
-    if relay:
-        import ssl
-
-        from aiohttp import web
-
-        from pocketdesk.relay.service import RelayService
-
-        if not relay_cert or not relay_key:
-            raise RuntimeError(
-                "--relay requires --relay-cert and --relay-key (HTTPS/WSS only)"
-            )
-        tls_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        tls_context.minimum_version = ssl.TLSVersion.TLSv1_2
-        tls_context.load_cert_chain(relay_cert, relay_key)
-        relay_service = RelayService(
-            require_tls=True,
-            public_url=relay_public_url,
-            max_session_bytes=settings.relay_session_max_bytes,
-        )
-        relay_app = relay_service.app()
-        relay_runner = web.AppRunner(relay_app)
-        await relay_runner.setup()
-        relay_site = web.TCPSite(
-            relay_runner, "0.0.0.0", relay_port, ssl_context=tls_context
-        )
-        await relay_site.start()
-        LOGGER.info("relay listening with TLS on port %d", relay_port)
     gui = None
     actions = TrayActions(
         show_qr=server.display_qr,
@@ -84,7 +46,6 @@ async def run(
         revoke=server.request_revoke,
         revoke_all=server.request_revoke_all,
         set_allow_system=server.request_set_allow_system_actions,
-        set_unattended=server.set_device_unattended,
         set_permission=server.set_device_permission,
         pause=server.request_pause,
         resume=server.request_resume,
@@ -111,15 +72,8 @@ async def run(
             if gui is not None:
                 gui.notify_file(name, size)
 
-        def _notify_approval(device: str, code: str) -> None:
-            if tray is not None:
-                tray.notify_approval(device, code)
-            if gui is not None:
-                gui.notify_approval(device, code)
-
         server.set_notifier(_notify)
         server.set_file_notifier(_notify_file)
-        server.set_approval_notifier(_notify_approval)
         tray.start()
         if not gui.start():
             LOGGER.warning("GUI window unavailable; tray icon only")
@@ -143,8 +97,6 @@ async def run(
             gui.stop()
         if tray is not None:
             tray.stop()
-        if relay_runner is not None:
-            await relay_runner.cleanup()
         await server.stop()
         LOGGER.info("PocketDesk stopped")
 
@@ -224,12 +176,6 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--service", action="store_true")
     parser.add_argument("--agent", action="store_true")
-    parser.add_argument("--relay", action="store_true")
-    parser.add_argument("--relay-port", type=int, default=8767)
-    parser.add_argument("--relay-url", default="")
-    parser.add_argument("--relay-cert", default="")
-    parser.add_argument("--relay-key", default="")
-    parser.add_argument("--relay-public-url", default="")
     parser.add_argument("--service-host", default="127.0.0.1")
     parser.add_argument("--service-port", type=int, default=8766)
     args, _ = parser.parse_known_args()
@@ -265,30 +211,9 @@ def main() -> None:
                 token = None
             asyncio.run(run_agent(args.service_host, args.service_port, token))
         elif args.service:
-            asyncio.run(
-                run(
-                    settings,
-                    service_mode=True,
-                    relay=args.relay,
-                    relay_port=args.relay_port,
-                    relay_url=args.relay_url,
-                    relay_cert=args.relay_cert,
-                    relay_key=args.relay_key,
-                    relay_public_url=args.relay_public_url,
-                )
-            )
+            asyncio.run(run(settings, service_mode=True))
         else:
-            asyncio.run(
-                run(
-                    settings,
-                    relay=args.relay,
-                    relay_port=args.relay_port,
-                    relay_url=args.relay_url,
-                    relay_cert=args.relay_cert,
-                    relay_key=args.relay_key,
-                    relay_public_url=args.relay_public_url,
-                )
-            )
+            asyncio.run(run(settings))
     except KeyboardInterrupt:
         LOGGER.info("PocketDesk stopped")
     except Exception as exc:

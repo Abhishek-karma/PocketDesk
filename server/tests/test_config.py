@@ -34,7 +34,6 @@ def test_defaults_match_architecture() -> None:
     assert settings.free_disk_floor_bytes == 5 * 1024**3
     assert settings.file_credit_window_bytes == 256 * 1024
     assert settings.file_transfer_idle_timeout_s == 300
-    assert settings.relay_session_max_bytes == 600_000_000
     assert settings.panic_hotkey == "ctrl+alt+shift+p"
     assert settings.log_level == "INFO"
     assert settings.screen_capture_cursor is True

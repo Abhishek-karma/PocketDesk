@@ -11,9 +11,7 @@ __all__ = [
     "ClientInfo",
     "WebSocketServer",
     "is_private_ip",
-    "reset_transport_profile",
     "screen_send_buffer_size",
-    "set_transport_profile",
 ]
 
 

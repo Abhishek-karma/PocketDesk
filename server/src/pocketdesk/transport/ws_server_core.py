@@ -23,9 +23,6 @@ if TYPE_CHECKING:
     from pocketdesk.screen.capture import ScreenSource
 
 from .ws_server_common import *
-from .ws_server_common import (
-    _TRANSPORT_PROFILE,
-)
 
 
 class WebSocketServerProtocol(Protocol):
@@ -47,9 +44,7 @@ class WebSocketServerProtocol(Protocol):
     _secure_supported: bool
     server_identity: Any
     pairing: Any
-    relay_route_id: Any
     audit: Any
-    on_approval_required: Any
     paused: Any
     on_first_connection: Any
     _registry: SessionRegistry
@@ -61,19 +56,15 @@ class WebSocketServerProtocol(Protocol):
     _files: Any
     _input: Any
 
-    def _transport_profile(self) -> str: ...
-
     capabilities: Any
     single_controller: Any
     _apply_policy_change: Any
-    _arm_expiry: Any
     _arm_idle: Any
     _audit: Any
     _cancel_handle: Any
     _close: Any
     _control_request: Any
     _dispatch: Any
-    _expire_session: Any
     _hello: Any
     _hello_v2: Any
     _is_desktop_message: Any
@@ -82,7 +73,6 @@ class WebSocketServerProtocol(Protocol):
     _on_file_saved: Any
     _on_policy_change: Any
     _on_revoke: Any
-    _on_unattended_off: Any
     _pair_request: Any
     _reap_transfers_loop: Any
     _required_permission: Any
@@ -112,7 +102,6 @@ class WebSocketServerCore(WebSocketServerProtocol):
         secure_desktop_supported: bool = False,
         server_identity: ServerIdentity | None = None,
         pairing: PairingManager | None = None,
-        relay_route_id: Callable[[], str] | None = None,
         audit: AuditLog | None = None,
     ) -> None:
         self.settings = settings
@@ -150,9 +139,7 @@ class WebSocketServerCore(WebSocketServerProtocol):
             self._desktop_available = bool(desktop_available)
         self.server_identity = server_identity
         self.pairing = pairing
-        self.relay_route_id = relay_route_id
         self.audit = audit
-        self.on_approval_required: Callable[[str, str], None] | None = None
         self.paused = False
         self.on_first_connection: Callable[[str], None] | None = None
         self._registry = SessionRegistry(clock)
@@ -175,15 +162,11 @@ class WebSocketServerCore(WebSocketServerProtocol):
             self._set_presenting,
         )
         tokens.revoke_hook = self._on_revoke
-        tokens.devices.unattended_off_hook = self._on_unattended_off
         tokens.devices.policy_hook = self._on_policy_change
 
     @property
     def capabilities(self) -> tuple[str, ...]:
         return tuple(self._capabilities)
-
-    def _transport_profile(self) -> str:
-        return _TRANSPORT_PROFILE.get() or self.settings.transport_profile
 
     @property
     def single_controller(self) -> bool:
@@ -279,52 +262,16 @@ class WebSocketServerCore(WebSocketServerProtocol):
             cancel()
 
     def _arm_idle(self, session: Session) -> None:
-        """(Re)start the session idle timer; pending sessions have none yet."""
+        """(Re)start the session idle timer."""
         self._cancel_handle(session.idle_handle)
         session.idle_handle = None
-        if session.pending_approval or session.idle_timeout_s <= 0:
+        if session.idle_timeout_s <= 0:
             return
         loop = asyncio.get_running_loop()
         session.idle_handle = loop.call_later(
             session.idle_timeout_s,
             lambda: asyncio.create_task(self._close(session.ws, 4000)),
         )
-
-    def _arm_expiry(self, session: Session) -> None:
-        """Start the absolute session expiry timer when one applies."""
-        self._cancel_handle(session.expiry_handle)
-        session.expiry_handle = None
-        if session.expires_at <= 0:
-            return
-        loop = asyncio.get_running_loop()
-        delay = max(0.0, session.expires_at - self.clock.now())
-        session.expiry_handle = loop.call_later(
-            delay,
-            lambda: asyncio.create_task(self._expire_session(session)),
-        )
-
-    async def _expire_session(self, session: Session) -> None:
-        if session.ws.closed:
-            return
-        try:
-            await session.ws.send_str(
-                encode_message(error("session_expired", "session expired"))
-            )
-            await self._close(session.ws, 4401)
-        except (ConnectionError, RuntimeError):
-            return
-
-    def _on_unattended_off(self, device_id: str) -> None:
-        """Close live sessions at once when unattended is turned off."""
-        loop = self._loop
-        if loop is None:
-            return
-
-        def close() -> None:
-            for ws in self._registry.sockets_for_device(device_id):
-                asyncio.create_task(self._close(ws, 4401))
-
-        loop.call_soon_threadsafe(close)
 
     def _on_policy_change(self, device_id: str) -> None:
         """Apply trust/permission changes to live sessions on the event loop."""
@@ -343,12 +290,6 @@ class WebSocketServerCore(WebSocketServerProtocol):
         for session in self._registry.sessions():
             if session.device_id != device_id or not session.authenticated:
                 continue
-            if session.unattended and (
-                record.trust != TRUST_TRUSTED_UNATTENDED
-                or "unattended" not in permissions
-            ):
-                await self._close(session.ws, 4401)
-                continue
             session.permissions = permissions
             if session.session_id and not session.ws.closed:
                 payload = list(record.permissions)
@@ -356,11 +297,6 @@ class WebSocketServerCore(WebSocketServerProtocol):
                     await session.ws.send_str(
                         encode_message(
                             Permissions(permissions=payload, session=session.session_id)
-                        )
-                    )
-                    await session.ws.send_str(
-                        encode_message(
-                            TrustChanged(trust=record.trust, permissions=payload)
                         )
                     )
                 except Exception:
@@ -395,19 +331,6 @@ class WebSocketServerCore(WebSocketServerProtocol):
             file=name,
             size=size,
         )
-
-    def pending_approvals(self) -> tuple[tuple[str, str], ...]:
-        """Return ``(device, code)`` for live pending sessions (PC UI use)."""
-        if self.pairing is None:
-            return ()
-        results: list[tuple[str, str]] = []
-        for session in self._registry.sessions():
-            if not session.pending_approval or not session.approval_flow:
-                continue
-            code = self.pairing.flow_code(session.approval_flow)
-            if code is not None:
-                results.append((session.device, code))
-        return tuple(results)
 
     def _notify_file(self, name: str, size: int) -> None:
         if self.on_file_received is not None:

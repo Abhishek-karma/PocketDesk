@@ -7,7 +7,6 @@ import json
 import logging
 from collections.abc import AsyncIterator
 from pathlib import Path
-from types import SimpleNamespace
 
 import aiohttp
 import pytest
@@ -18,7 +17,7 @@ from pocketdesk.clock import FakeClock
 from pocketdesk.config import Settings
 from pocketdesk.input.base import Injectors
 from pocketdesk.transport.discovery import Discovery
-from pocketdesk.transport.ws_server import WebSocketServer, is_private_ip
+from pocketdesk.transport.ws_server import is_private_ip
 
 
 def make_server(
@@ -533,41 +532,3 @@ async def test_no_secrets_in_logs(
     assert reply["t"] == "hello_ok"
     assert token not in caplog.text
     assert code not in caplog.text
-
-
-async def test_expire_session_guards_broken_socket() -> None:
-    server = WebSocketServer.__new__(WebSocketServer)
-    closed: list[int] = []
-
-    async def fake_close(ws: object, code: int) -> None:
-        closed.append(code)
-
-    server._close = fake_close  # type: ignore[method-assign]
-
-    class BrokenWS:
-        closed = False
-
-        async def send_str(self, _payload: str) -> None:
-            raise RuntimeError("Cannot call write() after write_eof()")
-
-    session = SimpleNamespace(ws=BrokenWS(), expiry_handle=None)
-    await server._expire_session(session)  # type: ignore[arg-type]
-    assert closed == []
-
-
-async def test_expire_session_guards_close_error() -> None:
-    server = WebSocketServer.__new__(WebSocketServer)
-
-    async def broken_close(ws: object, code: int) -> None:
-        raise ConnectionError("socket closed")
-
-    server._close = broken_close  # type: ignore[method-assign]
-
-    class OpenWS:
-        closed = False
-
-        async def send_str(self, _payload: str) -> None:
-            return None
-
-    session = SimpleNamespace(ws=OpenWS(), expiry_handle=None)
-    await server._expire_session(session)  # type: ignore[arg-type]

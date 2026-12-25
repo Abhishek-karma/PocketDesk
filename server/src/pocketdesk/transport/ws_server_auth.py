@@ -1,17 +1,17 @@
-"""Split part of WebSocketServer (behaviour-preserving)."""
+"""Split part of WebSocketServer (v2 handshake and LAN pairing)."""
 
 from __future__ import annotations
 
 from .ws_server_common import *
 from .ws_server_common import (
-    _ATTENDED_IDLE_TIMEOUT_S,
+    _V2_IDLE_TIMEOUT_S,
 )
 from .ws_server_core import WebSocketServerProtocol
 
 
 class WebSocketServerAuth(WebSocketServerProtocol):
     async def _pair_request(self, session: Session, message: PairRequest) -> None:
-        """Handle v2 `pair_request` over the end-to-end channel (R7)."""
+        """Handle v2 `pair_request` over the end-to-end channel."""
         ws = session.ws
         if self.pairing is None:
             await ws.send_str(
@@ -32,35 +32,24 @@ class WebSocketServerAuth(WebSocketServerProtocol):
                 encode_message(error("bad_message", "invalid device key"))
             )
             return
-        internet = self._transport_profile() == "internet"
-        route_id = ""
-        if internet and self.relay_route_id is not None:
-            route_id = self.relay_route_id() or ""
         try:
-            self.pairing.consume_pair(
-                message.code,
-                "" if internet else session.peer,
-                route_id=route_id,
-                relay=internet,
-            )
+            self.pairing.consume_pair(message.code, session.peer)
         except PairingError as exc:
             await ws.send_str(encode_message(error(exc.code, exc.msg)))
             if exc.close:
                 await self._close(ws, 4413)
             return
-        trust = TRUST_TRUSTED_ATTENDED if message.remember else TRUST_ATTENDED_ONLY
         record = await asyncio.to_thread(
             self.tokens.devices.issue_device,
             message.device,
             message.device_key,
-            trust=trust,
         )
         self._audit(
             "pairing",
             device_id=record.device_id,
             device=record.name,
             trust=record.trust,
-            transport=self._transport_profile(),
+            transport="lan",
         )
         await ws.send_str(
             encode_message(
@@ -109,12 +98,6 @@ class WebSocketServerAuth(WebSocketServerProtocol):
 
         record = None
         legacy = False
-        if hello.token is not None and self._transport_profile() == "internet":
-            await ws.send_str(
-                encode_message(error("forbidden", "legacy not allowed on internet"))
-            )
-            await self._close(ws, 4403)
-            return None
         if hello.token is not None:
             rec, _ = await asyncio.to_thread(self.tokens.authenticate, hello.token)
             if rec is not None:
@@ -132,13 +115,6 @@ class WebSocketServerAuth(WebSocketServerProtocol):
         ):
             await ws.send_str(encode_message(error("auth_failed", "unknown device")))
             await self._close(ws, 4401)
-            return None
-        # Internet profiles reject legacy tokens.
-        if legacy and self._transport_profile() == "internet":
-            await ws.send_str(
-                encode_message(error("forbidden", "legacy not allowed on internet"))
-            )
-            await self._close(ws, 4403)
             return None
         # No downgrade: a device with a key cannot authenticate with a legacy token.
         if legacy and record is not None and record.public_key is not None:
@@ -162,21 +138,6 @@ class WebSocketServerAuth(WebSocketServerProtocol):
 
         self._used_nonces.add(hello.nonce)
         permissions = LEGACY_PERMISSIONS if legacy else record.permissions
-        internet = self._transport_profile() == "internet"
-        unattended = (
-            not legacy
-            and record.trust == TRUST_TRUSTED_UNATTENDED
-            and "unattended" in record.permissions
-        )
-        if unattended:
-            pending = False
-        elif record.trust == TRUST_TRUSTED_UNATTENDED:
-            # Unattended trust without the permission needs approval again.
-            pending = True
-        else:
-            pending = record.trust == TRUST_ATTENDED_ONLY or (
-                record.trust == TRUST_TRUSTED_ATTENDED and internet
-            )
         await ws.send_str(
             encode_message(
                 HelloOk(
@@ -196,27 +157,18 @@ class WebSocketServerAuth(WebSocketServerProtocol):
                         if self.server_identity is not None
                         else None
                     ),
-                    pending=True if pending else None,
                     permissions=list(permissions),
                 )
             )
         )
         session.device_id = record.device_id
         session.permissions = frozenset(permissions)
-        session.unattended = unattended
-        session.pending_approval = pending
         import secrets
 
         now = self.clock.now()
         session.session_id = secrets.token_hex(16)
         session.granted_at = now
-        if session.unattended:
-            # Unattended limits cannot be disabled (ADR-0005).
-            session.expires_at = now + float(self.settings.unattended_session_max_s)
-            session.idle_timeout_s = float(self.settings.unattended_idle_timeout_s)
-        else:
-            session.expires_at = 0.0
-            session.idle_timeout_s = _ATTENDED_IDLE_TIMEOUT_S
+        session.idle_timeout_s = _V2_IDLE_TIMEOUT_S
         digest = record.token_hash or record.device_id
         self._registry.register(session, record.name, digest)
         self._arbiter.register(session)
@@ -224,42 +176,13 @@ class WebSocketServerAuth(WebSocketServerProtocol):
             "session_start",
             device_id=record.device_id,
             device=record.name,
-            transport=self._transport_profile(),
-            pending=session.pending_approval,
-            unattended=session.unattended,
+            transport="lan",
         )
-        if session.pending_approval:
-            if self.pairing is not None:
-                flow_id, code = self.pairing.create_flow(
-                    "approve", device_id=record.device_id
-                )
-                session.approval_flow = flow_id
-                self._audit(
-                    "approval_requested",
-                    device_id=record.device_id,
-                    device=record.name,
-                )
-                if self.on_approval_required is not None:
-                    try:
-                        self.on_approval_required(record.name, code)
-                    except Exception:
-                        LOGGER.debug("approval notifier failed", exc_info=True)
-            loop = asyncio.get_event_loop()
-            session.approval_handle = loop.call_later(
-                float(self.settings.pairing_code_ttl_s),
-                lambda: asyncio.create_task(self._close(ws, 4401)),
-            )
         LOGGER.info("client connected (v2) device=%s ip=%s", record.name, session.peer)
         return digest
 
     async def _hello(self, session: Session, hello: Hello) -> str | None:
         ws = session.ws
-        if self._transport_profile() == "internet":
-            await ws.send_str(
-                encode_message(error("forbidden", "v1 not allowed on internet"))
-            )
-            await self._close(ws, 4403)
-            return None
         if hello.v != PROTOCOL_VERSION:
             await ws.send_str(
                 encode_message(error("unsupported", "unsupported version"))
