@@ -70,9 +70,9 @@ id, build/commit, device and repro steps; update the status as fixes land.
 The v1 LAN baseline is also in [`V1-REGRESSION.md`](V1-REGRESSION.md).
 
 **Automated-emulator/host checks (run locally):**
-- [ ] `server`: `ruff check .`, `ruff format --check .`, `mypy src`, `pytest`
+- [ ] `server` checks: `ruff check .`, `ruff format --check .`, `mypy src`, `pytest`
 - [ ] `mobile`: `flutter analyze`, `flutter test`
-- [ ] `server/tools/web_smoke.py` is removed with the browser client; no JS files remain under `server/web/`
+- [ ] No browser client files remain under `server/web/`; `GET /` returns the app-required notice and asset paths return 404
 - [ ] `flutter build apk --debug`
 - [ ] `packaging/build_windows.ps1` builds `dist\PocketDesk.exe` and the Inno Setup installer; packaged smoke covers bundled TLS, auth gate and native status window
 - [ ] Logs contain no token, code, private key, or typed text
