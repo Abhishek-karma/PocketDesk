@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/client.dart';
 import '../../core/share_target.dart';
+import '../../core/theme.dart';
 import '../../core/uploader.dart';
 
 class FilesScreen extends StatefulWidget {
@@ -42,9 +43,9 @@ class _UploadTask {
   int received = 0;
   int? total;
   String status = 'Ready';
+  bool failed = false;
 
-  double get progress =>
-      total == null || total == 0 ? 0 : received / total!;
+  double get progress => total == null || total == 0 ? 0 : received / total!;
 }
 
 class _FilesScreenState extends State<FilesScreen> {
@@ -128,13 +129,26 @@ class _FilesScreenState extends State<FilesScreen> {
     }
   }
 
+  String _readableError(FileUploadException error) {
+    return switch (error.code) {
+      'forbidden' => 'Blocked file type. Enable executable uploads on the PC to allow it.',
+      'too_large' => 'File is too large for the PC limit or remaining disk space.',
+      'checksum_mismatch' => 'File did not match checksum. Try sending it again.',
+      'offline' => 'Not connected to your PC. Reconnect and try again.',
+      _ => error.message,
+    };
+  }
+
   Future<void> _uploadAll() async {
     final uploader = _uploader;
     if (uploader == null || _uploading) return;
     setState(() => _uploading = true);
     for (final task in List<_UploadTask>.from(_tasks)) {
       if (task.status == 'Saved') continue;
-      setState(() => task.status = 'Uploading…');
+      setState(() {
+        task.status = 'Uploading…';
+        task.failed = false;
+      });
       try {
         await uploader.upload(
           task.file,
@@ -147,14 +161,29 @@ class _FilesScreenState extends State<FilesScreen> {
             });
           },
         );
-        if (mounted) setState(() => task.status = 'Saved');
+        if (mounted) {
+          setState(() {
+            task.status = 'Saved';
+            task.failed = false;
+          });
+        }
         if (task.isSharedTemp) {
           unawaited(widget.onCleanupSharedFile?.call(task.file.path));
         }
       } on FileUploadException catch (error) {
-        if (mounted) setState(() => task.status = error.message);
+        if (mounted) {
+          setState(() {
+            task.status = _readableError(error);
+            task.failed = true;
+          });
+        }
       } on Exception catch (error) {
-        if (mounted) setState(() => task.status = error.toString());
+        if (mounted) {
+          setState(() {
+            task.status = 'Upload failed. $error';
+            task.failed = true;
+          });
+        }
       }
     }
     if (mounted) setState(() => _uploading = false);
@@ -163,63 +192,83 @@ class _FilesScreenState extends State<FilesScreen> {
   @override
   Widget build(BuildContext context) {
     if (!widget.available) {
-      return const Center(child: Text('File transfer is unavailable.'));
-    }
-    return SafeArea(
-      child: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.all(12),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                if (_tasks.isNotEmpty) ...[
-                  OutlinedButton.icon(
-                    onPressed: _uploading ? null : _pick,
-                    icon: const Icon(Icons.attach_file),
-                    label: const Text('Choose files'),
-                  ),
-                  const SizedBox(width: 12),
-                ],
-                FilledButton.icon(
-                  onPressed: _tasks.isEmpty ||
-                          _uploading ||
-                          widget.client == null ||
-                          _tasks.every((task) => task.status == 'Saved')
-                      ? null
-                      : _uploadAll,
-                  icon: const Icon(Icons.upload),
-                  label: const Text('Upload'),
-                ),
-              ],
-            ),
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(PocketDeskSpacing.s24),
+          child: Text(
+            'File transfer is unavailable on this PC.',
+            style: Theme.of(context).textTheme.bodyMedium,
+            textAlign: TextAlign.center,
           ),
-          Expanded(
-            child: _tasks.isEmpty
-                ? Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Text(
-                          'Choose one or more files to send to the PC.',
+        ),
+      );
+    }
+
+    final colors = PocketDeskColors.of(context);
+    final hasReady = _tasks.any((task) => task.status != 'Saved');
+    final canUpload = hasReady && !_uploading && widget.client != null;
+
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.all(PocketDeskSpacing.s16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            FilledButton.icon(
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(
+                  double.infinity,
+                  PocketDeskTargets.remote,
+                ),
+              ),
+              onPressed: _uploading ? null : _pick,
+              icon: const Icon(Icons.upload_file_outlined, size: 22),
+              label: const Text('Send files'),
+            ),
+            if (hasReady) ...[
+              const SizedBox(height: PocketDeskSpacing.s8),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(
+                    double.infinity,
+                    PocketDeskTargets.standard,
+                  ),
+                ),
+                onPressed: canUpload ? _uploadAll : null,
+                icon: const Icon(Icons.arrow_upward, size: 20),
+                label: Text(_uploading ? 'Uploading…' : 'Upload queued files'),
+              ),
+            ],
+            const SizedBox(height: PocketDeskSpacing.s24),
+            Text('Transfers', style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: PocketDeskSpacing.s8),
+            const Divider(),
+            Expanded(
+              child: _tasks.isEmpty
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(PocketDeskSpacing.s24),
+                        child: Text(
+                          'No files yet. Files are saved to Received on your PC.',
+                          style: Theme.of(context).textTheme.bodySmall,
+                          textAlign: TextAlign.center,
                         ),
-                        const SizedBox(height: 12),
-                        OutlinedButton.icon(
-                          onPressed: _uploading ? null : _pick,
-                          icon: const Icon(Icons.attach_file),
-                          label: const Text('Choose files'),
-                        ),
-                      ],
-                    ),
-                  )
-                : ListView.builder(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    itemCount: _tasks.length,
-                    itemBuilder: (context, index) {
-                      final task = _tasks[index];
-                      return Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(12),
+                      ),
+                    )
+                  : ListView.separated(
+                      itemCount: _tasks.length,
+                      separatorBuilder: (_, _) => const Divider(),
+                      itemBuilder: (context, index) {
+                        final task = _tasks[index];
+                        final statusColor = task.failed
+                            ? colors.statusDangerFg
+                            : task.status == 'Saved'
+                            ? colors.statusOkFg
+                            : Theme.of(context).colorScheme.onSurfaceVariant;
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(
+                            vertical: PocketDeskSpacing.s16,
+                          ),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
@@ -228,38 +277,57 @@ class _FilesScreenState extends State<FilesScreen> {
                                   Expanded(
                                     child: Text(
                                       task.displayName,
+                                      maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
+                                      style: Theme.of(
+                                        context,
+                                      ).textTheme.bodyMedium,
                                     ),
                                   ),
-                                  Text(
-                                    _size(task.total ?? 0),
-                                    style:
-                                        Theme.of(context).textTheme.labelSmall,
-                                  ),
+                                  if ((task.total ?? 0) > 0) ...[
+                                    const SizedBox(
+                                      width: PocketDeskSpacing.s8,
+                                    ),
+                                    Text(
+                                      _size(task.total!),
+                                      style: Theme.of(
+                                        context,
+                                      ).textTheme.bodySmall,
+                                    ),
+                                  ],
                                   if (!_uploading)
                                     IconButton(
-                                      visualDensity: VisualDensity.compact,
                                       tooltip: 'Remove',
                                       onPressed: () => _removeTask(task),
-                                      icon: const Icon(Icons.close, size: 18),
+                                      icon: const Icon(Icons.close, size: 20),
                                     ),
                                 ],
                               ),
-                              const SizedBox(height: 8),
-                              LinearProgressIndicator(value: task.progress),
-                              const SizedBox(height: 6),
+                              const SizedBox(height: PocketDeskSpacing.s8),
+                              LinearProgressIndicator(
+                                value: task.progress,
+                                minHeight: 6,
+                                borderRadius: BorderRadius.circular(3),
+                              ),
+                              const SizedBox(height: PocketDeskSpacing.s8),
                               Text(
                                 task.status,
-                                style: Theme.of(context).textTheme.labelSmall,
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: task.failed
+                                      ? FontWeight.w500
+                                      : FontWeight.w400,
+                                  color: statusColor,
+                                ),
                               ),
                             ],
                           ),
-                        ),
-                      );
-                    },
-                  ),
-          ),
-        ],
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
       ),
     );
   }
