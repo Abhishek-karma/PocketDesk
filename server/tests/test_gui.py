@@ -1,0 +1,173 @@
+"""Tests for the Windows pywebview desktop window bridge and local web assets."""
+
+from __future__ import annotations
+
+import logging
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from pocketdesk.config import Settings
+from pocketdesk.ui.gui import (
+    Gui,
+    WindowApi,
+    WindowInfo,
+    build_settings_rows,
+    has_webview2_runtime,
+    qr_data_uri,
+    web_asset_dir,
+)
+from pocketdesk.ui.tray import DEVICE_PERMISSIONS
+
+
+def _snapshot(
+    *,
+    paused: bool = False,
+    allow_system: bool = False,
+    paired: tuple[object, ...] = (),
+    connected: tuple[object, ...] = (),
+    pairing_code: str = "",
+) -> SimpleNamespace:
+    return SimpleNamespace(
+        paused=paused,
+        allow_system_actions=allow_system,
+        paired=paired,
+        connected=connected,
+        pairing_code=pairing_code,
+    )
+
+
+def _actions(log: list[tuple[object, ...]]) -> SimpleNamespace:
+    return SimpleNamespace(
+        show_qr=lambda: log.append(("show_qr",)),
+        show_pair_code=lambda: log.append(("show_pair_code",)),
+        disconnect=lambda digest: log.append(("disconnect", digest)),
+        revoke=lambda digest: log.append(("revoke", digest)),
+        revoke_all=lambda: log.append(("revoke_all",)),
+        set_allow_system=lambda enabled: log.append(("set_allow_system", enabled)),
+        set_permission=lambda digest, perm, enabled: (
+            log.append(("set_permission", digest, perm, enabled)) or True
+        ),
+        pause=lambda: log.append(("pause",)),
+        resume=lambda: log.append(("resume",)),
+        panic=lambda: log.append(("panic",)),
+        quit=lambda: log.append(("quit",)),
+    )
+
+
+def test_window_assets_exist_with_csp_and_no_remote_urls() -> None:
+    asset_dir = web_asset_dir()
+    html = (asset_dir / "index.html").read_text(encoding="utf-8")
+    css = (asset_dir / "app.css").read_text(encoding="utf-8")
+    theme = (asset_dir / "theme.css").read_text(encoding="utf-8")
+    js = (asset_dir / "app.js").read_text(encoding="utf-8")
+
+    assert "Content-Security-Policy" in html
+    assert "default-src 'self'" in html
+    assert "http://" not in html and "https://" not in html
+    assert "http://" not in css and "https://" not in css
+    assert "http://" not in theme and "https://" not in theme
+    assert "innerHTML" not in js
+    assert "#2563eb" in theme.lower()
+    assert "#8ab4f8" in theme.lower()
+    assert "prefers-color-scheme: dark" in theme
+
+
+def test_window_api_states_qr_and_actions(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    calls: list[tuple[object, ...]] = []
+    record = SimpleNamespace(
+        hash="d1",
+        device="Pixel 8",
+        last_seen=1_700_000_000.0,
+        permissions=("input.pointer", "clipboard.text"),
+    )
+    client = SimpleNamespace(
+        digest="d1",
+        device="Pixel 8",
+        streaming=False,
+        presenting=True,
+        last_activity=10.0,
+    )
+    snap = _snapshot(
+        allow_system=True,
+        paired=(record,),
+        connected=(client,),
+        pairing_code="482917",
+    )
+    settings = Settings(config_dir=tmp_path)
+    info = WindowInfo(
+        address="192.168.1.14:8765",
+        cert_fp_short="a1b2 c3d4 … 9e0f",
+        qr_url="https://192.168.1.14:8765/?code=482917&fp=" + "0" * 64,
+        settings_rows=build_settings_rows(settings),
+    )
+    api = WindowApi(lambda: snap, _actions(calls), "ctrl+alt+shift+p", lambda: info)
+
+    caplog.set_level(logging.DEBUG)
+    state = api.get_state()
+    assert state["status_kind"] == "presenting"
+    assert state["status_label"] == "Presenting: Pixel 8"
+    assert state["allow_system_actions"] is True
+    assert state["pairing_code"] == "482917"
+    assert state["qr_data_uri"].startswith("data:image/png;base64,")
+    assert len(state["connected"]) == 1
+    assert len(state["devices"]) == 1
+    assert len(state["devices"][0]["permissions"]) == len(DEVICE_PERMISSIONS)
+    assert "482917" not in caplog.text
+
+    assert api.new_pairing_code() is True
+    assert api.disconnect("d1") is True
+    assert api.revoke("d1") is True
+    assert api.revoke_all() is True
+    assert api.set_permission("d1", "screen.view", True) is True
+    assert api.set_permission("d1", "invalid.perm", True) is False
+    assert api.set_allow_system(False) is True
+    assert api.toggle_pause() is True
+    assert api.stop_all() is True
+    assert any(row["label"] == "Panic hotkey" for row in api.get_settings())
+    assert calls == [
+        ("show_pair_code",),
+        ("disconnect", "d1"),
+        ("revoke", "d1"),
+        ("revoke_all",),
+        ("set_permission", "d1", "screen.view", True),
+        ("set_allow_system", False),
+        ("pause",),
+        ("panic",),
+    ]
+
+
+def test_window_api_paused_hides_qr_and_resumes() -> None:
+    calls: list[tuple[object, ...]] = []
+    snap = _snapshot(paused=True)
+    info = WindowInfo(qr_url="https://192.168.1.14:8765/?code=123456&fp=" + "0" * 64)
+    api = WindowApi(lambda: snap, _actions(calls), info_provider=lambda: info)
+
+    state = api.get_state()
+    assert state["status_kind"] == "paused"
+    assert state["qr_data_uri"] == ""
+    api.toggle_pause()
+    assert calls == [("resume",)]
+
+
+def test_window_api_snapshot_failure_returns_unavailable() -> None:
+    def boom() -> None:
+        raise RuntimeError("boom")
+
+    api = WindowApi(boom, _actions([]), hotkey="ctrl+alt+shift+p")
+    state = api.get_state()
+    assert state["status_kind"] == "unavailable"
+    assert state["devices"] == []
+
+
+def test_webview2_check_and_gui_off_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert has_webview2_runtime() is False
+    gui = Gui(lambda: _snapshot(), _actions([]))
+    assert gui.start() is False
+    assert gui.run_blocking() is False
+    assert qr_data_uri("") == ""

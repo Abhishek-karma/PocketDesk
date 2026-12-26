@@ -1,175 +1,332 @@
-"""Optional native status window for the Windows build (GUI + tray).
+"""Desktop window for Windows using pywebview (WebView2) and local HTML/CSS/JS.
 
-The windowed EXE has no console, so a person who installs PocketDesk may
-not see that the server is running.  This module adds a small status window
-that runs alongside the tray icon.  It uses only the standard library and
-the Win32 API, so it needs no extra dependency.  On non-Windows hosts
-``start()`` returns ``False`` and the tray remains the only UI.
+Runs on the main thread via ``run_blocking()`` on Windows while the asyncio
+server and ``pystray`` tray icon run on background threads.  No web framework,
+CDN, remote content, or extra network port is used.  If WebView2 Runtime is
+missing, a clear message is shown and PocketDesk continues in the system tray.
 """
 
 from __future__ import annotations
 
+import base64
 import ctypes
+import io
 import logging
 import sys
-import threading
 from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from pocketdesk.ui.status import StatusKind, tray_state, ui_state
+from pocketdesk.ui.tray import DEVICE_PERMISSIONS, format_last_seen
 
 LOGGER = logging.getLogger("pocketdesk.ui.gui")
 
-if sys.platform == "win32":
-    from ctypes import wintypes
+WINDOW_TITLE = "PocketDesk"
+WINDOW_WIDTH = 920
+WINDOW_HEIGHT = 640
+WINDOW_MIN_WIDTH = 720
+WINDOW_MIN_HEIGHT = 520
 
-    _user32 = ctypes.WinDLL("user32", use_last_error=True)
-    _gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
-    _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+_WEBVIEW2_CLIENT_GUID = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+_WEBVIEW2_MISSING_MESSAGE = (
+    "PocketDesk could not open its window because Microsoft Edge WebView2 "
+    "Runtime is not installed.\n\n"
+    "Install Microsoft Edge WebView2 Runtime from Microsoft, then reopen "
+    "PocketDesk. The server will keep running in the system tray."
+)
 
-    # Type declarations on private handles only. Do not touch the shared
-    # ctypes.windll.user32: setting types there broke SendInput earlier.
-    _user32.LoadIconW.restype = wintypes.HICON
-    _user32.LoadIconW.argtypes = [wintypes.HINSTANCE, wintypes.LPCWSTR]
 
-    _user32.LoadCursorW.restype = ctypes.c_void_p
-    _user32.LoadCursorW.argtypes = [wintypes.HINSTANCE, wintypes.LPCWSTR]
+@dataclass(frozen=True)
+class WindowInfo:
+    """Read-only server metadata shown in the desktop window."""
 
-    _user32.RegisterClassExW.restype = wintypes.ATOM
-    _user32.RegisterClassExW.argtypes = [ctypes.c_void_p]
+    address: str = ""
+    cert_fp_short: str = ""
+    qr_url: str = ""
+    settings_rows: tuple[dict[str, str], ...] = ()
 
-    _user32.CreateWindowExW.restype = wintypes.HWND
-    _user32.CreateWindowExW.argtypes = [
-        wintypes.DWORD,
-        wintypes.LPCWSTR,
-        wintypes.LPCWSTR,
-        wintypes.DWORD,
-        ctypes.c_int,
-        ctypes.c_int,
-        ctypes.c_int,
-        ctypes.c_int,
-        wintypes.HWND,
-        wintypes.HMENU,
-        wintypes.HINSTANCE,
-        wintypes.LPVOID,
-    ]
 
-    _user32.ShowWindow.restype = wintypes.BOOL
-    _user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+def web_asset_dir() -> Path:
+    """Locate the bundled ``ui/web`` directory in source and PyInstaller builds."""
+    meipass = getattr(sys, "_MEIPASS", None)
+    if isinstance(meipass, str):
+        candidate = Path(meipass) / "pocketdesk" / "ui" / "web"
+        if candidate.is_dir():
+            return candidate
+    return Path(__file__).resolve().parent / "web"
 
-    _user32.UpdateWindow.restype = wintypes.BOOL
-    _user32.UpdateWindow.argtypes = [wintypes.HWND]
 
-    _user32.SetForegroundWindow.restype = wintypes.BOOL
-    _user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+def has_webview2_runtime() -> bool:
+    """Return True if Microsoft Edge WebView2 Runtime is installed (Windows)."""
+    if sys.platform != "win32":
+        return False
+    import winreg
 
-    _user32.SetWindowTextW.restype = wintypes.BOOL
-    _user32.SetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPCWSTR]
+    keys = (
+        (
+            winreg.HKEY_LOCAL_MACHINE,
+            rf"SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{_WEBVIEW2_CLIENT_GUID}",
+        ),
+        (
+            winreg.HKEY_LOCAL_MACHINE,
+            rf"SOFTWARE\Microsoft\EdgeUpdate\Clients\{_WEBVIEW2_CLIENT_GUID}",
+        ),
+        (
+            winreg.HKEY_CURRENT_USER,
+            rf"SOFTWARE\Microsoft\EdgeUpdate\Clients\{_WEBVIEW2_CLIENT_GUID}",
+        ),
+    )
+    for hive, subkey in keys:
+        try:
+            with winreg.OpenKey(hive, subkey) as key:
+                value, _ = winreg.QueryValueEx(key, "pv")
+                if (
+                    isinstance(value, str)
+                    and value.strip()
+                    and value.strip() != "0.0.0.0"
+                ):
+                    return True
+        except OSError:
+            continue
+    return False
 
-    _user32.SendMessageW.restype = ctypes.c_long
-    _user32.SendMessageW.argtypes = [
-        wintypes.HWND,
-        wintypes.UINT,
-        wintypes.WPARAM,
-        wintypes.LPARAM,
-    ]
 
-    _user32.PostMessageW.restype = wintypes.BOOL
-    _user32.PostMessageW.argtypes = [
-        wintypes.HWND,
-        wintypes.UINT,
-        wintypes.WPARAM,
-        wintypes.LPARAM,
-    ]
+def qr_data_uri(url: str) -> str:
+    """Render a pairing URL to a base64 PNG data URI in memory (never written)."""
+    if not url:
+        return ""
+    import qrcode
 
-    _user32.GetMessageW.restype = ctypes.c_int
-    _user32.GetMessageW.argtypes = [
-        ctypes.POINTER(wintypes.MSG),
-        wintypes.HWND,
-        wintypes.UINT,
-        wintypes.UINT,
-    ]
+    qr = qrcode.QRCode(border=2, box_size=8)
+    qr.add_data(url)
+    qr.make(fit=True)
+    image = qr.make_image(fill_color="#111827", back_color="#ffffff")
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
+    return f"data:image/png;base64,{encoded}"
 
-    _user32.TranslateMessage.restype = wintypes.BOOL
-    _user32.TranslateMessage.argtypes = [ctypes.POINTER(wintypes.MSG)]
 
-    _user32.DispatchMessageW.restype = ctypes.c_long
-    _user32.DispatchMessageW.argtypes = [ctypes.POINTER(wintypes.MSG)]
+def show_webview2_missing_dialog() -> None:
+    """Notify the user clearly when WebView2 Runtime is not available."""
+    LOGGER.warning("WebView2 runtime missing; continuing in system tray")
+    if sys.platform != "win32":
+        return
+    try:
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        user32.MessageBoxW(None, _WEBVIEW2_MISSING_MESSAGE, WINDOW_TITLE, 0x30)
+    except Exception:
+        LOGGER.debug("could not show WebView2 missing dialog", exc_info=True)
 
-    _user32.DefWindowProcW.restype = ctypes.c_long
-    _user32.DefWindowProcW.argtypes = [
-        wintypes.HWND,
-        wintypes.UINT,
-        wintypes.WPARAM,
-        wintypes.LPARAM,
-    ]
 
-    _user32.DestroyWindow.restype = wintypes.BOOL
-    _user32.DestroyWindow.argtypes = [wintypes.HWND]
+def _format_bytes(size: int) -> str:
+    value = float(max(0, size))
+    for unit in ("B", "KB", "MB", "GB"):
+        if value < 1024 or unit == "GB":
+            return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{value:.1f} GB"
 
-    _user32.PostQuitMessage.argtypes = [ctypes.c_int]
 
-    _user32.IsIconic.restype = wintypes.BOOL
-    _user32.IsIconic.argtypes = [wintypes.HWND]
+def build_settings_rows(settings: Any) -> tuple[dict[str, str], ...]:
+    """Return a read-only display list of existing server settings."""
+    return (
+        {"label": "Server name", "value": str(settings.server_name)},
+        {"label": "Bind address", "value": str(settings.bind_address)},
+        {"label": "Port", "value": str(settings.port)},
+        {"label": "Panic hotkey", "value": str(settings.panic_hotkey)},
+        {
+            "label": "Single controller",
+            "value": "On" if settings.single_controller else "Off",
+        },
+        {
+            "label": "Allow executable uploads",
+            "value": "On" if settings.allow_executables else "Off",
+        },
+        {
+            "label": "Show cursor in screen view",
+            "value": "On" if settings.screen_capture_cursor else "Off",
+        },
+        {
+            "label": "Max upload size",
+            "value": _format_bytes(int(settings.max_file_size_bytes)),
+        },
+        {
+            "label": "Upload idle timeout",
+            "value": f"{int(settings.file_transfer_idle_timeout_s)} s",
+        },
+        {"label": "Log level", "value": str(settings.log_level)},
+    )
 
-    _user32.KillTimer.restype = wintypes.BOOL
-    _user32.KillTimer.argtypes = [wintypes.HWND, ctypes.c_size_t]
 
-    _user32.MessageBoxW.restype = ctypes.c_int
-    _user32.MessageBoxW.argtypes = [
-        wintypes.HWND,
-        wintypes.LPCWSTR,
-        wintypes.LPCWSTR,
-        wintypes.UINT,
-    ]
+def _device_status_text(client: Any) -> str:
+    if client is None:
+        return "Not connected"
+    if getattr(client, "streaming", False):
+        return "Connected, sharing screen"
+    if getattr(client, "presenting", False):
+        return "Connected, presenting"
+    return "Connected"
 
-    _user32.GetSystemMetrics.restype = ctypes.c_int
-    _user32.GetSystemMetrics.argtypes = [ctypes.c_int]
 
-    _user32.SetTimer.restype = ctypes.c_size_t
-    _user32.SetTimer.argtypes = [
-        wintypes.HWND,
-        ctypes.c_size_t,
-        wintypes.UINT,
-        ctypes.c_void_p,
-    ]
+class WindowApi:
+    """Minimal Python bridge exposed to the local pywebview page."""
 
-    _kernel32.GetModuleHandleW.restype = wintypes.HMODULE
-    _kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+    def __init__(
+        self,
+        snapshot: Callable[[], Any],
+        actions: Any,
+        hotkey: str = "",
+        info_provider: Callable[[], WindowInfo] | None = None,
+    ) -> None:
+        self._snapshot = snapshot
+        self._actions = actions
+        self._hotkey = hotkey
+        self._info_provider = info_provider
 
-    _gdi32.GetStockObject.restype = wintypes.HGDIOBJ
-    _gdi32.GetStockObject.argtypes = [ctypes.c_int]
+    def get_state(self) -> dict[str, Any]:
+        try:
+            snap = self._snapshot()
+            state = tray_state(snap)
+        except Exception:
+            LOGGER.debug("gui state snapshot failed", exc_info=True)
+            fallback = ui_state(StatusKind.UNAVAILABLE)
+            return {
+                "status_kind": fallback.kind.value,
+                "status_label": fallback.label,
+                "paused": False,
+                "panic_hotkey": self._hotkey,
+                "allow_system_actions": False,
+                "pairing_code": "",
+                "qr_data_uri": "",
+                "address": "",
+                "cert_fp_short": "",
+                "connected": [],
+                "devices": [],
+            }
 
-# Win32 constants
-_WS_OVERLAPPEDWINDOW = 0x00CF0000
-_WS_VISIBLE = 0x10000000
-_WS_CHILD = 0x40000000
-_WS_TABSTOP = 0x00010000
-_SS_LEFT = 0x00000000
-_BS_PUSHBUTTON = 0x00000000
-_SW_SHOW = 5
-_SW_SHOWNORMAL = 1
-_SW_HIDE = 0
-_SW_RESTORE = 9
-_CW_USEDEFAULT = 0x80000000
-_WM_CLOSE = 0x0010
-_WM_DESTROY = 0x0002
-_WM_COMMAND = 0x0111
-_WM_TIMER = 0x0113
-_WM_SETFONT = 0x0030
-_WM_APP_SHOW = 0x8001
-_WM_APP_QUIT = 0x8002
-_IDC_ARROW = 32512
-_COLOR_BTNFACE = 15
-_DEFAULT_GUI_FONT = 17
+        info = self._safe_info()
+        connected_by_digest = {c.digest: c for c in snap.connected}
+        paired_digests = {r.hash for r in snap.paired}
+        devices: list[dict[str, Any]] = []
+        for record in snap.paired:
+            client = connected_by_digest.get(record.hash)
+            devices.append(
+                {
+                    "digest": record.hash,
+                    "name": record.device,
+                    "connected": client is not None,
+                    "status_text": _device_status_text(client),
+                    "last_seen": format_last_seen(record.last_seen),
+                    "permissions": [
+                        {"name": p, "enabled": p in record.permissions}
+                        for p in DEVICE_PERMISSIONS
+                    ],
+                }
+            )
+        for client in snap.connected:
+            if client.digest in paired_digests:
+                continue
+            devices.append(
+                {
+                    "digest": client.digest,
+                    "name": client.device,
+                    "connected": True,
+                    "status_text": _device_status_text(client),
+                    "last_seen": "now",
+                    "permissions": [],
+                }
+            )
 
-_TIMER_ID = 1
-_BTN_SHOW_QR = 1001
-_BTN_QUIT = 1002
+        connected_list = [
+            {
+                "digest": client.digest,
+                "name": client.device,
+                "status_text": _device_status_text(client),
+            }
+            for client in sorted(
+                snap.connected,
+                key=lambda item: item.last_activity,
+                reverse=True,
+            )
+        ]
+
+        qr_uri = ""
+        if info.qr_url and not snap.paused:
+            try:
+                qr_uri = qr_data_uri(info.qr_url)
+            except Exception:
+                LOGGER.debug("qr rendering failed", exc_info=True)
+
+        return {
+            "status_kind": state.kind.value,
+            "status_label": state.label,
+            "paused": bool(snap.paused),
+            "panic_hotkey": self._hotkey,
+            "allow_system_actions": bool(snap.allow_system_actions),
+            "pairing_code": str(getattr(snap, "pairing_code", "") or ""),
+            "qr_data_uri": qr_uri,
+            "address": info.address,
+            "cert_fp_short": info.cert_fp_short,
+            "connected": connected_list,
+            "devices": devices,
+        }
+
+    def get_settings(self) -> list[dict[str, str]]:
+        return list(self._safe_info().settings_rows)
+
+    def new_pairing_code(self) -> bool:
+        self._actions.show_pair_code()
+        return True
+
+    def disconnect(self, digest: str) -> bool:
+        self._actions.disconnect(str(digest))
+        return True
+
+    def revoke(self, digest: str) -> bool:
+        self._actions.revoke(str(digest))
+        return True
+
+    def revoke_all(self) -> bool:
+        self._actions.revoke_all()
+        return True
+
+    def set_permission(self, digest: str, permission: str, enabled: bool) -> bool:
+        if permission not in DEVICE_PERMISSIONS:
+            return False
+        return bool(
+            self._actions.set_permission(str(digest), permission, bool(enabled))
+        )
+
+    def set_allow_system(self, enabled: bool) -> bool:
+        self._actions.set_allow_system(bool(enabled))
+        return True
+
+    def toggle_pause(self) -> bool:
+        if self._snapshot().paused:
+            self._actions.resume()
+        else:
+            self._actions.pause()
+        return True
+
+    def stop_all(self) -> bool:
+        self._actions.panic()
+        return True
+
+    def _safe_info(self) -> WindowInfo:
+        if self._info_provider is None:
+            return WindowInfo()
+        try:
+            return self._info_provider()
+        except Exception:
+            LOGGER.debug("gui info provider failed", exc_info=True)
+            return WindowInfo()
 
 
 class Gui:
-    """A small status window that mirrors the tray's state polling."""
+    """Resizable pywebview (WebView2) window running alongside the tray icon."""
 
     def __init__(
         self,
@@ -177,71 +334,106 @@ class Gui:
         actions: Any,
         hotkey: str = "",
         poll_seconds: float = 1.0,
+        info_provider: Callable[[], WindowInfo] | None = None,
     ) -> None:
         self._snapshot = snapshot
         self._actions = actions
         self._hotkey = hotkey
         self._poll_seconds = poll_seconds
-        self._running = False
-        self._stop_requested = threading.Event()
-        self._thread: threading.Thread | None = None
-        self._hwnd: Any = None
-        self._status_hwnd: Any = None
-        self._title_hwnd: Any = None
-        self._show_qr_hwnd: Any = None
-        self._quit_hwnd: Any = None
-        self._wndproc_ref: Any = None
-        self._font: Any = None
+        self._info_provider = info_provider
+        self._api = WindowApi(snapshot, actions, hotkey, info_provider)
+        self._window: Any = None
+        self._quitting = False
+
+    def bind(
+        self,
+        snapshot: Callable[[], Any],
+        actions: Any,
+        info_provider: Callable[[], WindowInfo] | None = None,
+    ) -> None:
+        """Attach live server callbacks when the window starts before the server."""
+        self._snapshot = snapshot
+        self._actions = actions
+        self._info_provider = info_provider
+        self._api._snapshot = snapshot
+        self._api._actions = actions
+        self._api._info_provider = info_provider
 
     def start(self) -> bool:
-        """Start the window on a background thread. Does not block."""
+        """Non-blocking stub kept for callers on non-Windows platforms."""
         if sys.platform != "win32":
             return False
-        if self._thread is not None and self._thread.is_alive():
-            return True
-        self._stop_requested.clear()
-        self._running = True
-        try:
-            self._thread = threading.Thread(
-                target=self._run, daemon=True, name="pocketdesk-gui"
-            )
-            self._thread.start()
-        except Exception as exc:  # noqa: BLE001
-            LOGGER.warning("gui unavailable: %s", type(exc).__name__)
-            self._running = False
+        if not has_webview2_runtime():
+            show_webview2_missing_dialog()
             return False
+        return self._window is not None
+
+    def run_blocking(self) -> bool:
+        """Open the WebView2 window on the main thread (Windows only)."""
+        if sys.platform != "win32":
+            return False
+        if not has_webview2_runtime():
+            show_webview2_missing_dialog()
+            return False
+        try:
+            import webview
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("pywebview unavailable: %s", type(exc).__name__)
+            show_webview2_missing_dialog()
+            return False
+
+        index_path = web_asset_dir() / "index.html"
+        if not index_path.is_file():
+            LOGGER.error("missing desktop UI asset: %s", index_path)
+            return False
+
+        self._quitting = False
+        window = webview.create_window(
+            WINDOW_TITLE,
+            url=index_path.resolve().as_uri(),
+            js_api=self._api,
+            width=WINDOW_WIDTH,
+            height=WINDOW_HEIGHT,
+            min_size=(WINDOW_MIN_WIDTH, WINDOW_MIN_HEIGHT),
+            resizable=True,
+            confirm_close=False,
+        )
+        self._window = window
+
+        def _on_closing() -> bool:
+            if self._quitting:
+                return True
+            try:
+                window.hide()
+            except Exception:
+                LOGGER.debug("gui hide failed", exc_info=True)
+            return False
+
+        window.events.closing += _on_closing
+        webview.start(gui="edgechromium", private_mode=True, debug=False)
+        self._window = None
         return True
 
-    def stop(self) -> None:
-        self._stop_requested.set()
-        self._running = False
-        hwnd = self._hwnd
-        if hwnd is not None:
-            try:
-                _user32.PostMessageW(hwnd, _WM_APP_QUIT, 0, 0)
-            except Exception:
-                LOGGER.debug("gui stop post failed", exc_info=True)
-        thread = self._thread
-        if thread is not None and thread.is_alive():
-            thread.join(timeout=2.0)
-        self._thread = None
-        self._hwnd = None
-
     def show(self) -> None:
-        """Bring the window to the foreground, restoring it if minimized."""
-        if sys.platform != "win32":
-            return
-        hwnd = self._hwnd
-        if hwnd is None:
+        window = self._window
+        if window is None:
             return
         try:
-            if _user32.IsIconic(hwnd):
-                _user32.ShowWindow(hwnd, _SW_RESTORE)
-            else:
-                _user32.ShowWindow(hwnd, _SW_SHOW)
-            _user32.SetForegroundWindow(hwnd)
+            window.show()
+            window.restore()
         except Exception:
             LOGGER.debug("gui show failed", exc_info=True)
+
+    def stop(self) -> None:
+        self._quitting = True
+        window = self._window
+        if window is None:
+            return
+        try:
+            window.destroy()
+        except Exception:
+            LOGGER.debug("gui destroy failed", exc_info=True)
+        self._window = None
 
     def notify(self, device: str) -> None:
         """No-op: the tray already shows the notification toast."""
@@ -249,252 +441,7 @@ class Gui:
     def notify_file(self, name: str, size: int) -> None:
         """No-op: the tray already shows the notification toast."""
 
-    # ------------------------------------------------------------------ #
-    # Internals
-    # ------------------------------------------------------------------ #
 
-    def _run(self) -> None:
-        try:
-            if self._stop_requested.is_set():
-                return
-            self._create_window()
-            if self._stop_requested.is_set():
-                if self._hwnd is not None:
-                    _user32.DestroyWindow(self._hwnd)
-                return
-            self._message_loop()
-        except Exception as exc:
-            LOGGER.exception("gui loop failed")
-            try:
-                _user32.MessageBoxW(
-                    None,
-                    f"PocketDesk GUI failed to start:\n{type(exc).__name__}: {exc}",
-                    "PocketDesk",
-                    0x10,
-                )
-            except Exception:
-                LOGGER.debug("could not show gui error dialog", exc_info=True)
-        finally:
-            self._running = False
-
-    def _wndproc(self, hwnd: Any, msg: int, wparam: int, lparam: int) -> int:
-        if msg == _WM_TIMER:
-            self._refresh()
-            return 0
-        if msg == _WM_COMMAND:
-            if lparam == self._show_qr_hwnd:
-                try:
-                    self._actions.show_qr()
-                except Exception:
-                    LOGGER.exception("gui show qr failed")
-                return 0
-            if lparam == self._quit_hwnd:
-                try:
-                    self._actions.quit()
-                except Exception:
-                    LOGGER.exception("gui quit action failed")
-                return 0
-        if msg == _WM_APP_SHOW:
-            self.show()
-            return 0
-        if msg == _WM_CLOSE:
-            # Hide instead of destroying so the tray can reopen the window.
-            try:
-                _user32.ShowWindow(hwnd, _SW_HIDE)
-            except Exception:
-                LOGGER.debug("gui hide failed", exc_info=True)
-            return 0
-        if msg == _WM_APP_QUIT:
-            _user32.DestroyWindow(hwnd)
-            return 0
-        if msg == _WM_DESTROY:
-            try:
-                _user32.KillTimer(hwnd, _TIMER_ID)
-            except Exception:
-                LOGGER.debug("gui timer cleanup failed", exc_info=True)
-            self._running = False
-            _user32.PostQuitMessage(0)
-            return 0
-        return int(_user32.DefWindowProcW(hwnd, msg, wparam, lparam))
-
-    def _create_window(self) -> None:
-        hinstance = _kernel32.GetModuleHandleW(None)
-
-        WNDPROC = ctypes.WINFUNCTYPE(
-            ctypes.c_long,
-            wintypes.HWND,
-            wintypes.UINT,
-            wintypes.WPARAM,
-            wintypes.LPARAM,
-        )
-        self._wndproc_ref = WNDPROC(self._wndproc)
-
-        class_name = "PocketDeskGuiWindow"
-
-        class _WNDCLASSEXW(ctypes.Structure):
-            _fields_ = [
-                ("cbSize", ctypes.c_uint),
-                ("style", ctypes.c_uint),
-                ("lpfnWndProc", ctypes.c_void_p),
-                ("cbClsExtra", ctypes.c_int),
-                ("cbWndExtra", ctypes.c_int),
-                ("hInstance", ctypes.c_void_p),
-                ("hIcon", ctypes.c_void_p),
-                ("hCursor", ctypes.c_void_p),
-                ("hbrBackground", ctypes.c_void_p),
-                ("lpszMenuName", ctypes.c_wchar_p),
-                ("lpszClassName", ctypes.c_wchar_p),
-                ("hIconSm", ctypes.c_void_p),
-            ]
-
-        wc = _WNDCLASSEXW()
-        wc.cbSize = ctypes.sizeof(wc)
-        wc.style = 0
-        wc.lpfnWndProc = ctypes.cast(self._wndproc_ref, ctypes.c_void_p).value
-        wc.cbClsExtra = 0
-        wc.cbWndExtra = 0
-        wc.hInstance = hinstance
-        wc.hIcon = _user32.LoadIconW(None, ctypes.cast(32512, wintypes.LPCWSTR))
-        wc.hCursor = _user32.LoadCursorW(None, ctypes.cast(32512, wintypes.LPCWSTR))
-        wc.hbrBackground = ctypes.c_void_p(_COLOR_BTNFACE + 1)
-        wc.lpszMenuName = None
-        wc.lpszClassName = class_name
-        wc.hIconSm = wc.hIcon
-        _user32.RegisterClassExW(ctypes.byref(wc))
-
-        screen_w = _user32.GetSystemMetrics(0)
-        screen_h = _user32.GetSystemMetrics(1)
-        win_w, win_h = 460, 200
-        x = (screen_w - win_w) // 2
-        y = (screen_h - win_h) // 2
-
-        hwnd = _user32.CreateWindowExW(
-            0,
-            class_name,
-            "PocketDesk",
-            _WS_OVERLAPPEDWINDOW | _WS_VISIBLE,
-            x,
-            y,
-            win_w,
-            win_h,
-            None,
-            None,
-            hinstance,
-            None,
-        )
-        if not hwnd:
-            raise RuntimeError("CreateWindowExW returned NULL")
-        self._hwnd = hwnd
-
-        self._font = _gdi32.GetStockObject(_DEFAULT_GUI_FONT)
-
-        title = _user32.CreateWindowExW(
-            0,
-            "STATIC",
-            "PocketDesk server",
-            _WS_CHILD | _WS_VISIBLE | _SS_LEFT,
-            16,
-            14,
-            420,
-            22,
-            hwnd,
-            None,
-            hinstance,
-            None,
-        )
-        self._title_hwnd = title
-
-        status = _user32.CreateWindowExW(
-            0,
-            "STATIC",
-            ui_state(StatusKind.STARTING).label,
-            _WS_CHILD | _WS_VISIBLE | _SS_LEFT,
-            16,
-            42,
-            420,
-            40,
-            hwnd,
-            None,
-            hinstance,
-            None,
-        )
-        self._status_hwnd = status
-
-        hint = _user32.CreateWindowExW(
-            0,
-            "STATIC",
-            "The server runs in the background. Use the tray icon for controls.",
-            _WS_CHILD | _WS_VISIBLE | _SS_LEFT,
-            16,
-            86,
-            420,
-            32,
-            hwnd,
-            None,
-            hinstance,
-            None,
-        )
-
-        show_qr = _user32.CreateWindowExW(
-            0,
-            "BUTTON",
-            "Show pairing QR",
-            _WS_CHILD | _WS_VISIBLE | _BS_PUSHBUTTON | _WS_TABSTOP,
-            16,
-            130,
-            140,
-            30,
-            hwnd,
-            None,
-            hinstance,
-            None,
-        )
-        self._show_qr_hwnd = show_qr
-
-        quit_btn = _user32.CreateWindowExW(
-            0,
-            "BUTTON",
-            "Quit",
-            _WS_CHILD | _WS_VISIBLE | _BS_PUSHBUTTON | _WS_TABSTOP,
-            170,
-            130,
-            80,
-            30,
-            hwnd,
-            None,
-            hinstance,
-            None,
-        )
-        self._quit_hwnd = quit_btn
-
-        for ctrl in (title, status, hint, show_qr, quit_btn):
-            _user32.SendMessageW(ctrl, _WM_SETFONT, self._font, 1)
-
-        _user32.ShowWindow(hwnd, _SW_SHOWNORMAL)
-        _user32.UpdateWindow(hwnd)
-        _user32.SetTimer(hwnd, _TIMER_ID, int(self._poll_seconds * 1000), None)
-        self._refresh()
-
-    def _refresh(self) -> None:
-        try:
-            state = tray_state(self._snapshot())
-        except Exception:
-            LOGGER.debug("gui refresh failed", exc_info=True)
-            state = ui_state(StatusKind.UNAVAILABLE)
-        if self._status_hwnd is not None:
-            _user32.SetWindowTextW(self._status_hwnd, state.label)
-
-    def _message_loop(self) -> None:
-        msg = wintypes.MSG()
-        while self._running:
-            ret = _user32.GetMessageW(ctypes.byref(msg), None, 0, 0)
-            if ret == 0 or ret == -1:
-                break
-            _user32.TranslateMessage(ctypes.byref(msg))
-            _user32.DispatchMessageW(ctypes.byref(msg))
-
-
-# Convenience aliases for callers that expect other names.
 Window = Gui
 MainWindow = Gui
 GuiWindow = Gui

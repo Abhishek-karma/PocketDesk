@@ -58,5 +58,5 @@ strict = true
 files = ["src"]
 
 [[tool.mypy.overrides]]
-module = ["qrcode.*", "pynput.*", "pystray.*", "PIL.*"]
+module = ["qrcode.*", "pynput.*", "pystray.*", "PIL.*", "webview.*"]
 ignore_missing_imports = true

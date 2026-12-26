@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'" />
+  <title>PocketDesk</title>
+  <link rel="stylesheet" href="theme.css" />
+  <link rel="stylesheet" href="app.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div>
+        <div class="brand">PocketDesk</div>
+        <nav class="nav-list" aria-label="Main navigation">
+          <button type="button" class="nav-btn" data-view="home" aria-current="page">Home</button>
+          <button type="button" class="nav-btn" data-view="devices">Devices</button>
+          <button type="button" class="nav-btn" data-view="settings">Settings</button>
+        </nav>
+      </div>
+      <div class="side-footer">
+        <span class="hint">Panic hotkey</span>
+        <span id="hotkey-label" class="mono">—</span>
+      </div>
+    </aside>
+
+    <main class="main">
+      <div class="top-row">
+        <div>
+          <h1 id="page-title">Home</h1>
+          <div id="status-badge" class="status-badge" role="status" aria-live="polite">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="status-label">Starting…</span>
+          </div>
+        </div>
+        <button id="stop-all-btn" type="button" class="btn btn-danger hidden">Stop all</button>
+      </div>
+
+      <div id="error-banner" class="error-banner hidden" role="alert"></div>
+
+      <!-- Home view -->
+      <section id="view-home" aria-label="Home">
+        <div class="home-grid">
+          <div class="qr-panel">
+            <div class="qr-box">
+              <img id="qr-img" alt="Pairing QR code" class="hidden" />
+              <span id="qr-empty" class="hint">Loading QR code…</span>
+            </div>
+            <div class="code-row">
+              <span class="hint">Manual code</span>
+              <span id="manual-code" class="code-value">—</span>
+            </div>
+          </div>
+
+          <div class="info-panel">
+            <div class="connected-block">
+              <div>
+                <div id="connected-name" class="device-name">No phone connected</div>
+                <div id="connected-sub" class="hint">Scan the QR code with the PocketDesk app to pair.</div>
+              </div>
+              <button id="home-disconnect-btn" type="button" class="btn hidden">Disconnect</button>
+            </div>
+
+            <div class="action-row">
+              <button id="new-code-btn" type="button" class="btn btn-primary">New pairing code</button>
+              <button id="pause-btn" type="button" class="btn">Pause server</button>
+            </div>
+
+            <div class="kv-list">
+              <div class="kv-row"><span>Address</span><span id="meta-address" class="mono">—</span></div>
+              <div class="kv-row"><span>Network</span><span>Private LAN only (TLS)</span></div>
+              <div class="kv-row"><span>Certificate</span><span id="meta-cert" class="mono">—</span></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Devices view -->
+      <section id="view-devices" class="hidden" aria-label="Devices">
+        <div class="section-bar">
+          <p id="devices-summary" class="hint">Paired phones and their permissions.</p>
+          <button id="revoke-all-btn" type="button" class="btn btn-danger-outline" disabled>Revoke all</button>
+        </div>
+        <div id="device-list" class="device-list"></div>
+      </section>
+
+      <!-- Settings view -->
+      <section id="view-settings" class="hidden" aria-label="Settings">
+        <div class="setting-row">
+          <div class="setting-copy">
+            <label for="allow-system-toggle" class="setting-title">Allow system actions</label>
+            <span class="hint">Lets paired phones lock or sleep this PC after confirmation.</span>
+          </div>
+          <input id="allow-system-toggle" type="checkbox" class="switch-input" />
+        </div>
+        <div class="kv-list" id="settings-list"></div>
+      </section>
+
+      <div class="footer-note">
+        <span class="hint">Closing this window keeps PocketDesk running in the system tray.</span>
+      </div>
+    </main>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

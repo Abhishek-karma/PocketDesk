@@ -42,7 +42,7 @@ def find_gui_window() -> int:
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     user32.FindWindowW.restype = ctypes.c_void_p
     user32.FindWindowW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p]
-    return int(user32.FindWindowW("PocketDeskGuiWindow", None) or 0)
+    return int(user32.FindWindowW(None, "PocketDesk") or 0)
 
 
 def click_gui_quit(hwnd: int) -> bool:

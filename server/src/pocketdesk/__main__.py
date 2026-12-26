@@ -14,17 +14,58 @@ from pocketdesk import __version__
 from pocketdesk.app import PocketDeskServer
 from pocketdesk.config import Settings, load_settings, setup_logging
 from pocketdesk.input.hotkeys import PynputHotkeyListener
-from pocketdesk.ui.gui import Gui
+from pocketdesk.ui.gui import (
+    WINDOW_TITLE,
+    Gui,
+    WindowInfo,
+    build_settings_rows,
+    has_webview2_runtime,
+    show_webview2_missing_dialog,
+)
 from pocketdesk.ui.tray import Tray, TrayActions
 
 LOGGER = logging.getLogger("pocketdesk")
 
 
-async def run(settings: Settings) -> None:
-    """Start the server, tray and panic hotkey until the tray asks to quit."""
+def _window_info(server: PocketDeskServer) -> WindowInfo:
+    address = ""
+    if server.addresses:
+        address = f"{server._qr_address()}:{server.port}"
+    fp_short = ""
+    qr_url = ""
+    if server.tls is not None:
+        fp = server.tls.fingerprint
+        fp_short = f"{fp[:4]} {fp[4:8]} … {fp[-4:]}"
+        try:
+            qr_url = server.qr_url()
+        except Exception:  # noqa: BLE001
+            qr_url = ""
+    return WindowInfo(
+        address=address,
+        cert_fp_short=fp_short,
+        qr_url=qr_url,
+        settings_rows=build_settings_rows(server.settings),
+    )
+
+
+async def run(
+    settings: Settings,
+    *,
+    gui: Gui | None = None,
+    stop_gui_on_exit: bool = True,
+) -> None:
+    """Start the server, tray and panic hotkey until the tray or window quits."""
     server = PocketDeskServer(settings)
     await server.start()
-    gui = None
+    active_gui = (
+        gui
+        if gui is not None
+        else Gui(
+            server.snapshot,
+            object(),
+            settings.panic_hotkey,
+        )
+    )
     actions = TrayActions(
         show_qr=server.display_qr,
         show_pair_code=server.show_pairing_code,
@@ -37,28 +78,22 @@ async def run(settings: Settings) -> None:
         resume=server.request_resume,
         panic=server.request_panic,
         quit=server.request_stop,
-        show_window=lambda: gui.show() if gui is not None else None,
+        show_window=active_gui.show,
     )
+    active_gui.bind(server.snapshot, actions, lambda: _window_info(server))
     tray = Tray(server.snapshot, actions, settings.panic_hotkey)
-    gui = Gui(server.snapshot, actions, settings.panic_hotkey)
 
     def _notify(device: str) -> None:
-        if tray is not None:
-            tray.notify(device)
-        if gui is not None:
-            gui.notify(device)
+        tray.notify(device)
+        active_gui.notify(device)
 
     def _notify_file(name: str, size: int) -> None:
-        if tray is not None:
-            tray.notify_file(name, size)
-        if gui is not None:
-            gui.notify_file(name, size)
+        tray.notify_file(name, size)
+        active_gui.notify_file(name, size)
 
     server.set_notifier(_notify)
     server.set_file_notifier(_notify_file)
     tray.start()
-    if not gui.start():
-        LOGGER.warning("GUI window unavailable; tray icon only")
     hotkey = None
     try:
         hotkey = PynputHotkeyListener(settings.panic_hotkey, server.request_panic)
@@ -73,8 +108,8 @@ async def run(settings: Settings) -> None:
         if hotkey is not None:
             hotkey.stop()
         LOGGER.info("PocketDesk stopping")
-        if gui is not None:
-            gui.stop()
+        if stop_gui_on_exit:
+            active_gui.stop()
         tray.stop()
         await server.stop()
         LOGGER.info("PocketDesk stopped")
@@ -105,7 +140,7 @@ def _show_startup_error(message: str) -> None:
     LOGGER.error("%s", message)
     if sys.platform == "win32":
         try:
-            ctypes.windll.user32.MessageBoxW(None, message, "PocketDesk", 0x10)
+            ctypes.windll.user32.MessageBoxW(None, message, WINDOW_TITLE, 0x10)
             return
         except Exception:
             LOGGER.debug("could not show the startup dialog", exc_info=True)
@@ -136,17 +171,40 @@ def _already_running() -> bool:
         return False
     user32.FindWindowW.restype = wintypes.HWND
     user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
-    user32.PostMessageW.restype = wintypes.BOOL
-    user32.PostMessageW.argtypes = [
-        wintypes.HWND,
-        wintypes.UINT,
-        wintypes.WPARAM,
-        wintypes.LPARAM,
-    ]
-    hwnd = user32.FindWindowW("PocketDeskGuiWindow", None)
+    user32.ShowWindow.restype = wintypes.BOOL
+    user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.SetForegroundWindow.restype = wintypes.BOOL
+    user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+    hwnd = user32.FindWindowW(None, WINDOW_TITLE)
     if hwnd:
-        user32.PostMessageW(hwnd, 0x8001, 0, 0)  # _WM_APP_SHOW
+        user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+        user32.SetForegroundWindow(hwnd)
     return True
+
+
+def _run_with_windows_gui(settings: Settings) -> None:
+    """Run the asyncio server on a background thread and pywebview on main."""
+    gui = Gui(lambda: None, object(), settings.panic_hotkey)
+    error_box: list[BaseException] = []
+
+    def _serve() -> None:
+        try:
+            asyncio.run(run(settings, gui=gui, stop_gui_on_exit=True))
+        except BaseException as exc:  # noqa: BLE001
+            error_box.append(exc)
+            gui.stop()
+
+    server_thread = threading.Thread(
+        target=_serve, daemon=True, name="pocketdesk-server"
+    )
+    server_thread.start()
+    opened = gui.run_blocking()
+    if opened:
+        server_thread.join(timeout=5.0)
+    else:
+        server_thread.join()
+    if error_box:
+        raise error_box[0]
 
 
 def main() -> None:
@@ -170,7 +228,14 @@ def main() -> None:
     )
     LOGGER.info("PocketDesk %s starting on port %d", __version__, settings.port)
     try:
-        asyncio.run(run(settings))
+        if sys.platform == "win32":
+            if has_webview2_runtime():
+                _run_with_windows_gui(settings)
+            else:
+                show_webview2_missing_dialog()
+                asyncio.run(run(settings))
+        else:
+            asyncio.run(run(settings))
     except KeyboardInterrupt:
         LOGGER.info("PocketDesk stopped")
     except Exception as exc:
