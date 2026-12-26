@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models.dart';
+import '../../core/theme.dart';
 import '../../state/connection.dart';
 import '../../state/settings.dart';
 
@@ -15,12 +16,14 @@ class SettingsScreen extends ConsumerWidget {
     final connection = ref.watch(connectionProvider);
     final controller = ref.read(settingsProvider.notifier);
     final credentials = connection.credentials;
+    final colors = PocketDeskColors.of(context);
 
     return SafeArea(
       child: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(PocketDeskSpacing.s16),
         children: [
           Text('Pointer', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: PocketDeskSpacing.s8),
           ListTile(
             title: const Text('Sensitivity'),
             subtitle: Slider(
@@ -223,13 +226,12 @@ class SettingsScreen extends ConsumerWidget {
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                         fontFamily: 'monospace',
-                        fontSize: 11,
+                        fontSize: 14,
                       ),
                     ),
                   ),
                   IconButton(
                     tooltip: 'Copy fingerprint',
-                    visualDensity: VisualDensity.compact,
                     onPressed: () async {
                       await Clipboard.setData(
                         ClipboardData(text: credentials.fingerprint),
@@ -262,13 +264,18 @@ class SettingsScreen extends ConsumerWidget {
               ),
             ),
           ],
-          FilledButton.tonalIcon(
+          const SizedBox(height: PocketDeskSpacing.s16),
+          FilledButton.icon(
             onPressed: () => ref.read(connectionProvider.notifier).retry(),
             icon: const Icon(Icons.refresh),
             label: const Text('Reconnect'),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: PocketDeskSpacing.s8),
           OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: colors.statusDangerFg,
+              side: BorderSide(color: colors.statusDangerFg),
+            ),
             onPressed: () async {
               final confirmed = await showDialog<bool>(
                 context: context,
@@ -283,8 +290,12 @@ class SettingsScreen extends ConsumerWidget {
                       child: const Text('Cancel'),
                     ),
                     FilledButton(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: colors.dangerSolid,
+                        foregroundColor: colors.onDangerSolid,
+                      ),
                       onPressed: () => Navigator.pop(context, true),
-                      child: const Text('Forget'),
+                      child: const Text('Forget PC'),
                     ),
                   ],
                 ),
