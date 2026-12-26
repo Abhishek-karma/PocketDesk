@@ -9,43 +9,66 @@ The app pairs once (QR or manual code) and reconnects automatically. The PC
 shows connected devices and can disconnect or revoke them; a panic hotkey stops
 everything.
 
-**Current stage:** v1 (LAN-only). The full requirements and testable
-acceptance criteria are in [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md). No
-open-source or commercial licence has been selected yet; the project owner must
-choose one.
+**Current stage:** v1.1 (LAN-only), including manual one-tap clipboard text,
+custom shortcuts, Android share-to-upload, and the redesigned Android and
+Windows UI. The full requirements and testable acceptance criteria are in
+[`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md). No open-source or commercial
+licence has been selected yet; the project owner must choose one.
 
 ## Supported platforms
 
 - **PC server:** Windows 10 and Windows 11 (x64), packaged as `PocketDesk.exe`
   and a normal-user tray app (no Windows service, no LocalSystem agent). The
+  desktop window uses local HTML/CSS/JS inside Microsoft Edge WebView2
+  (`pywebview`) alongside the `pystray` tray icon; if WebView2 Runtime is
+  missing, PocketDesk shows a clear notice and keeps running in the tray. The
   portable EXE and installer are unsigned, so SmartScreen shows an "unknown
   publisher" warning. Linux development and test runs are supported for
   contributors only.
 - **Phone client:** Android 7.0 or newer (API 24+) with the Flutter app. iOS is
   not supported. The browser client was removed; the app is the only client.
 
-## What works in v1
+## What works
 
 - LAN connection over one TLS port (default 8765) with certificate and server
   identity fingerprint pinning in the Flutter app.
 - Pairing by QR code or manual address/port/code/fingerprint, with a one-time
   6-digit code that expires after 120 seconds; reconnects automatically without
   re-pairing.
-- Touchpad with scroll rail, gestures, sensitivity, natural scrolling, and
-  haptics; keyboard with Unicode text, sticky modifiers and shortcuts.
-- Screen view with Control/View modes, drag, scroll, quick keys, precision
-  loupe, quality presets, statistics, landscape fullscreen, wake lock,
+- Redesigned Android app with four tabs (**Control**, **Screen**, **Media**,
+  **Files**), light and dark themes, flat high-contrast surfaces, large touch
+  targets, and a **Connect** flow with **Scan QR code** as the primary action
+  and **Enter code** as secondary.
+- **Control:** full-screen touchpad with scroll rail, gestures, sensitivity,
+  natural scrolling, and haptics; **Keys** opens a bottom panel with keyboard,
+  Unicode text, sticky modifiers, built-in and custom saved shortcuts, and a
+  manual one-tap clipboard bar (`clipboard.text` permission — never synced
+  automatically; existing pre-v1.1 devices need the permission enabled or
+  re-pairing).
+- **Screen:** live view with Control/View modes, drag, scroll, quick keys,
+  precision loupe, quality presets, statistics, landscape fullscreen, wake lock,
   background pause and reconnect auto-resume.
-- Media and presentation keys, opt-in lock/sleep actions, and file upload to
+- **Media:** one-handed playback control with large **Play / Pause**,
+  **Previous**/**Next**, direct **Volume −** / **Mute** / **Volume +**, slide
+  controls with a **Presenting** badge, and opt-in lock/sleep actions.
+- **Files:** one large **Send files** button, Android **Share** target support
+  to queue files for explicit upload, and transfers to
   `%USERPROFILE%\PocketDesk\Received\` with SHA-256 verification, quotas and a
   blocked executable extension list.
-- Per-device records (device keys), least-privilege permissions, audit log,
-  tray device list with Disconnect/Revoke, Revoke all and the panic hotkey.
+- **Windows desktop window (`pywebview`/WebView2) & tray:** resizable ~920×640
+  window with **Home** (status, large QR code, manual code, connected phone,
+  **Disconnect**), **Devices** (paired phones, per-device permissions,
+  **Revoke phone** / **Revoke all**), and **Settings** (existing server settings
+  plus the live **Allow system actions** toggle), following Windows light/dark
+  mode with keyboard navigation and an always-visible **Stop all** button while
+  connected. Per-device records (device keys), least-privilege permissions,
+  audit log, and the panic hotkey (`Ctrl+Alt+Shift+P`).
 
-## Not in v1
+## Not included
 
 Internet relay, unattended access, UAC/lock-screen/sign-in-screen control,
-clipboard sync, audio streaming, iOS, browser client, gamepad emulation and
+automatic background clipboard sync (only manual one-tap send/fetch is
+included), audio streaming, iOS, browser client, gamepad emulation and
 PC-to-phone file transfer.
 
 ## Install
@@ -59,8 +82,11 @@ Start-with-Windows shortcuts. Uninstall removes program files, shortcuts and
 the firewall rule, and keeps your settings, paired devices, logs and received
 files in `%APPDATA%\PocketDesk` and `%USERPROFILE%\PocketDesk\Received`.
 
-For the portable `PocketDesk.exe`, allow the Windows Firewall prompt on
-**Private networks** only. See [`docs/PACKAGING.md`](docs/PACKAGING.md).
+The desktop window requires **Microsoft Edge WebView2 Runtime** (preinstalled on
+most Windows 10/11 PCs). If it is missing, PocketDesk notifies you and keeps
+running in the system tray. For the portable `PocketDesk.exe`, allow the Windows
+Firewall prompt on **Private networks** only. See
+[`docs/PACKAGING.md`](docs/PACKAGING.md).
 
 ### Android
 
@@ -123,12 +149,14 @@ cd mobile && flutter analyze && flutter test
 
 ## Pair and connect
 
-1. Start PocketDesk on the PC. Right-click the tray icon and choose **Show
-   pairing QR** (or **Show pairing code** for manual entry).
-2. Scan the QR with the Flutter app, or enter the address, port, 6-digit code
-   and 64-character certificate fingerprint in the manual screen.
-3. Check the tray indicator and "Controlled by" status while a phone is
-   connected; use the tray **Devices** menu to Disconnect or Revoke.
+1. Start PocketDesk on the PC. The **Home** screen shows the large pairing QR
+   code and 6-digit manual code (also accessible from the system tray menu).
+2. In the Android app, tap **Scan QR code** (primary) to scan the PC screen, or
+   **Enter code** to enter the address, port, 6-digit code and certificate
+   fingerprint manually.
+3. While a phone is connected, **Home** and the tray show the active device with
+   **Disconnect** and an always-visible **Stop all** button. Open **Devices**
+   to toggle per-device permissions or **Revoke phone**.
 
 The app pins the certificate fingerprint and the server identity key and
 rejects a changed server identity.
@@ -144,8 +172,8 @@ rejects a changed server identity.
 - Uploaded files are never auto-opened. The executable extension blocklist is
   not antivirus scanning.
 - Panic hotkey `Ctrl+Alt+Shift+P` disconnects all clients and pauses the server.
-  Revoke lost devices from the tray. Logs contain no tokens, pairing codes or
-  typed text.
+  Revoke lost devices from **Devices** or the tray. Logs contain no tokens,
+  pairing codes, typed text or clipboard text.
 
 ## Updates and uninstallation
 
@@ -166,6 +194,8 @@ reset/uninstall, and configuration. Quick checks:
 - Fingerprint mismatch: the PC certificate changed (DHCP or reinstall); scan a
   new QR.
 - Screen view is slow: choose the Smooth preset or lower fps/quality/scale.
+- Desktop window does not open: install Microsoft Edge WebView2 Runtime;
+  PocketDesk keeps running in the system tray in the meantime.
 
 ## Known limitations
 
@@ -173,8 +203,9 @@ reset/uninstall, and configuration. Quick checks:
 - The EXE and installer are unsigned until a Windows code-signing certificate
   is purchased.
 - UAC prompts, the lock screen and the sign-in screen are not controlled.
-- Internet relay and unattended access are not part of v1.
-- No clipboard sync, audio streaming, gamepad or PC-to-phone transfer.
+- Internet relay and unattended access are not included.
+- No automatic background clipboard sync (only manual one-tap send/fetch),
+  audio streaming, gamepad or PC-to-phone transfer.
 
 ## Security vulnerability reporting
 
@@ -186,6 +217,9 @@ the affected version/commit, platform, reproduction steps and impact. The
 project has no bug-bounty program.
 
 ## Screenshots
+
+> These Android screenshots show the pre-redesign UI. Updated Android and
+> Windows screenshots will replace them after verification on real devices.
 
 | Touchpad | Keyboard | Screen view |
 |---|---|---|
