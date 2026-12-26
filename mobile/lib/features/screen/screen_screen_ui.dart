@@ -138,13 +138,13 @@ mixin _ScreenScreenStateUi on _ScreenScreenStateStream {
                 ),
               ),
               if (widget.settings.screenShowStats && _active) ...[
-                const SizedBox(height: 4),
+                const SizedBox(height: 8),
                 Text(
                   _statsText(),
-                  style: Theme.of(context).textTheme.labelSmall,
+                  style: Theme.of(context).textTheme.bodySmall,
                 ),
               ],
-              const SizedBox(height: 6),
+              const SizedBox(height: 8),
               Expanded(
                 child: ScreenViewer(
                   jpeg: _jpeg,
@@ -173,14 +173,14 @@ mixin _ScreenScreenStateUi on _ScreenScreenStateStream {
                 ),
               ),
               if (status.isNotEmpty) ...[
-                const SizedBox(height: 4),
+                const SizedBox(height: 8),
                 Text(
                   status,
-                  style: Theme.of(context).textTheme.labelSmall,
+                  style: Theme.of(context).textTheme.bodySmall,
                   textAlign: TextAlign.center,
                 ),
               ],
-              const SizedBox(height: 6),
+              const SizedBox(height: 8),
               ScreenControlBar(
                 canControl: _canControl,
                 showKeys: _showKeys,

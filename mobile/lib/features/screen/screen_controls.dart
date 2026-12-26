@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models.dart';
+import '../../core/theme.dart';
 
 const kScreenQuickKeys = <String>[
   'esc',
@@ -64,23 +65,26 @@ class ScreenToolbar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final info = this.info;
+    final colors = PocketDeskColors.of(context);
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: Row(
         children: [
           FilledButton.icon(
             style: FilledButton.styleFrom(
-              visualDensity: VisualDensity.compact,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              minimumSize: const Size(0, 36),
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              backgroundColor: active ? colors.dangerSolid : null,
+              foregroundColor: active ? colors.onDangerSolid : null,
+              minimumSize: const Size(0, PocketDeskTargets.standard),
+              padding: const EdgeInsets.symmetric(
+                horizontal: PocketDeskSpacing.s16,
+              ),
             ),
             onPressed: canStart ? onToggleShare : null,
-            icon: Icon(active ? Icons.stop : Icons.play_arrow, size: 18),
+            icon: Icon(active ? Icons.stop : Icons.play_arrow, size: 20),
             label: Text(active ? 'Stop' : 'Share screen'),
           ),
           if (info != null && info.monitors > 1) ...[
-            const SizedBox(width: 6),
+            const SizedBox(width: PocketDeskSpacing.s8),
             DropdownButton<int>(
               value: monitor,
               items: [
@@ -92,14 +96,15 @@ class ScreenToolbar extends StatelessWidget {
               },
             ),
           ],
-          const SizedBox(width: 6),
+          const SizedBox(width: PocketDeskSpacing.s8),
           SegmentedButton<bool>(
             showSelectedIcon: false,
             style: ButtonStyle(
-              visualDensity: VisualDensity.compact,
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              minimumSize: WidgetStateProperty.all(
+                const Size(0, PocketDeskTargets.standard),
+              ),
               padding: WidgetStateProperty.all(
-                const EdgeInsets.symmetric(horizontal: 10),
+                const EdgeInsets.symmetric(horizontal: PocketDeskSpacing.s16),
               ),
             ),
             segments: const [
@@ -109,9 +114,8 @@ class ScreenToolbar extends StatelessWidget {
             selected: {controlMode},
             onSelectionChanged: (selection) => onModeChanged(selection.first),
           ),
-          const SizedBox(width: 2),
+          const SizedBox(width: PocketDeskSpacing.s4),
           IconButton(
-            visualDensity: VisualDensity.compact,
             tooltip: landscape ? 'Portrait' : 'Rotate to landscape',
             onPressed: active ? onToggleLandscape : null,
             icon: Icon(
@@ -121,7 +125,6 @@ class ScreenToolbar extends StatelessWidget {
             ),
           ),
           IconButton(
-            visualDensity: VisualDensity.compact,
             tooltip: 'Reset zoom',
             onPressed: onResetZoom,
             icon: const Icon(Icons.fit_screen),
@@ -131,10 +134,9 @@ class ScreenToolbar extends StatelessWidget {
             selected: showKeys,
             onSelected: onShowKeysChanged,
           ),
-          const SizedBox(width: 4),
+          const SizedBox(width: PocketDeskSpacing.s8),
           DropdownButton<String>(
             value: preset,
-            isDense: true,
             onChanged: (value) {
               if (value != null) onPresetChanged(value);
             },
@@ -146,24 +148,22 @@ class ScreenToolbar extends StatelessWidget {
             ],
           ),
           IconButton(
-            visualDensity: VisualDensity.compact,
             tooltip: 'Precision loupe',
             onPressed: () => onLoupeChanged(!loupe),
             isSelected: loupe,
             icon: const Icon(Icons.zoom_in),
           ),
           IconButton(
-            visualDensity: VisualDensity.compact,
             tooltip: 'Streaming statistics',
             onPressed: () => onStatsChanged(!stats),
             isSelected: stats,
             icon: const Icon(Icons.bar_chart),
           ),
           if (info != null) ...[
-            const SizedBox(width: 6),
+            const SizedBox(width: PocketDeskSpacing.s8),
             Text(
               '${info.mw}×${info.mh}',
-              style: Theme.of(context).textTheme.labelSmall,
+              style: Theme.of(context).textTheme.bodySmall,
             ),
           ],
         ],
@@ -216,10 +216,16 @@ class _RepeatIconButtonState extends State<_RepeatIconButton> {
       onLongPressStart: widget.enabled ? (_) => _start() : null,
       onLongPressEnd: widget.enabled ? (_) => _stop() : null,
       onLongPressCancel: _stop,
-      child: IconButton(
-        tooltip: widget.tooltip,
+      child: OutlinedButton(
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size(
+            PocketDeskTargets.remote,
+            PocketDeskTargets.remote,
+          ),
+          padding: EdgeInsets.zero,
+        ),
         onPressed: widget.enabled ? widget.onRepeat : null,
-        icon: Icon(widget.icon),
+        child: Tooltip(message: widget.tooltip, child: Icon(widget.icon)),
       ),
     );
   }
@@ -253,25 +259,26 @@ class ScreenControlBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = PocketDeskColors.of(context);
     return Column(
       children: [
         Row(
-          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
           children: [
-            for (final (label, button) in const [
-              ('L', 'left'),
-              ('M', 'middle'),
-              ('R', 'right'),
-            ])
+            for (final (label, button, tooltip, alt) in const [
+              ('L', 'left', 'Left click', false),
+              ('M', 'middle', 'Middle click', true),
+              ('R', 'right', 'Right click', false),
+            ]) ...[
               Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 3),
-                  child: FilledButton.tonal(
-                    style: FilledButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
+                child: Semantics(
+                  button: true,
+                  label: tooltip,
+                  child: OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      backgroundColor: alt ? colors.surfaceAlt : null,
+                      minimumSize: const Size(0, PocketDeskTargets.remote),
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 10,
+                        horizontal: PocketDeskSpacing.s8,
                       ),
                     ),
                     onPressed: canControl ? () => onClick(button) : null,
@@ -279,12 +286,15 @@ class ScreenControlBar extends StatelessWidget {
                   ),
                 ),
               ),
+              const SizedBox(width: PocketDeskSpacing.s8),
+            ],
             _RepeatIconButton(
               tooltip: 'Scroll up',
               enabled: canControl,
               icon: Icons.keyboard_arrow_up,
               onRepeat: () => onScroll(3),
             ),
+            const SizedBox(width: PocketDeskSpacing.s8),
             _RepeatIconButton(
               tooltip: 'Scroll down',
               enabled: canControl,
@@ -294,38 +304,38 @@ class ScreenControlBar extends StatelessWidget {
           ],
         ),
         if (showKeys) ...[
-          const SizedBox(height: 6),
+          const SizedBox(height: PocketDeskSpacing.s8),
           TextField(
             controller: textController,
             focusNode: textFocus,
             enabled: canControl,
             maxLines: 1,
-            keyboardAppearance: Brightness.dark,
             textInputAction: TextInputAction.send,
             onSubmitted: (_) {
               if (canControl) onSubmitted();
             },
             decoration: const InputDecoration(
               hintText: 'Tap to open phone keyboard',
-              prefixIcon: Icon(Icons.keyboard, size: 20),
-              isDense: true,
-              border: OutlineInputBorder(),
-              contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+              prefixIcon: Icon(Icons.keyboard_outlined, size: 20),
             ),
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: PocketDeskSpacing.s8),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
               children: [
                 for (final key in kScreenQuickKeys)
                   Padding(
-                    padding: const EdgeInsets.only(right: 4),
+                    padding: const EdgeInsets.only(right: PocketDeskSpacing.s4),
                     child: OutlinedButton(
                       style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        minimumSize: const Size(0, 34),
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        minimumSize: const Size(
+                          PocketDeskTargets.standard,
+                          PocketDeskTargets.standard,
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: PocketDeskSpacing.s8,
+                        ),
                       ),
                       onPressed: canControl ? () => onKey(key) : null,
                       child: Text(key == 'backspace' ? 'Bksp' : key),
@@ -333,7 +343,7 @@ class ScreenControlBar extends StatelessWidget {
                   ),
                 for (final mod in _stickyModifiers)
                   Padding(
-                    padding: const EdgeInsets.only(right: 4),
+                    padding: const EdgeInsets.only(right: PocketDeskSpacing.s4),
                     child: FilterChip(
                       label: Text(mod),
                       selected: stickyKeys.contains(mod),
