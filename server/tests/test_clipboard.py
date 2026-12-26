@@ -8,7 +8,6 @@ from pathlib import Path
 
 import aiohttp
 import pytest
-from test_ws import auth_ws, make_server, pair_token, url
 
 from pocketdesk.input.base import FakeClipboardBackend, Injectors
 from pocketdesk.input.clipboard import decode_utf16le_z, encode_utf16le_z
@@ -19,6 +18,7 @@ from pocketdesk.protocol.messages import (
     parse_client_message,
     sanitize_clipboard_output,
 )
+from test_ws import auth_ws, make_server, pair_token, url
 
 
 def test_utf16le_codec_preserves_unicode_and_stops_at_nul() -> None:
