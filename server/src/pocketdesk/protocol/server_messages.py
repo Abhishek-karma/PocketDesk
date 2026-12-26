@@ -103,5 +103,15 @@ class FileCredit(_Model):
     bytes: int = Field(gt=0)
 
 
+class ClipboardOk(_Model):
+    t: Literal["clipboard_ok"] = "clipboard_ok"
+
+
+class ClipboardData(_Model):
+    t: Literal["clipboard_data"] = "clipboard_data"
+    s: str
+    truncated: bool = False
+
+
 def error(code: str, msg: str, transfer_id: str | None = None) -> Error:
     return Error(code=code, msg=msg, id=transfer_id)

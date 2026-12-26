@@ -9,6 +9,8 @@ from pydantic import BaseModel, ConfigDict
 
 PROTOCOL_VERSION = 1
 MAX_TEXT_BYTES = 64 * 1024
+MAX_CLIPBOARD_CHARS = 16_384
+MAX_CLIPBOARD_UTF8_BYTES = 49_152
 
 _BUTTON = Literal["left", "right", "middle"]
 _ALLOWED_KEYS = (
@@ -66,6 +68,44 @@ def clean_device_name(value: object) -> str:
     if any(unicodedata.category(char) in {"Cc", "Cf", "Cs"} for char in cleaned):
         raise ValueError("device name contains control characters")
     return cleaned
+
+
+def validate_clipboard_text(value: str) -> str:
+    """Validate client-supplied clipboard text without echoing it in errors."""
+    if len(value) > MAX_CLIPBOARD_CHARS:
+        raise ValueError("clipboard text exceeds character limit")
+    for char in value:
+        codepoint = ord(char)
+        if 0xD800 <= codepoint <= 0xDFFF:
+            raise ValueError("lone surrogates are not allowed")
+        if char not in "\r\n\t" and unicodedata.category(char) == "Cc":
+            raise ValueError("control characters are not allowed")
+    if len(value.encode("utf-8")) > MAX_CLIPBOARD_UTF8_BYTES:
+        raise ValueError("clipboard text exceeds byte limit")
+    return value
+
+
+def sanitize_clipboard_output(value: str) -> tuple[str, bool]:
+    """Sanitize and truncate PC clipboard text for ``clipboard_data``."""
+    truncated = False
+    chars: list[str] = []
+    byte_count = 0
+    for char in value:
+        codepoint = ord(char)
+        if 0xD800 <= codepoint <= 0xDFFF:
+            char = "\ufffd"
+        elif char not in "\r\n\t" and unicodedata.category(char) == "Cc":
+            continue
+        if len(chars) >= MAX_CLIPBOARD_CHARS:
+            truncated = True
+            break
+        encoded_len = len(char.encode("utf-8"))
+        if byte_count + encoded_len > MAX_CLIPBOARD_UTF8_BYTES:
+            truncated = True
+            break
+        chars.append(char)
+        byte_count += encoded_len
+    return "".join(chars), truncated
 
 
 class _Model(BaseModel):

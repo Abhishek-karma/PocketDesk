@@ -9,6 +9,7 @@ from pocketdesk.clock import Clock
 POINTER = "pointer"
 TEXT = "text"
 HOTKEY = "hotkey"
+CLIPBOARD = "clipboard"
 SCREEN = "screen"
 OTHER = "other"
 FILE_CREDIT = "file_credit"
@@ -17,6 +18,7 @@ RATE_LIMITS: dict[str, int] = {
     POINTER: 200,
     TEXT: 20,
     HOTKEY: 10,
+    CLIPBOARD: 10,
     SCREEN: 60,
     OTHER: 20,
     # One request per credit window; large uploads need more than 20/s.
@@ -36,6 +38,8 @@ BUCKET_BY_TYPE: dict[str, str] = {
     "text": TEXT,
     "key": TEXT,
     "hotkey": HOTKEY,
+    "clipboard_set": CLIPBOARD,
+    "clipboard_get": CLIPBOARD,
     "screen_start": SCREEN,
     "screen_update": SCREEN,
     "screen_stop": SCREEN,

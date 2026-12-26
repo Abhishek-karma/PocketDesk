@@ -45,6 +45,7 @@ DEVICE_PERMISSIONS = (
     "input.keyboard",
     "input.media",
     "input.system",
+    "clipboard.text",
     "screen.view",
     "files.upload",
     "files.download",

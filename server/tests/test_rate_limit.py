@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pocketdesk.clock import FakeClock
 from pocketdesk.transport.rate_limit import (
+    CLIPBOARD,
     FILE_CREDIT,
     OTHER,
     POINTER,
@@ -61,11 +62,24 @@ def test_bucket_mapping() -> None:
     assert limiter.bucket_for("tap_abs") == POINTER
     assert limiter.bucket_for("pointer_abs") == POINTER
     assert limiter.bucket_for("key") == TEXT
+    assert limiter.bucket_for("clipboard_set") == CLIPBOARD
+    assert limiter.bucket_for("clipboard_get") == CLIPBOARD
     assert limiter.bucket_for("ping") == OTHER
     assert limiter.bucket_for("media") == OTHER
     assert limiter.bucket_for("nonsense") == OTHER
     assert limiter.bucket_for("file_credit_request") == FILE_CREDIT
     assert all(limiter.check("file_credit_request").allowed for _ in range(100))
+
+
+def test_clipboard_bucket_limit() -> None:
+    clock = FakeClock()
+    limiter = RateLimiter(clock)
+    assert all(limiter.check("clipboard_set").allowed for _ in range(10))
+    denied = limiter.check("clipboard_get")
+    assert not denied.allowed
+    assert denied.emit_error
+    clock.advance(1.0)
+    assert limiter.check("clipboard_get").allowed
 
 
 def test_pointer_abs_shares_pointer_bucket() -> None:

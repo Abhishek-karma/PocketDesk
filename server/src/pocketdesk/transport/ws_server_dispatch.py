@@ -136,6 +136,8 @@ class WebSocketServerDispatch(WebSocketServerProtocol):
     def _required_permission(message: BaseModel, v2: bool = False) -> str | None:
         from pocketdesk.protocol.messages import (
             Click,
+            ClipboardGet,
+            ClipboardSet,
             Down,
             FileBegin,
             FileCancel,
@@ -167,6 +169,8 @@ class WebSocketServerDispatch(WebSocketServerProtocol):
             return "input.keyboard"
         if isinstance(message, (Media, Present)):
             return "input.media"
+        if isinstance(message, (ClipboardSet, ClipboardGet)):
+            return "clipboard.text"
         if isinstance(message, System):
             # v1 keeps the server-capability rule; v2 adds the per-device
             # ``input.system`` permission.

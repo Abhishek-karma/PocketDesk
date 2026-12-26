@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import TYPE_CHECKING
 
@@ -9,6 +10,10 @@ from pydantic import BaseModel
 
 from pocketdesk.protocol.messages import (
     Click,
+    ClipboardData,
+    ClipboardGet,
+    ClipboardOk,
+    ClipboardSet,
     Down,
     Hotkey,
     Key,
@@ -26,6 +31,7 @@ from pocketdesk.protocol.messages import (
     Zoom,
     encode_message,
     error,
+    sanitize_clipboard_output,
 )
 
 if TYPE_CHECKING:
@@ -120,10 +126,53 @@ class InputHandler:
                 )
             else:
                 media.system(message.a)
+        elif isinstance(message, ClipboardSet):
+            await self._clipboard_set(session, message)
+        elif isinstance(message, ClipboardGet):
+            await self._clipboard_get(session)
         else:
             await ws.send_str(
                 encode_message(error("not_available", "feature not ready"))
             )
+
+    async def _clipboard_set(self, session: Session, message: ClipboardSet) -> None:
+        ws = session.ws
+        backend = self._injectors.clipboard
+        if backend is None or "clipboard" not in self._capabilities():
+            await ws.send_str(
+                encode_message(error("not_available", "clipboard is unavailable"))
+            )
+            return
+        try:
+            await asyncio.to_thread(backend.set_text, message.s)
+        except (OSError, RuntimeError):
+            LOGGER.warning("clipboard write failed")
+            await ws.send_str(
+                encode_message(error("not_available", "clipboard write failed"))
+            )
+            return
+        await ws.send_str(encode_message(ClipboardOk()))
+
+    async def _clipboard_get(self, session: Session) -> None:
+        ws = session.ws
+        backend = self._injectors.clipboard
+        if backend is None or "clipboard" not in self._capabilities():
+            await ws.send_str(
+                encode_message(error("not_available", "clipboard is unavailable"))
+            )
+            return
+        try:
+            raw = await asyncio.to_thread(backend.get_text)
+        except (OSError, RuntimeError):
+            LOGGER.warning("clipboard read failed")
+            await ws.send_str(
+                encode_message(error("not_available", "clipboard read failed"))
+            )
+            return
+        sanitized, truncated = sanitize_clipboard_output(raw)
+        await ws.send_str(
+            encode_message(ClipboardData(s=sanitized, truncated=truncated))
+        )
 
     def _set_presenting(self, session: Session, value: bool) -> None:
         self._set_presenting_callback(session, value)

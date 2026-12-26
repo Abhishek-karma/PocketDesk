@@ -18,10 +18,12 @@ from pydantic import (
 from pocketdesk.protocol.base import (
     _BUTTON,
     ALLOWED_KEYS,
+    MAX_CLIPBOARD_CHARS,
     MODIFIER_KEYS,
     ProtocolError,
     _Model,
     clean_device_name,
+    validate_clipboard_text,
 )
 
 
@@ -237,6 +239,20 @@ class FileCancel(_Model):
     id: str = Field(min_length=1, max_length=16, pattern=r"^[A-Za-z0-9_-]+$")
 
 
+class ClipboardSet(_Model):
+    t: Literal["clipboard_set"]
+    s: str = Field(max_length=MAX_CLIPBOARD_CHARS)
+
+    @field_validator("s")
+    @classmethod
+    def _valid_clipboard_text(cls, value: str) -> str:
+        return validate_clipboard_text(value)
+
+
+class ClipboardGet(_Model):
+    t: Literal["clipboard_get"]
+
+
 CLIENT_MODELS = (
     Hello,
     PairRequest,
@@ -265,6 +281,8 @@ CLIENT_MODELS = (
     FileCreditRequest,
     FileEnd,
     FileCancel,
+    ClipboardSet,
+    ClipboardGet,
 )
 MESSAGE_TYPES: frozenset[str] = frozenset(
     {
@@ -295,6 +313,8 @@ MESSAGE_TYPES: frozenset[str] = frozenset(
         "file_credit_request",
         "file_end",
         "file_cancel",
+        "clipboard_set",
+        "clipboard_get",
     }
 )
 
@@ -325,7 +345,9 @@ ClientMessage = Annotated[
     | FileBegin
     | FileCreditRequest
     | FileEnd
-    | FileCancel,
+    | FileCancel
+    | ClipboardSet
+    | ClipboardGet,
     Field(discriminator="t"),
 ]
 _ADAPTER: TypeAdapter[ClientMessage] = TypeAdapter(ClientMessage)

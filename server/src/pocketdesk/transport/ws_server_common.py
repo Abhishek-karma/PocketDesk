@@ -103,6 +103,8 @@ _IDLE_ACTIVITY = frozenset(
         "media",
         "present",
         "system",
+        "clipboard_set",
+        "clipboard_get",
         "screen_start",
         "screen_update",
         "screen_stop",

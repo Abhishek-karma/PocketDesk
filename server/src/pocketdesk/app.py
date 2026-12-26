@@ -96,6 +96,8 @@ class PocketDeskServer(PocketDeskServerRuntime):
         caps: list[str] = list(BASE_CAPS)
         if self.screen_source is not None:
             caps.append("screen")
+        if self.injectors.clipboard is not None:
+            caps.append("clipboard")
         if self.allow_system_actions:
             caps.append("system")
         caps.append("files")

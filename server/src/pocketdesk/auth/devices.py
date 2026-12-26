@@ -28,6 +28,7 @@ LEGACY_PERMISSIONS: tuple[str, ...] = (
     "input.pointer",
     "input.keyboard",
     "input.media",
+    "clipboard.text",
     "screen.view",
     "files.upload",
 )

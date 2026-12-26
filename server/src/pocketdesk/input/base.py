@@ -46,6 +46,12 @@ class MediaInjector(Protocol):
     def system(self, action: str) -> None: ...
 
 
+class ClipboardBackend(Protocol):
+    def get_text(self) -> str: ...
+
+    def set_text(self, text: str) -> None: ...
+
+
 @dataclass
 class FakeMouseInjector:
     calls: list[tuple[object, ...]] = field(default_factory=list)
@@ -108,7 +114,24 @@ class FakeMediaInjector:
 
 
 @dataclass
+class FakeClipboardBackend:
+    """In-memory clipboard fake used by tests; never logs contents."""
+
+    text: str = ""
+    calls: list[tuple[object, ...]] = field(default_factory=list)
+
+    def get_text(self) -> str:
+        self.calls.append(("get", len(self.text)))
+        return self.text
+
+    def set_text(self, text: str) -> None:
+        self.text = text
+        self.calls.append(("set", len(text)))
+
+
+@dataclass
 class Injectors:
     mouse: MouseInjector = field(default_factory=FakeMouseInjector)
     keyboard: KeyboardInjector = field(default_factory=FakeKeyboardInjector)
     media: MediaInjector = field(default_factory=FakeMediaInjector)
+    clipboard: ClipboardBackend | None = field(default_factory=FakeClipboardBackend)

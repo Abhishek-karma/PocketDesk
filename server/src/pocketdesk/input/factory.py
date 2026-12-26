@@ -17,6 +17,7 @@ def build_injectors() -> Injectors:
     from pocketdesk.screen.cursor import enable_dpi_awareness
 
     enable_dpi_awareness()
+    from pocketdesk.input.clipboard import WindowsClipboard
     from pocketdesk.input.keyboard import SendInputKeyboard
     from pocketdesk.input.media import MediaKeys
     from pocketdesk.input.mouse import PynputMouse
@@ -26,6 +27,7 @@ def build_injectors() -> Injectors:
             mouse=PynputMouse(),
             keyboard=SendInputKeyboard(),
             media=MediaKeys(),
+            clipboard=WindowsClipboard(),
         )
     except Exception as exc:  # pragma: no cover - depends on the desktop session
         raise RuntimeError("failed to initialize Windows input injectors") from exc

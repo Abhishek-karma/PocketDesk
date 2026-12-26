@@ -4,18 +4,24 @@ from __future__ import annotations
 
 from pocketdesk.protocol.base import (
     ALLOWED_KEYS,
+    MAX_CLIPBOARD_CHARS,
+    MAX_CLIPBOARD_UTF8_BYTES,
     MAX_TEXT_BYTES,
     MODIFIER_KEYS,
     PROTOCOL_VERSION,
     ProtocolError,
     clean_device_name,
     encode_message,
+    sanitize_clipboard_output,
+    validate_clipboard_text,
 )
 from pocketdesk.protocol.client_messages import (
     CLIENT_MODELS,
     MESSAGE_TYPES,
     Click,
     ClientMessage,
+    ClipboardGet,
+    ClipboardSet,
     ControlRequest,
     Down,
     FileBegin,
@@ -45,6 +51,8 @@ from pocketdesk.protocol.client_messages import (
 )
 from pocketdesk.protocol.server_messages import (
     Caps,
+    ClipboardData,
+    ClipboardOk,
     Error,
     FileCredit,
     FileOk,
@@ -59,6 +67,8 @@ from pocketdesk.protocol.server_messages import (
 __all__ = [
     "ALLOWED_KEYS",
     "CLIENT_MODELS",
+    "MAX_CLIPBOARD_CHARS",
+    "MAX_CLIPBOARD_UTF8_BYTES",
     "MAX_TEXT_BYTES",
     "MESSAGE_TYPES",
     "MODIFIER_KEYS",
@@ -66,6 +76,10 @@ __all__ = [
     "Caps",
     "Click",
     "ClientMessage",
+    "ClipboardData",
+    "ClipboardGet",
+    "ClipboardOk",
+    "ClipboardSet",
     "ControlRequest",
     "Down",
     "Error",
@@ -104,4 +118,6 @@ __all__ = [
     "encode_message",
     "error",
     "parse_client_message",
+    "sanitize_clipboard_output",
+    "validate_clipboard_text",
 ]

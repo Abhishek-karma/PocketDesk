@@ -223,6 +223,7 @@ async def test_hello_v2_legacy_token_least_privilege(
         "input.pointer",
         "input.keyboard",
         "input.media",
+        "clipboard.text",
         "screen.view",
         "files.upload",
     }
