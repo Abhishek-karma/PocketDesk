@@ -1,12 +1,15 @@
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../../core/discovery.dart';
 import '../../core/models.dart';
-import '../../state/connection.dart';
+import '../../core/theme.dart';
+import '../../state/connection.dart' as app_conn;
+
+enum _ConnectMode { home, scan, manual }
 
 class ConnectScreen extends ConsumerStatefulWidget {
   const ConnectScreen({super.key});
@@ -15,35 +18,34 @@ class ConnectScreen extends ConsumerStatefulWidget {
   ConsumerState<ConnectScreen> createState() => _ConnectScreenState();
 }
 
-class _ConnectScreenState extends ConsumerState<ConnectScreen>
-    with SingleTickerProviderStateMixin {
-  late final TabController _tabs;
+class _ConnectScreenState extends ConsumerState<ConnectScreen> {
   final _host = TextEditingController();
   final _port = TextEditingController(text: '8765');
   final _code = TextEditingController();
   final _fingerprint = TextEditingController();
   final _deviceScan = TextEditingController(text: 'PocketDesk phone');
   final _deviceManual = TextEditingController(text: 'PocketDesk phone');
-  final MobileScannerController _scanner = MobileScannerController();
   final MdnsDiscovery _discovery = MdnsDiscovery();
 
+  MobileScannerController? _scanner;
+  _ConnectMode _mode = _ConnectMode.home;
   QrPayload? _pending;
   bool _scanHandled = false;
 
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(length: 3, vsync: this);
     _discovery.addListener(_onDiscoveryChanged);
     unawaited(_discovery.start());
   }
 
   @override
   void dispose() {
-    _tabs.dispose();
     _discovery.removeListener(_onDiscoveryChanged);
     _discovery.dispose();
-    unawaited(_scanner.dispose());
+    final scanner = _scanner;
+    _scanner = null;
+    if (scanner != null) unawaited(scanner.dispose());
     _host.dispose();
     _port.dispose();
     _code.dispose();
@@ -57,6 +59,30 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen>
     if (mounted) setState(() {});
   }
 
+  void _openScan() {
+    _scanHandled = false;
+    _pending = null;
+    _scanner ??= MobileScannerController();
+    setState(() => _mode = _ConnectMode.scan);
+  }
+
+  void _openManual({String? host, int? port}) {
+    if (host != null) _host.text = host;
+    if (port != null) _port.text = port.toString();
+    setState(() => _mode = _ConnectMode.manual);
+  }
+
+  void _backToHome() {
+    final scanner = _scanner;
+    _scanner = null;
+    if (scanner != null) unawaited(scanner.dispose());
+    setState(() {
+      _mode = _ConnectMode.home;
+      _pending = null;
+      _scanHandled = false;
+    });
+  }
+
   void _handleDetection(BarcodeCapture capture) {
     if (_scanHandled) return;
     final barcode = capture.barcodes.isEmpty ? null : capture.barcodes.first;
@@ -64,20 +90,26 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen>
     if (raw == null) return;
     final payload = QrPayload.parse(raw);
     if (payload == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Not a PocketDesk pairing code')),
-      );
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Not a PocketDesk QR code. Scan the QR shown on your PC.',
+            ),
+          ),
+        );
       return;
     }
     _scanHandled = true;
-    unawaited(_scanner.stop());
+    unawaited(_scanner?.stop());
     setState(() => _pending = payload);
   }
 
   void _clearPending() {
     setState(() => _pending = null);
     _scanHandled = false;
-    unawaited(_scanner.start());
+    unawaited(_scanner?.start());
   }
 
   Future<void> _pairPending() async {
@@ -97,13 +129,15 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen>
         port > 65535 ||
         !RegExp(r'^\d{6}$').hasMatch(code) ||
         !RegExp(r'^[0-9a-f]{64}$').hasMatch(fingerprint)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Enter host, port, 6-digit code and 64-char fingerprint',
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Check PC address, port, 6-digit code and 64-character fingerprint.',
+            ),
           ),
-        ),
-      );
+        );
       return;
     }
     final endpoint = ServerEndpoint(
@@ -127,7 +161,7 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen>
               ? 'PocketDesk phone'
               : _deviceScan.text.trim());
     await ref
-        .read(connectionProvider.notifier)
+        .read(app_conn.connectionProvider.notifier)
         .pair(
           endpoint: endpoint,
           code: code,
@@ -138,131 +172,298 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen>
 
   @override
   Widget build(BuildContext context) {
-    final state = ref.watch(connectionProvider);
+    final state = ref.watch(app_conn.connectionProvider);
     final busy = state.status == LinkStatus.pairing;
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('PocketDesk'),
-        bottom: TabBar(
-          controller: _tabs,
-          tabs: const [
-            Tab(icon: Icon(Icons.qr_code_scanner), text: 'Scan'),
-            Tab(icon: Icon(Icons.keyboard), text: 'Manual'),
-            Tab(icon: Icon(Icons.wifi_find), text: 'Nearby'),
-          ],
-        ),
-      ),
-      body: Column(
-        children: [
-          if (busy) const LinearProgressIndicator(),
-          if (state.error != null)
-            Container(
-              width: double.infinity,
-              color: Theme.of(context).colorScheme.errorContainer,
-              padding: const EdgeInsets.all(12),
-              child: Text(
-                state.error!,
-                style: TextStyle(
-                  color: Theme.of(context).colorScheme.onErrorContainer,
+    final colors = PocketDeskColors.of(context);
+
+    final title = switch (_mode) {
+      _ConnectMode.home => 'PocketDesk',
+      _ConnectMode.scan => 'Scan QR code',
+      _ConnectMode.manual => 'Enter code',
+    };
+
+    return PopScope(
+      canPop: _mode == _ConnectMode.home,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _mode != _ConnectMode.home) _backToHome();
+      },
+      child: Scaffold(
+        appBar: _mode == _ConnectMode.home
+            ? null
+            : AppBar(
+                leading: IconButton(
+                  tooltip: 'Back',
+                  onPressed: busy ? null : _backToHome,
+                  icon: const Icon(Icons.arrow_back),
                 ),
+                title: Text(title),
               ),
-            ),
-          Expanded(
-            child: TabBarView(
-              controller: _tabs,
-              children: [
-                _scanTab(context, busy),
-                _manualTab(context, busy),
-                _nearbyTab(context),
-              ],
-            ),
+        body: SafeArea(
+          child: Column(
+            children: [
+              if (busy) const LinearProgressIndicator(),
+              if (state.error != null)
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(PocketDeskSpacing.s16),
+                  decoration: BoxDecoration(
+                    color: colors.statusDangerBg,
+                    border: Border(bottom: BorderSide(color: colors.border)),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.error_outline,
+                        size: 20,
+                        color: colors.statusDangerFg,
+                      ),
+                      const SizedBox(width: PocketDeskSpacing.s8),
+                      Expanded(
+                        child: Text(
+                          state.error!,
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w500,
+                            color: colors.statusDangerFg,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              Expanded(
+                child: switch (_mode) {
+                  _ConnectMode.home => _buildHome(context, busy),
+                  _ConnectMode.scan => _buildScan(context, busy),
+                  _ConnectMode.manual => _buildManual(context, busy),
+                },
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
 
-  Widget _scanTab(BuildContext context, bool busy) {
-    return Column(
-      children: [
-        Expanded(
-          child: _pending == null
-              ? MobileScanner(controller: _scanner, onDetect: _handleDetection)
-              : Center(
-                  child: Card(
-                    margin: const EdgeInsets.all(24),
-                    child: Padding(
-                      padding: const EdgeInsets.all(20),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Pair with this PC?',
-                            style: Theme.of(context).textTheme.titleLarge,
-                          ),
-                          const SizedBox(height: 12),
-                          Text(
-                            '${_pending!.endpoint.host}:${_pending!.endpoint.port}',
-                          ),
-                          const SizedBox(height: 8),
-                          const Text('Certificate fingerprint:'),
-                          SelectableText(
-                            _pending!.endpoint.fingerprint,
-                            style: const TextStyle(
-                              fontFamily: 'monospace',
-                              fontSize: 12,
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          TextField(
-                            controller: _deviceScan,
-                            decoration: const InputDecoration(
-                              labelText: 'Device name',
-                            ),
-                            maxLength: 64,
-                          ),
-                          const SizedBox(height: 8),
-                          Row(
-                            children: [
-                              TextButton(
-                                onPressed: busy ? null : _clearPending,
-                                child: const Text('Cancel'),
-                              ),
-                              const Spacer(),
-                              FilledButton(
-                                onPressed: busy ? null : _pairPending,
-                                child: const Text('Pair'),
-                              ),
-                            ],
-                          ),
-                        ],
+  Widget _buildHome(BuildContext context, bool busy) {
+    final servers = _discovery.servers;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        return SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(
+            PocketDeskSpacing.s16,
+            PocketDeskSpacing.s32,
+            PocketDeskSpacing.s16,
+            PocketDeskSpacing.s24,
+          ),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              minHeight: (constraints.maxHeight - 56).clamp(
+                0.0,
+                double.infinity,
+              ),
+            ),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Pair your PC',
+                      style: Theme.of(context).textTheme.headlineMedium,
+                    ),
+                    const SizedBox(height: PocketDeskSpacing.s8),
+                    Text(
+                      'Open PocketDesk on your PC on the same Wi-Fi network.',
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
                       ),
                     ),
-                  ),
+                  ],
                 ),
-        ),
-        const Padding(
-          padding: EdgeInsets.all(16),
-          child: Text(
-            'Scan the QR code shown on the PC. The app pins the certificate '
-            'fingerprint before pairing.',
-            textAlign: TextAlign.center,
+                const SizedBox(height: PocketDeskSpacing.s32),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Nearby PCs',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: PocketDeskSpacing.s8),
+                    const Divider(),
+                    if (_discovery.error != null)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          vertical: PocketDeskSpacing.s16,
+                        ),
+                        child: Text(
+                          'Could not search the network. ${_discovery.error!}',
+                          style: TextStyle(
+                            fontSize: 14,
+                            color: PocketDeskColors.of(context).statusDangerFg,
+                          ),
+                        ),
+                      )
+                    else if (servers.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          vertical: PocketDeskSpacing.s24,
+                        ),
+                        child: Row(
+                          children: [
+                            const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                            const SizedBox(width: PocketDeskSpacing.s16),
+                            Expanded(
+                              child: Text(
+                                'Looking for PCs on this Wi-Fi network…',
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ),
+                          ],
+                        ),
+                      )
+                    else
+                      for (final server in servers) ...[
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          minVerticalPadding: PocketDeskSpacing.s16,
+                          title: Text(
+                            server.name,
+                            style: Theme.of(context).textTheme.titleSmall,
+                          ),
+                          subtitle: Text(
+                            '${server.host}:${server.port}',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => _openManual(
+                            host: server.host,
+                            port: server.port,
+                          ),
+                        ),
+                        const Divider(),
+                      ],
+                  ],
+                ),
+                const SizedBox(height: PocketDeskSpacing.s32),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size(
+                          double.infinity,
+                          PocketDeskTargets.remote,
+                        ),
+                      ),
+                      onPressed: busy ? null : _openScan,
+                      icon: const Icon(Icons.qr_code_scanner, size: 22),
+                      label: const Text('Scan QR code'),
+                    ),
+                    const SizedBox(height: PocketDeskSpacing.s8),
+                    OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(
+                          double.infinity,
+                          PocketDeskTargets.remote,
+                        ),
+                      ),
+                      onPressed: busy ? null : () => _openManual(),
+                      child: const Text('Enter code'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
+        );
+      },
+    );
+  }
+
+  Widget _buildScan(BuildContext context, bool busy) {
+    final pending = _pending;
+    if (pending == null) {
+      return Column(
+        children: [
+          Expanded(
+            child: MobileScanner(
+              controller: _scanner!,
+              onDetect: _handleDetection,
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(PocketDeskSpacing.s16),
+            child: Text(
+              'Scan the QR code shown on your PC. The certificate fingerprint is pinned before pairing.',
+              style: Theme.of(context).textTheme.bodySmall,
+              textAlign: TextAlign.center,
+            ),
+          ),
+        ],
+      );
+    }
+
+    return ListView(
+      padding: const EdgeInsets.all(PocketDeskSpacing.s16),
+      children: [
+        Text(
+          'Pair with this PC?',
+          style: Theme.of(context).textTheme.headlineMedium,
+        ),
+        const SizedBox(height: PocketDeskSpacing.s16),
+        Text(
+          '${pending.endpoint.host}:${pending.endpoint.port}',
+          style: Theme.of(context).textTheme.bodyLarge,
+        ),
+        const SizedBox(height: PocketDeskSpacing.s16),
+        Text(
+          'Certificate fingerprint',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        const SizedBox(height: PocketDeskSpacing.s4),
+        SelectableText(
+          pending.endpoint.fingerprint,
+          style: const TextStyle(fontFamily: 'monospace', fontSize: 14),
+        ),
+        const SizedBox(height: PocketDeskSpacing.s16),
+        TextField(
+          controller: _deviceScan,
+          decoration: const InputDecoration(labelText: 'Device name'),
+          maxLength: 64,
+        ),
+        const SizedBox(height: PocketDeskSpacing.s16),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            minimumSize: const Size(double.infinity, PocketDeskTargets.remote),
+          ),
+          onPressed: busy ? null : _pairPending,
+          child: const Text('Pair phone'),
+        ),
+        const SizedBox(height: PocketDeskSpacing.s8),
+        OutlinedButton(
+          onPressed: busy ? null : _clearPending,
+          child: const Text('Cancel'),
         ),
       ],
     );
   }
 
-  Widget _manualTab(BuildContext context, bool busy) {
+  Widget _buildManual(BuildContext context, bool busy) {
     return ListView(
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.all(PocketDeskSpacing.s16),
       children: [
-        const Text(
-          'Use this fallback only if the camera cannot scan. The fingerprint is '
-          'shown in the PC pairing URL/console.',
+        Text(
+          'Enter the address, code and fingerprint shown in PocketDesk on your PC.',
+          style: Theme.of(context).textTheme.bodySmall,
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: PocketDeskSpacing.s16),
         TextField(
           controller: _host,
           decoration: const InputDecoration(
@@ -271,72 +472,42 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen>
           ),
           keyboardType: TextInputType.url,
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: PocketDeskSpacing.s16),
         TextField(
           controller: _port,
           decoration: const InputDecoration(labelText: 'Port'),
           keyboardType: TextInputType.number,
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: PocketDeskSpacing.s16),
         TextField(
           controller: _code,
           decoration: const InputDecoration(labelText: '6-digit pairing code'),
           keyboardType: TextInputType.number,
           maxLength: 6,
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: PocketDeskSpacing.s8),
         TextField(
           controller: _fingerprint,
           decoration: const InputDecoration(
             labelText: 'Certificate fingerprint (64 hex chars)',
           ),
-          style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+          style: const TextStyle(fontFamily: 'monospace', fontSize: 14),
           maxLines: 2,
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: PocketDeskSpacing.s16),
         TextField(
           controller: _deviceManual,
           decoration: const InputDecoration(labelText: 'Device name'),
           maxLength: 64,
         ),
-        const SizedBox(height: 16),
-        FilledButton.icon(
+        const SizedBox(height: PocketDeskSpacing.s16),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            minimumSize: const Size(double.infinity, PocketDeskTargets.remote),
+          ),
           onPressed: busy ? null : _pairManual,
-          icon: const Icon(Icons.link),
-          label: const Text('Pair'),
+          child: const Text('Pair phone'),
         ),
-      ],
-    );
-  }
-
-  Widget _nearbyTab(BuildContext context) {
-    final servers = _discovery.servers;
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        const Text('PocketDesk servers found on this network:'),
-        const SizedBox(height: 8),
-        if (_discovery.error != null)
-          Text(
-            _discovery.error!,
-            style: TextStyle(color: Theme.of(context).colorScheme.error),
-          ),
-        if (servers.isEmpty)
-          const Padding(
-            padding: EdgeInsets.all(24),
-            child: Center(child: CircularProgressIndicator()),
-          ),
-        for (final server in servers)
-          ListTile(
-            leading: const Icon(Icons.computer),
-            title: Text(server.name),
-            subtitle: Text('${server.host}:${server.port}'),
-            onTap: () {
-              _host.text = server.host;
-              _port.text = server.port.toString();
-              _tabs.animateTo(1);
-            },
-          ),
       ],
     );
   }
