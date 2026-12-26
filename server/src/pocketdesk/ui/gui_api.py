@@ -1,0 +1,245 @@
+"""Minimal Python bridge exposed to the local pywebview desktop window."""
+
+from __future__ import annotations
+
+import base64
+import io
+import logging
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+from pocketdesk.ui.status import StatusKind, tray_state, ui_state
+from pocketdesk.ui.tray import DEVICE_PERMISSIONS, format_last_seen
+
+LOGGER = logging.getLogger("pocketdesk.ui.gui")
+
+
+@dataclass(frozen=True)
+class WindowInfo:
+    """Read-only server metadata shown in the desktop window."""
+
+    address: str = ""
+    cert_fp_short: str = ""
+    qr_url: str = ""
+    settings_rows: tuple[dict[str, str], ...] = ()
+
+
+def qr_data_uri(url: str) -> str:
+    """Render a pairing URL to a base64 PNG data URI in memory (never written)."""
+    if not url:
+        return ""
+    import qrcode
+
+    qr = qrcode.QRCode(border=2, box_size=8)
+    qr.add_data(url)
+    qr.make(fit=True)
+    image = qr.make_image(fill_color="#111827", back_color="#ffffff")
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
+    return f"data:image/png;base64,{encoded}"
+
+
+def _format_bytes(size: int) -> str:
+    value = float(max(0, size))
+    for unit in ("B", "KB", "MB", "GB"):
+        if value < 1024 or unit == "GB":
+            return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{value:.1f} GB"
+
+
+def build_settings_rows(settings: Any) -> tuple[dict[str, str], ...]:
+    """Return a read-only display list of existing server settings."""
+    return (
+        {"label": "Server name", "value": str(settings.server_name)},
+        {"label": "Bind address", "value": str(settings.bind_address)},
+        {"label": "Port", "value": str(settings.port)},
+        {"label": "Panic hotkey", "value": str(settings.panic_hotkey)},
+        {
+            "label": "Single controller",
+            "value": "On" if settings.single_controller else "Off",
+        },
+        {
+            "label": "Allow executable uploads",
+            "value": "On" if settings.allow_executables else "Off",
+        },
+        {
+            "label": "Show cursor in screen view",
+            "value": "On" if settings.screen_capture_cursor else "Off",
+        },
+        {
+            "label": "Max upload size",
+            "value": _format_bytes(int(settings.max_file_size_bytes)),
+        },
+        {
+            "label": "Upload idle timeout",
+            "value": f"{int(settings.file_transfer_idle_timeout_s)} s",
+        },
+        {"label": "Log level", "value": str(settings.log_level)},
+    )
+
+
+def _device_status_text(client: Any) -> str:
+    if client is None:
+        return "Not connected"
+    if getattr(client, "streaming", False):
+        return "Connected, sharing screen"
+    if getattr(client, "presenting", False):
+        return "Connected, presenting"
+    return "Connected"
+
+
+class WindowApi:
+    """Minimal Python bridge exposed to the local pywebview page."""
+
+    def __init__(
+        self,
+        snapshot: Callable[[], Any],
+        actions: Any,
+        hotkey: str = "",
+        info_provider: Callable[[], WindowInfo] | None = None,
+    ) -> None:
+        self._snapshot = snapshot
+        self._actions = actions
+        self._hotkey = hotkey
+        self._info_provider = info_provider
+
+    def get_state(self) -> dict[str, Any]:
+        try:
+            snap = self._snapshot()
+            state = tray_state(snap)
+        except Exception:
+            LOGGER.debug("gui state snapshot failed", exc_info=True)
+            fallback = ui_state(StatusKind.UNAVAILABLE)
+            return {
+                "status_kind": fallback.kind.value,
+                "status_label": fallback.label,
+                "paused": False,
+                "panic_hotkey": self._hotkey,
+                "allow_system_actions": False,
+                "pairing_code": "",
+                "qr_data_uri": "",
+                "address": "",
+                "cert_fp_short": "",
+                "connected": [],
+                "devices": [],
+            }
+
+        info = self._safe_info()
+        connected_by_digest = {c.digest: c for c in snap.connected}
+        paired_digests = {r.hash for r in snap.paired}
+        devices: list[dict[str, Any]] = []
+        for record in snap.paired:
+            client = connected_by_digest.get(record.hash)
+            devices.append(
+                {
+                    "digest": record.hash,
+                    "name": record.device,
+                    "connected": client is not None,
+                    "status_text": _device_status_text(client),
+                    "last_seen": format_last_seen(record.last_seen),
+                    "permissions": [
+                        {"name": p, "enabled": p in record.permissions}
+                        for p in DEVICE_PERMISSIONS
+                    ],
+                }
+            )
+        for client in snap.connected:
+            if client.digest in paired_digests:
+                continue
+            devices.append(
+                {
+                    "digest": client.digest,
+                    "name": client.device,
+                    "connected": True,
+                    "status_text": _device_status_text(client),
+                    "last_seen": "now",
+                    "permissions": [],
+                }
+            )
+
+        connected_list = [
+            {
+                "digest": client.digest,
+                "name": client.device,
+                "status_text": _device_status_text(client),
+            }
+            for client in sorted(
+                snap.connected,
+                key=lambda item: item.last_activity,
+                reverse=True,
+            )
+        ]
+
+        qr_uri = ""
+        if info.qr_url and not snap.paused:
+            try:
+                qr_uri = qr_data_uri(info.qr_url)
+            except Exception:
+                LOGGER.debug("qr rendering failed", exc_info=True)
+
+        return {
+            "status_kind": state.kind.value,
+            "status_label": state.label,
+            "paused": bool(snap.paused),
+            "panic_hotkey": self._hotkey,
+            "allow_system_actions": bool(snap.allow_system_actions),
+            "pairing_code": str(getattr(snap, "pairing_code", "") or ""),
+            "qr_data_uri": qr_uri,
+            "address": info.address,
+            "cert_fp_short": info.cert_fp_short,
+            "connected": connected_list,
+            "devices": devices,
+        }
+
+    def get_settings(self) -> list[dict[str, str]]:
+        return list(self._safe_info().settings_rows)
+
+    def new_pairing_code(self) -> bool:
+        self._actions.show_pair_code()
+        return True
+
+    def disconnect(self, digest: str) -> bool:
+        self._actions.disconnect(str(digest))
+        return True
+
+    def revoke(self, digest: str) -> bool:
+        self._actions.revoke(str(digest))
+        return True
+
+    def revoke_all(self) -> bool:
+        self._actions.revoke_all()
+        return True
+
+    def set_permission(self, digest: str, permission: str, enabled: bool) -> bool:
+        if permission not in DEVICE_PERMISSIONS:
+            return False
+        return bool(
+            self._actions.set_permission(str(digest), permission, bool(enabled))
+        )
+
+    def set_allow_system(self, enabled: bool) -> bool:
+        self._actions.set_allow_system(bool(enabled))
+        return True
+
+    def toggle_pause(self) -> bool:
+        if self._snapshot().paused:
+            self._actions.resume()
+        else:
+            self._actions.pause()
+        return True
+
+    def stop_all(self) -> bool:
+        self._actions.panic()
+        return True
+
+    def _safe_info(self) -> WindowInfo:
+        if self._info_provider is None:
+            return WindowInfo()
+        try:
+            return self._info_provider()
+        except Exception:
+            LOGGER.debug("gui info provider failed", exc_info=True)
+            return WindowInfo()

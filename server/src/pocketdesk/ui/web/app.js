@@ -178,7 +178,9 @@
     stopAllBtn.classList.toggle("hidden", !hasConnected);
 
     if (state.qr_data_uri) {
-      qrImg.src = state.qr_data_uri;
+      if (qrImg.getAttribute("src") !== state.qr_data_uri) {
+        qrImg.src = state.qr_data_uri;
+      }
       qrImg.classList.remove("hidden");
       qrEmpty.classList.add("hidden");
     } else {
