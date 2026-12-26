@@ -206,6 +206,7 @@ project has no bug-bounty program.
 | `docs/THREAT-MODEL.md` | LAN threats and mitigations |
 | `docs/FEATURES.md` | Feature specs and acceptance criteria |
 | `docs/ROADMAP.md` | v1 milestones and M8 checklist |
+| `docs/ROADMAP-v1.1.md` | v1.1+ upcoming features roadmap |
 | `docs/M8-PLAN.md` | Milestone 8 design input |
 | `docs/TESTING.md` | Test strategy, automated jobs and manual checklists |
 | `docs/QA-BUG-TRACKER.md` | Bug log and physical-device acceptance procedures |

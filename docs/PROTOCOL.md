@@ -100,7 +100,7 @@ Server → client:
 {"t": "hello_ok", "v": 1, "server": "MY-PC", "os": "windows", "caps": ["mouse", "keyboard", "screen", "media", "files", "system"]}
 ```
 - `os` ∈ `windows | macos | linux`.
-- `caps` reflects **what is actually usable right now**: omit `screen` when capture is unavailable and `system` unless `allow_system_actions` is enabled on the PC. `mouse`, `keyboard`, `media`, `files` are always present when the server is healthy.
+- `caps` reflects **what is actually usable right now**: omit `screen` when capture is unavailable, `clipboard` when no clipboard backend is available, and `system` unless `allow_system_actions` is enabled on the PC. `mouse`, `keyboard`, `media`, `files` are always present when the server is healthy.
 - The server may push `{"t":"caps","caps":[...]}` when the usable feature set changes while connected (for example after enabling system actions in the tray). Clients must update their UI from it. This message is additive to v1.
 - `device`: 1–64 characters after trimming. It is used for display and logging; the authoritative stored name is the one from `/pair`. A mismatch is not an auth failure.
 - Before a valid `hello`, the server sends **nothing** to the socket and processes no other message.
@@ -206,6 +206,20 @@ Backpressure and adaptation:
 - `{"t":"file_cancel","id":"u1"}` aborts a transfer; the server deletes the partial file, replies `error: cancelled`, and sends no completion notification. Same cleanup on disconnect.
 - Multiple concurrent transfers are allowed, up to `max_concurrent_transfers` (default 2), across the PC rather than separately per connection. `per_device_quota_bytes` limits each device's active and stored uploads, `total_quota_bytes` limits all uploads in `Received/`, and `free_disk_floor_bytes` reserves free space on the destination drive. Quota and disk-floor failures are rejected at `file_begin` with `too_large`. Existing files count toward quotas; quota changes do not delete files. PC → phone transfer and upload resume remain out of scope.
 - An active upload with no accepted chunk or granted credit request for `file_transfer_idle_timeout_s` (default 300 s, minimum 1 s) is abandoned. The server closes its file handle, deletes the `.part` file, and releases its quota reservation. Later messages for that transfer `id` get `bad_message` (`unknown transfer id`). The timeout is checked on incoming file messages and by a periodic sweep.
+
+### 4.6 Clipboard text (manual, v1.1 additive)
+```json
+{"t":"clipboard_set","s":"Hello, World! ñ 😀"}
+{"t":"clipboard_ok"}
+{"t":"clipboard_get"}
+{"t":"clipboard_data","s":"Hello, World! ñ 😀","truncated":false}
+```
+- **Manual only:** clients send `clipboard_set` or `clipboard_get` only on an explicit user button tap. Never sync automatically in the background.
+- `clipboard_set.s`: Unicode string, 0–16,384 characters and ≤ 49,152 UTF-8 bytes. `\r`, `\n`, and `\t` are allowed; lone surrogates and all other `Cc` control characters are rejected with `bad_message` (without echoing `s`).
+- `clipboard_ok`: confirms the PC clipboard was updated.
+- `clipboard_get`: requests the current PC clipboard text. Server returns `clipboard_data` with `s` sanitized (control chars other than `\r`, `\n`, `\t` stripped; lone surrogates replaced) and safely truncated to ≤ 16,384 characters and ≤ 49,152 UTF-8 bytes. `truncated` is `true` if the PC clipboard text exceeded either cap and `false` otherwise.
+- Requires the `clipboard` capability (`not_available` if no clipboard backend exists) and, on v2 sessions, the `clipboard.text` permission (`forbidden` otherwise).
+- Clipboard contents are **never** logged, recorded in the audit log, or echoed in error messages.
 
 ## 5. Error messages
 ```json

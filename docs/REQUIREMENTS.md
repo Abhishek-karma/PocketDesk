@@ -156,6 +156,81 @@ drop or real Windows input stays a **manual** check in
 - [ ] Tray indicator shows the connected device name while a session is live.
       *(manual, Windows tray)*
 
+## v1.1 additions (LAN-only)
+
+### R7. Android share target
+
+**Behaviour**
+- PocketDesk registers Android `ACTION_SEND` and `ACTION_SEND_MULTIPLE` intent
+  filters so sharing a file or photo from another app queues it in the Files
+  tab (both cold start and warm start).
+- Only `content://` stream URIs are copied into a private app cache folder
+  using a sanitized basename and streaming copy; files larger than the 2 GiB
+  upload limit are rejected.
+- Uploads use the existing `file_begin` → `0x02` → `file_end` flow with
+  credit-based backpressure and SHA-256 verification. Temporary cached copies
+  are removed after upload completes or the queued item is dismissed.
+
+**Acceptance criteria**
+- [ ] Sharing a photo or file via "Share → PocketDesk" opens the Files tab
+      with the item queued under its original display name. *(manual, Android)*
+- [ ] Uploading the shared item saves it in `Received/` with a matching
+      SHA-256 hash. *(manual, Android + Windows)*
+- [ ] Non-`content://` URIs, empty/missing streams and oversized files (> 2 GiB)
+      are rejected without crashing.
+- [ ] Shared-file payload parsing and queue/cleanup handling are covered by
+      automated Flutter unit/widget tests.
+
+### R8. Manual clipboard text
+
+**Behaviour**
+- Explicit button-tap actions on the phone Keyboard screen only:
+  **Send clipboard** (`clipboard_set`) and **Get clipboard** (`clipboard_get`
+  → `clipboard_data`). No automatic clipboard sync occurs on connect, focus
+  or background resume.
+- Unicode text (including emoji/surrogate pairs and `\r`, `\n`, `\t`) is
+  preserved both ways up to 16,384 characters and 49,152 UTF-8 bytes; lone
+  surrogates and other control characters are rejected with `bad_message`.
+  Oversized PC clipboard reads are safely truncated with `truncated: true`.
+- Access requires the `clipboard` server capability and, on v2 sessions, the
+  `clipboard.text` device permission. Existing v0.1.0 device records do not
+  receive `clipboard.text` automatically; enable it in the tray or re-pair.
+- Rate-limited in the `clipboard` bucket (10 msg/s).
+- Clipboard contents are **never** written to server logs, audit logs, error
+  messages or mobile logs.
+
+**Acceptance criteria**
+- [ ] `clipboard_set` and `clipboard_get` preserve ASCII, accented characters,
+      CJK and emoji (e.g. `Hello, World! ñ 😀 日本語`) both ways.
+      *(automated with fake backend; Windows real clipboard manual)*
+- [ ] No clipboard message is sent unless the user taps **Send clipboard** or
+      **Get clipboard**.
+- [ ] Lone surrogates, NUL/control characters and strings exceeding 16,384
+      characters or 49,152 UTF-8 bytes return `bad_message` without echoing text.
+- [ ] Without `clipboard.text` permission, `clipboard_set` and `clipboard_get`
+      return `forbidden`; exceeding the rate limit returns `rate_limited`.
+- [ ] Captured server logs and audit log contain zero occurrences of sentinel
+      clipboard text.
+
+### R9. Custom shortcuts
+
+**Behaviour**
+- Users can create, edit and delete custom hotkey buttons on the Keyboard
+  screen. Each shortcut has a trimmed label (1–32 printable characters) and
+  2–4 unique lowercase keys from the `PROTOCOL.md` §4.2 allowlist (at least
+  1 modifier and at most 1 non-modifier; `Ctrl+Alt+Del` rejected).
+- Shortcuts persist across app restarts in per-device settings and are
+  re-validated on load so tampered/invalid entries are dropped.
+- Tapping a custom shortcut sends the existing `hotkey` message and clears
+  sticky modifiers.
+
+**Acceptance criteria**
+- [ ] Custom shortcuts persist across restart and remain editable/deletable.
+      *(automated widget/unit tests; manual device restart check)*
+- [ ] Disallowed keys (e.g. `powershell`), missing modifiers, > 1 non-modifier,
+      duplicates and `Ctrl+Alt+Del` are rejected with a readable error.
+- [ ] Tapping a saved shortcut sends `{"t":"hotkey","keys":[...]}`.
+
 ## Security invariants (apply to all requirements)
 
 - **TLS only:** one self-signed TLS listener on port 8765; TLS 1.2 minimum,
@@ -170,15 +245,16 @@ drop or real Windows input stays a **manual** check in
 - **Auth gate:** the first WS message must authenticate within 5 s; no message
   within 15 s on an authenticated socket closes 4000; unauthenticated sockets
   receive nothing.
-- **Rate limits:** per-bucket limits on pairing, input, screen, files and
-  messages (`SECURITY.md` §7, §9); repeated abuse closes 4413.
-- **No secrets in logs:** tokens, pairing codes, private keys and typed text
-  are never logged.
+- **Rate limits:** per-bucket limits on pairing, input, clipboard, screen,
+  files and messages (`SECURITY.md` §7, §9); repeated abuse closes 4413.
+- **No secrets in logs:** tokens, pairing codes, private keys, clipboard
+  contents and typed text are never logged.
 - **No outbound calls:** no telemetry, STUN/TURN, update check or relay.
 
-## Not in v1
+## Not in v1 / v1.1
 
 Internet relay / rendezvous, unattended access (no-person-at-the-PC sessions),
-UAC / lock-screen / sign-in-screen control, clipboard sync, audio streaming,
-iOS client, browser client, gamepad emulation, PC-to-phone file transfer,
-multi-user accounts.
+UAC / lock-screen / sign-in-screen control, automatic background clipboard sync,
+audio streaming, iOS client, browser client, gamepad emulation, PC-to-phone file
+transfer, multi-user accounts.
+

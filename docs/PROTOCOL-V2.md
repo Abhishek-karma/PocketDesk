@@ -137,6 +137,7 @@ authentication, permission and controller checks).
 | `move`, `click`, `down`, `up`, `scroll`, `zoom`, `tap_abs`, `pointer_abs` | `ping`, `pong` |
 | `text`, `key`, `hotkey` | `screen_ack` (automatic flow control) |
 | `media`, `present`, `system` | `file_progress`, `file_credit`, `file_ok` (server replies) |
+| `clipboard_set`, `clipboard_get` | `clipboard_ok`, `clipboard_data` (server replies) |
 | `screen_start`, `screen_update`, `screen_stop` | `hello_ok`, `caps`, `permissions`, `screen_info` and screen frames (server pushes) |
 | `file_begin`, each accepted `0x02` chunk, `file_end`, `file_cancel` | Rejected messages (`error`), rate-limited or forbidden messages, unknown types |
 | `control_request` | Pairing messages sent before a session exists |
@@ -149,6 +150,7 @@ authentication, permission and controller checks).
 | `input.keyboard` | `text`, `key`, `hotkey` |
 | `input.media` | `media`, `present` |
 | `input.system` | `system` (and only when the server `system` cap is present) |
+| `clipboard.text` | `clipboard_set`, `clipboard_get` (and only when the server `clipboard` cap is present; not auto-granted to pre-v1.1 records) |
 | `screen.view` | `screen_start`, `screen_update`, `screen_ack`, screen frames |
 | `files.upload` | `file_begin`, `file_credit_request`, server `file_credit`, `file_end`, `file_cancel`, `0x02` chunks |
 

@@ -82,10 +82,30 @@ summarised in [`REQUIREMENTS.md`](REQUIREMENTS.md).
 - Stats overlay: fps, kbps, RTT, resolution, dropped frames; shows "idle" when frames are intentionally skipped.
 - **Accept:** static desktop server CPU < 5% of one core (M7 measured ~49% while streaming); no visible freeze when content changes; 30-minute session has stable memory; Wi-Fi drop/reconnect resumes within 10 s; wake lock is released on stop.
 
-## Out of scope for v1
+## F11. Android share target (v1.1)
+- Android registers `ACTION_SEND` and `ACTION_SEND_MULTIPLE` intent filters so sharing a photo or file via **Share → PocketDesk** opens the Files tab with the file(s) queued under their original display names (both cold start and warm start).
+- Only `content://` stream URIs are accepted and streamed into private app cache with sanitized basenames and a 2 GiB cap.
+- Upload uses the existing `file_begin` → `0x02` → `file_end` credit-mode flow with SHA-256 verification; cached copies are deleted after save or dismissal.
+- **Accept:** share a photo or file from Android, tap **Upload**, and confirm it lands in `Received/` with a matching SHA-256 hash.
+
+## F12. Manual clipboard text (v1.1)
+- Keyboard screen provides **Send clipboard** and **Get clipboard** buttons. No automatic sync happens in the background.
+- Unicode text (including emoji and `\r`/`\n`/`\t`) survives both ways up to 16,384 characters / 49,152 UTF-8 bytes. Oversized PC clipboard reads are truncated with `truncated: true`.
+- Disabled when disconnected or when the `clipboard` cap is absent; v2 sessions require the `clipboard.text` permission.
+- Contents are never logged or echoed in errors.
+- **Accept:** send and fetch `Hello, World! ñ 😀 日本語` between phone and PC; logs contain zero occurrences of clipboard text.
+
+## F13. Custom shortcuts (v1.1)
+- Users can add, edit and delete custom hotkey buttons on the Keyboard screen.
+- Labels: 1–32 printable characters. Keys: 2–4 unique lowercase keys from `PROTOCOL.md` §4.2 (≥ 1 modifier, ≤ 1 non-modifier; `Ctrl+Alt+Del` rejected).
+- Persisted per device across restarts and re-validated on load; tapping sends `{"t":"hotkey","keys":[...]}` and clears sticky modifiers.
+- **Accept:** add a shortcut, restart the app, verify it persists and fires; invalid keys are rejected.
+
+## Out of scope for v1 / v1.1
 Internet relay, unattended access, UAC/lock/sign-in screen control, browser
-client, gamepad emulation, audio streaming, remote file browser, clipboard
-sync, iOS, multi-user accounts, Wayland, voice input, PC→phone file transfer.
+client, gamepad emulation, audio streaming, remote file browser, automatic
+background clipboard sync, iOS, multi-user accounts, Wayland, voice input,
+PC→phone file transfer.
 
 ## UX principles
 - Landscape for screen view; portrait for touchpad/keyboard.

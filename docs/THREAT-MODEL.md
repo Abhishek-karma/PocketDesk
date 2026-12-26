@@ -79,6 +79,8 @@ relay, no unattended access, no browser client, no cloud account.
 | Executable / script upload | Blocked extensions `.exe .bat .cmd .ps1 .msi .scr .vbs .js .hta .lnk .jar .reg .com` unless `allow_executables = true`; files never auto-opened; not antivirus scanning. |
 | Corrupt or forged upload | SHA-256 verified at `file_end`; mismatch → `checksum_mismatch` and partial file deleted; size/concurrency/quota/disk-floor checks; abandoned uploads expired and deleted. |
 | Screen or input without consent | Every session is authenticated; v2 sessions check permissions; lock/UAC/sign-in screens are not controlled and Windows security is not weakened. |
+| Clipboard exfiltration or injection | Manual button-tap only (no background sync); requires `clipboard` cap and `clipboard.text` permission; rate-limited (10 msg/s); size-capped (16,384 chars / 49,152 UTF-8 B); lone surrogates/control chars rejected; contents never logged or echoed in errors. |
+| Malicious Android share intent | Only `content://` stream URIs are accepted (no `file://`); basename sanitized; size checked against 2 GiB cap; copied to private cache and deleted after upload/dismiss; existing server sanitizer/extension blocklist/SHA-256 checks still apply. |
 
 ### 4.5 Endpoint and local threats
 
