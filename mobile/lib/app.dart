@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'core/models.dart';
+import 'core/theme.dart';
 import 'features/connect/connect_screen.dart';
 import 'features/home/home_shell.dart';
 import 'state/connection.dart';
@@ -23,16 +24,8 @@ class PocketDeskApp extends ConsumerWidget {
       title: 'PocketDesk',
       debugShowCheckedModeBanner: false,
       themeMode: themeMode,
-      theme: ThemeData(
-        colorSchemeSeed: const Color(0xFF4DA3FF),
-        brightness: Brightness.light,
-        useMaterial3: true,
-      ),
-      darkTheme: ThemeData(
-        colorSchemeSeed: const Color(0xFF4DA3FF),
-        brightness: Brightness.dark,
-        useMaterial3: true,
-      ),
+      theme: PocketDeskTheme.light(),
+      darkTheme: PocketDeskTheme.dark(),
       home: const RootGate(),
     );
   }

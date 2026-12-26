@@ -1,0 +1,68 @@
+/* Single theme file for PocketDesk Windows desktop window (flat, light & dark). */
+
+:root {
+  --font-sans: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Consolas, monospace;
+
+  /* Spacing scale: 4, 8, 16, 24, 32 */
+  --s4: 4px;
+  --s8: 8px;
+  --s16: 16px;
+  --s24: 24px;
+  --s32: 32px;
+
+  /* Type scale: 28, 18, 16, 14 — nothing smaller */
+  --text-title: 28px;
+  --text-section: 18px;
+  --text-body: 16px;
+  --text-secondary: 14px;
+
+  /* Radii and minimum target sizes */
+  --radius: 8px;
+  --target: 48px;
+
+  /* Light mode defaults (follows Windows light/dark mode below) */
+  --bg: #f5f6f8;
+  --surface: #ffffff;
+  --surface-alt: #eceef2;
+  --border: #cfd4dc;
+  --text: #111827;
+  --muted: #4b5563;
+  --primary: #2563eb;
+  --on-primary: #ffffff;
+  --primary-soft: #dbeafe;
+  --primary-soft-text: #1e40af;
+  --ok-bg: #dcfce7;
+  --ok-fg: #166534;
+  --warn-bg: #fef3c7;
+  --warn-fg: #92400e;
+  --danger-bg: #b91c1c;
+  --danger-fg: #ffffff;
+  --danger-soft: #fee2e2;
+  --danger-soft-fg: #991b1b;
+  --focus-ring: #2563eb;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1216;
+    --surface: #161b22;
+    --surface-alt: #1f2630;
+    --border: #303846;
+    --text: #f3f4f6;
+    --muted: #9ca3af;
+    --primary: #8ab4f8;
+    --on-primary: #0b1220;
+    --primary-soft: #172554;
+    --primary-soft-text: #8ab4f8;
+    --ok-bg: #112a1c;
+    --ok-fg: #4ade80;
+    --warn-bg: #2e2208;
+    --warn-fg: #fbbf24;
+    --danger-bg: #f87171;
+    --danger-fg: #1a0707;
+    --danger-soft: #3b1214;
+    --danger-soft-fg: #fca5a5;
+    --focus-ring: #8ab4f8;
+  }
+}
