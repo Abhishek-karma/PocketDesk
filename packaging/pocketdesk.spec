@@ -3,24 +3,37 @@
 
 from pathlib import Path
 
+from PyInstaller.utils.hooks import collect_all
+
 project = Path(SPECPATH).parent
+ui_web = project / "server" / "src" / "pocketdesk" / "ui" / "web"
+
+webview_datas, webview_binaries, webview_hiddenimports = collect_all("webview")
+
+datas = [
+    (str(ui_web), "pocketdesk/ui/web"),
+    *webview_datas,
+]
 
 hiddenimports = [
-    # Platform backends selected at runtime by pynput/pystray/mss.
+    # Platform backends selected at runtime by pynput/pystray/mss/pywebview.
     "pynput.keyboard._win32",
     "pynput.mouse._win32",
     "pynput._util.win32",
     "pystray._win32",
     "mss.windows",
+    "webview.platforms.edgechromium",
+    "clr",
     # qrcode resolves the Pillow image factory dynamically.
     "qrcode.image.pil",
+    *webview_hiddenimports,
 ]
 
 a = Analysis(
     [str(project / "server" / "src" / "pocketdesk" / "__main__.py")],
     pathex=[str(project / "server" / "src")],
-    binaries=[],
-    datas=[],
+    binaries=webview_binaries,
+    datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},
