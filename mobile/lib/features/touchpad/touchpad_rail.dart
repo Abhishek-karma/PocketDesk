@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/client.dart';
 import '../../core/models.dart';
+import '../../core/theme.dart';
 
 /// Pure scroll-rail maths: fractional step accumulation and fling decay.
 class ScrollRailController {
@@ -175,6 +176,7 @@ class _ScrollRailState extends State<ScrollRail> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final colors = PocketDeskColors.of(context);
     return Semantics(
       label: 'Vertical scroll',
       hint: 'Drag up or down to scroll',
@@ -205,42 +207,38 @@ class _ScrollRailState extends State<ScrollRail> {
             setState(() => _thumbOffset = 0);
           },
           child: SizedBox(
-            width: 48,
+            width: PocketDeskTargets.standard,
             child: Stack(
               alignment: Alignment.center,
               children: [
                 Positioned(
-                  left: 19,
-                  top: 4,
-                  bottom: 4,
-                  width: 10,
+                  left: 20,
+                  top: PocketDeskSpacing.s4,
+                  bottom: PocketDeskSpacing.s4,
+                  width: PocketDeskSpacing.s8,
                   child: DecoratedBox(
                     decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.22),
-                      borderRadius: BorderRadius.circular(8),
+                      color: colors.railTrack,
+                      borderRadius: BorderRadius.circular(4),
                     ),
                   ),
                 ),
                 Transform.translate(
                   offset: Offset(0, _thumbOffset),
                   child: Container(
-                    width: 34,
-                    height: 72,
+                    width: 32,
+                    height: 64,
                     decoration: BoxDecoration(
-                      color: _flinging ? scheme.secondary : scheme.primary,
-                      borderRadius: BorderRadius.circular(18),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.35),
-                          blurRadius: 6,
-                          offset: const Offset(0, 2),
-                        ),
-                      ],
+                      color: _flinging
+                          ? scheme.primaryContainer
+                          : scheme.surface,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: scheme.primary, width: 2),
                     ),
                     child: Icon(
                       Icons.unfold_more,
                       size: 20,
-                      color: scheme.onPrimary,
+                      color: scheme.primary,
                     ),
                   ),
                 ),

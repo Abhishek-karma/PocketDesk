@@ -231,36 +231,32 @@ class _ClipboardBarState extends State<ClipboardBar> {
     final hint = !widget.available
         ? 'Clipboard is unavailable on this PC.'
         : 'Manual only — nothing syncs until you tap a button.';
-    return Card(
-      margin: EdgeInsets.zero,
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Divider(),
+        const SizedBox(height: 16),
+        Text('Clipboard text', style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
           children: [
-            Text('Clipboard text', style: Theme.of(context).textTheme.titleSmall),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                OutlinedButton.icon(
-                  onPressed: _enabled ? _sendClipboard : null,
-                  icon: const Icon(Icons.upload),
-                  label: const Text('Send clipboard'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: _enabled ? _getClipboard : null,
-                  icon: const Icon(Icons.download),
-                  label: const Text('Get clipboard'),
-                ),
-              ],
+            OutlinedButton.icon(
+              onPressed: _enabled ? _sendClipboard : null,
+              icon: const Icon(Icons.upload, size: 18),
+              label: const Text('Send clipboard'),
             ),
-            const SizedBox(height: 6),
-            Text(hint, style: Theme.of(context).textTheme.labelSmall),
+            OutlinedButton.icon(
+              onPressed: _enabled ? _getClipboard : null,
+              icon: const Icon(Icons.download, size: 18),
+              label: const Text('Get clipboard'),
+            ),
           ],
         ),
-      ),
+        const SizedBox(height: 8),
+        Text(hint, style: Theme.of(context).textTheme.bodySmall),
+      ],
     );
   }
 }

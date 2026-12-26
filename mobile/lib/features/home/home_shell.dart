@@ -1,8 +1,9 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../core/models.dart';
-import '../../state/connection.dart';
+import '../../core/theme.dart';
+import '../../state/connection.dart' as app_conn;
 import '../../state/settings.dart';
 import '../../state/share_inbox.dart';
 import '../files/files_screen.dart';
@@ -20,14 +21,74 @@ class HomeShell extends ConsumerStatefulWidget {
 }
 
 class _HomeShellState extends ConsumerState<HomeShell> {
-  static const int _filesTabIndex = 4;
+  static const int _filesTabIndex = 3;
 
   int _index = 0;
   bool _screenFullscreen = false;
 
+  void _openKeysSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (sheetContext) {
+        final maxHeight = MediaQuery.sizeOf(sheetContext).height * 0.85;
+        return ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxHeight),
+          child: Consumer(
+            builder: (context, ref, _) {
+              final state = ref.watch(app_conn.connectionProvider);
+              final settings = ref.watch(settingsProvider);
+              return KeyboardScreen(
+                client: state.client,
+                connected: state.status == LinkStatus.connected,
+                caps: state.caps,
+                customShortcuts: settings.customShortcuts,
+                onCustomShortcutsChanged: (next) => ref
+                    .read(settingsProvider.notifier)
+                    .replace(settings.copyWith(customShortcuts: next)),
+              );
+            },
+          ),
+        );
+      },
+    );
+  }
+
+  String _pcTitle(app_conn.ConnectionState state) {
+    if (state.serverName.trim().isNotEmpty) return state.serverName.trim();
+    final saved = state.credentials?.serverName.trim() ?? '';
+    if (saved.isNotEmpty) return saved;
+    return state.credentials?.host ?? 'PocketDesk';
+  }
+
+  (String, Color) _statusInfo(
+    app_conn.ConnectionState state,
+    PocketDeskColors colors,
+  ) {
+    final rtt = state.rttMs;
+    return switch (state.status) {
+      LinkStatus.connected when rtt != null && rtt > 300 => (
+        'Slow connection · $rtt ms',
+        colors.statusWarnFg,
+      ),
+      LinkStatus.connected when rtt != null => (
+        'Connected · $rtt ms',
+        colors.statusOkFg,
+      ),
+      LinkStatus.connected => ('Connected', colors.statusOkFg),
+      LinkStatus.reconnecting => ('Reconnecting…', colors.statusWarnFg),
+      LinkStatus.connecting => ('Connecting…', colors.statusWarnFg),
+      LinkStatus.pairing => ('Pairing…', colors.statusWarnFg),
+      LinkStatus.error => ('Not connected', colors.statusDangerFg),
+      LinkStatus.unpaired => ('Not paired', colors.statusDangerFg),
+      LinkStatus.booting => ('Starting…', colors.statusWarnFg),
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
-    final state = ref.watch(connectionProvider);
+    final state = ref.watch(app_conn.connectionProvider);
     final settings = ref.watch(settingsProvider);
     final sharedFiles = ref.watch(shareInboxProvider);
     if (sharedFiles.isNotEmpty && _index != _filesTabIndex) {
@@ -38,16 +99,15 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     }
     final client = state.client;
     final connected = state.status == LinkStatus.connected;
+    final colors = PocketDeskColors.of(context);
+    final (statusText, statusColor) = _statusInfo(state, colors);
+
     final pages = <Widget>[
-      TouchpadScreen(client: client, settings: settings, connected: connected),
-      KeyboardScreen(
+      TouchpadScreen(
         client: client,
+        settings: settings,
         connected: connected,
-        caps: state.caps,
-        customShortcuts: settings.customShortcuts,
-        onCustomShortcutsChanged: (next) => ref
-            .read(settingsProvider.notifier)
-            .replace(settings.copyWith(customShortcuts: next)),
+        onOpenKeys: _openKeysSheet,
       ),
       ScreenScreen(
         client: client,
@@ -78,63 +138,65 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       ),
     ];
 
-    final statusText = switch (state.status) {
-      LinkStatus.connecting => 'Connecting…',
-      LinkStatus.connected => 'Connected',
-      LinkStatus.reconnecting => 'Reconnecting…',
-      LinkStatus.pairing => 'Pairing…',
-      LinkStatus.error => state.error ?? 'Connection error',
-      LinkStatus.unpaired => 'Not paired',
-      LinkStatus.booting => 'Starting…',
-    };
-
-    final scheme = Theme.of(context).colorScheme;
-    final statusColor = switch (state.status) {
-      LinkStatus.connected => scheme.primary,
-      LinkStatus.error || LinkStatus.unpaired => scheme.error,
-      _ => scheme.outline,
-    };
+    final bannerMessage =
+        state.error ??
+        switch (state.status) {
+          LinkStatus.reconnecting =>
+            'Connection lost. Check Wi-Fi or retry.',
+          LinkStatus.connecting || LinkStatus.booting =>
+            'Connecting to your PC…',
+          _ => 'Not connected to your PC. Retry to reconnect.',
+        };
 
     return Scaffold(
       appBar: _screenFullscreen
           ? null
           : AppBar(
-              toolbarHeight: 48,
-              titleSpacing: 16,
-              title: Row(
+              toolbarHeight: 64,
+              titleSpacing: PocketDeskSpacing.s16,
+              title: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Tooltip(
-                    message: statusText,
-                    child: Container(
-                      width: 10,
-                      height: 10,
-                      decoration: BoxDecoration(
-                        color: statusColor,
-                        shape: BoxShape.circle,
-                      ),
+                  Text(
+                    _pcTitle(state),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 2),
+                  Semantics(
+                    label: statusText,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 8,
+                          height: 8,
+                          decoration: BoxDecoration(
+                            color: statusColor,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: PocketDeskSpacing.s8),
+                        Flexible(
+                          child: Text(
+                            statusText,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w500,
+                              color: statusColor,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  Text('Home', style: Theme.of(context).textTheme.titleMedium),
-                  if (state.rttMs != null) ...[
-                    const SizedBox(width: 8),
-                    Chip(
-                      visualDensity: VisualDensity.compact,
-                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      label: Text('${state.rttMs} ms'),
-                    ),
-                  ],
                 ],
               ),
               actions: [
-                IconButton(
-                  tooltip: 'Reconnect',
-                  onPressed: state.status == LinkStatus.connected
-                      ? null
-                      : () => ref.read(connectionProvider.notifier).retry(),
-                  icon: const Icon(Icons.refresh),
-                ),
                 IconButton(
                   tooltip: 'Settings',
                   onPressed: () => Navigator.of(context).push(
@@ -147,26 +209,57 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                   ),
                   icon: const Icon(Icons.settings_outlined),
                 ),
+                const SizedBox(width: PocketDeskSpacing.s4),
               ],
             ),
       body: Column(
         children: [
           if (!_screenFullscreen &&
               (state.status != LinkStatus.connected || state.error != null))
-            MaterialBanner(
-              content: Text(
-                state.error ??
-                    (state.status == LinkStatus.reconnecting
-                        ? 'Connection lost — retrying'
-                        : 'Connecting to the PC…'),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(
+                horizontal: PocketDeskSpacing.s16,
+                vertical: PocketDeskSpacing.s8,
               ),
-              actions: [
-                TextButton(
-                  onPressed: () =>
-                      ref.read(connectionProvider.notifier).retry(),
-                  child: const Text('Retry'),
-                ),
-              ],
+              decoration: BoxDecoration(
+                color: state.status == LinkStatus.error || state.error != null
+                    ? colors.statusDangerBg
+                    : colors.statusWarnBg,
+                border: Border(bottom: BorderSide(color: colors.border)),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    state.status == LinkStatus.error || state.error != null
+                        ? Icons.error_outline
+                        : Icons.wifi_off,
+                    size: 20,
+                    color: state.status == LinkStatus.error || state.error != null
+                        ? colors.statusDangerFg
+                        : colors.statusWarnFg,
+                  ),
+                  const SizedBox(width: PocketDeskSpacing.s8),
+                  Expanded(
+                    child: Text(
+                      bannerMessage,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                        color: state.status == LinkStatus.error ||
+                                state.error != null
+                            ? colors.statusDangerFg
+                            : colors.statusWarnFg,
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () =>
+                        ref.read(app_conn.connectionProvider.notifier).retry(),
+                    child: const Text('Retry'),
+                  ),
+                ],
+              ),
             ),
           Expanded(
             child: IndexedStack(index: _index, children: pages),
@@ -175,32 +268,37 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       ),
       bottomNavigationBar: _screenFullscreen
           ? null
-          : NavigationBar(
-              selectedIndex: _index,
-              onDestinationSelected: (index) =>
-                  setState(() => _index = index),
-              destinations: const [
-                NavigationDestination(
-                  icon: Icon(Icons.touch_app),
-                  label: 'Touchpad',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.keyboard),
-                  label: 'Keyboard',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.monitor),
-                  label: 'Screen',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.play_circle_outline),
-                  label: 'Media',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.upload_file),
-                  label: 'Files',
-                ),
-              ],
+          : DecoratedBox(
+              decoration: BoxDecoration(
+                border: Border(top: BorderSide(color: colors.border)),
+              ),
+              child: NavigationBar(
+                selectedIndex: _index,
+                onDestinationSelected: (index) =>
+                    setState(() => _index = index),
+                destinations: const [
+                  NavigationDestination(
+                    icon: Icon(Icons.touch_app_outlined),
+                    selectedIcon: Icon(Icons.touch_app),
+                    label: 'Control',
+                  ),
+                  NavigationDestination(
+                    icon: Icon(Icons.monitor_outlined),
+                    selectedIcon: Icon(Icons.monitor),
+                    label: 'Screen',
+                  ),
+                  NavigationDestination(
+                    icon: Icon(Icons.play_circle_outline),
+                    selectedIcon: Icon(Icons.play_circle),
+                    label: 'Media',
+                  ),
+                  NavigationDestination(
+                    icon: Icon(Icons.upload_file_outlined),
+                    selectedIcon: Icon(Icons.upload_file),
+                    label: 'Files',
+                  ),
+                ],
+              ),
             ),
     );
   }

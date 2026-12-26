@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/client.dart';
 import '../../core/models.dart';
+import '../../core/theme.dart';
 import 'touchpad_rail.dart';
 
 class TouchpadScreen extends StatelessWidget {
@@ -14,17 +15,32 @@ class TouchpadScreen extends StatelessWidget {
     required this.client,
     required this.settings,
     this.connected = true,
+    this.onOpenKeys,
   });
 
   final DeskClient? client;
   final AppSettings settings;
   final bool connected;
+  final VoidCallback? onOpenKeys;
 
   @override
   Widget build(BuildContext context) {
+    final colors = PocketDeskColors.of(context);
+    final enabled = connected && client != null;
+    void click(String button) {
+      if (!enabled) return;
+      client?.send({'t': 'click', 'b': button, 'n': 1});
+      _buzz(settings);
+    }
+
     return SafeArea(
       child: Padding(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.fromLTRB(
+          PocketDeskSpacing.s8,
+          PocketDeskSpacing.s8,
+          PocketDeskSpacing.s8,
+          PocketDeskSpacing.s16,
+        ),
         child: Column(
           children: [
             Expanded(
@@ -38,42 +54,110 @@ class TouchpadScreen extends StatelessWidget {
                     ),
                   ),
                   if (settings.scrollRailVisible) ...[
-                    const SizedBox(width: 4),
+                    const SizedBox(width: PocketDeskSpacing.s8),
                     SizedBox(
-                      width: 48,
-                      child: ScrollRail(
-                        client: client,
-                        settings: settings,
-                      ),
+                      width: PocketDeskTargets.standard,
+                      child: ScrollRail(client: client, settings: settings),
                     ),
                   ],
                 ],
               ),
             ),
-            const SizedBox(height: 8),
-            SegmentedButton<String>(
-              showSelectedIcon: false,
-              segments: const [
-                ButtonSegment(
-                  value: 'left',
-                  label: Text('Left', maxLines: 1, softWrap: false),
+            const SizedBox(height: PocketDeskSpacing.s8),
+            Row(
+              children: [
+                Expanded(
+                  flex: 10,
+                  child: Semantics(
+                    button: true,
+                    label: 'Left click',
+                    child: OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(0, PocketDeskTargets.remote),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: PocketDeskSpacing.s8,
+                        ),
+                      ),
+                      onPressed: enabled ? () => click('left') : null,
+                      child: const Text(
+                        'Left',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ),
                 ),
-                ButtonSegment(
-                  value: 'middle',
-                  label: Text('Middle', maxLines: 1, softWrap: false),
+                const SizedBox(width: PocketDeskSpacing.s8),
+                Expanded(
+                  flex: 8,
+                  child: Semantics(
+                    button: true,
+                    label: 'Middle click',
+                    child: OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                        backgroundColor: colors.surfaceAlt,
+                        minimumSize: const Size(0, PocketDeskTargets.remote),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: PocketDeskSpacing.s8,
+                        ),
+                      ),
+                      onPressed: enabled ? () => click('middle') : null,
+                      child: const Text(
+                        'Mid',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ),
                 ),
-                ButtonSegment(
-                  value: 'right',
-                  label: Text('Right', maxLines: 1, softWrap: false),
+                const SizedBox(width: PocketDeskSpacing.s8),
+                Expanded(
+                  flex: 10,
+                  child: Semantics(
+                    button: true,
+                    label: 'Right click',
+                    child: OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(0, PocketDeskTargets.remote),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: PocketDeskSpacing.s8,
+                        ),
+                      ),
+                      onPressed: enabled ? () => click('right') : null,
+                      child: const Text(
+                        'Right',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ),
                 ),
+                if (onOpenKeys != null) ...[
+                  const SizedBox(width: PocketDeskSpacing.s8),
+                  Expanded(
+                    flex: 11,
+                    child: Semantics(
+                      button: true,
+                      label: 'Open keyboard and shortcuts',
+                      child: FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size(0, PocketDeskTargets.remote),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: PocketDeskSpacing.s8,
+                          ),
+                        ),
+                        onPressed: onOpenKeys,
+                        icon: const Icon(Icons.keyboard_outlined, size: 18),
+                        label: const Text(
+                          'Keys',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ],
-              selected: const <String>{},
-              emptySelectionAllowed: true,
-              onSelectionChanged: (selection) {
-                final button = selection.single;
-                client?.send({'t': 'click', 'b': button, 'n': 1});
-                _buzz(settings);
-              },
             ),
           ],
         ),
@@ -291,29 +375,34 @@ class _TouchpadSurfaceState extends State<_TouchpadSurface> {
 
   @override
   Widget build(BuildContext context) {
-    return Listener(
-      behavior: HitTestBehavior.opaque,
-      onPointerDown: _onDown,
-      onPointerMove: _onMove,
-      onPointerUp: _onUp,
-      onPointerCancel: (_) => _cancel(),
-      child: Container(
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(20),
-          gradient: const LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [Color(0xFF263242), Color(0xFF141A22)],
+    final colors = PocketDeskColors.of(context);
+    final label = widget.connected
+        ? 'Touchpad'
+        : 'Not connected — touchpad paused';
+    return Semantics(
+      label: widget.connected
+          ? 'Touchpad surface. Drag to move pointer, tap to click, two-finger tap to right click.'
+          : 'Touchpad paused while disconnected',
+      child: Listener(
+        behavior: HitTestBehavior.opaque,
+        onPointerDown: _onDown,
+        onPointerMove: _onMove,
+        onPointerUp: _onUp,
+        onPointerCancel: (_) => _cancel(),
+        child: Container(
+          decoration: BoxDecoration(
+            color: colors.touchpadSurface,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: colors.border),
           ),
-          border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
-        ),
-        child: Center(
-          child: Icon(
-            Icons.touch_app,
-            size: 48,
-            color: Theme.of(context).colorScheme.onSurfaceVariant.withValues(
-                  alpha: 0.25,
-                ),
+          alignment: Alignment.bottomLeft,
+          padding: const EdgeInsets.all(PocketDeskSpacing.s16),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 14,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
           ),
         ),
       ),

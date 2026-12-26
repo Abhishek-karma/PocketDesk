@@ -151,7 +151,7 @@ void main() {
       {'t': 'hotkey', 'keys': ['ctrl', 's']},
     ]);
 
-    await tester.tap(find.text('Shortcut'));
+    await tester.tap(find.text('Add shortcut'));
     await tester.pumpAndSettle();
     await tester.enterText(
       find.widgetWithText(TextField, 'Button label'),

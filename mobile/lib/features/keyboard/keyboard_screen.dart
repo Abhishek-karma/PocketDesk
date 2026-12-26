@@ -246,18 +246,18 @@ class _KeyboardScreenState extends State<KeyboardScreen> {
         canManageShortcuts && widget.customShortcuts.length < maxCustomShortcuts;
     return SafeArea(
       child: ListView(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.all(16),
         children: [
+          Text('Keyboard', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 8),
           TextField(
             controller: _controller,
             enabled: enabled,
             decoration: const InputDecoration(
               labelText: 'Type on the PC',
-              border: OutlineInputBorder(),
-              prefixIcon: Icon(Icons.keyboard),
+              prefixIcon: Icon(Icons.keyboard_outlined),
             ),
             maxLines: 1,
-            keyboardAppearance: Brightness.dark,
             textInputAction: TextInputAction.send,
             onSubmitted: (_) {
               if (enabled) {
@@ -265,7 +265,9 @@ class _KeyboardScreenState extends State<KeyboardScreen> {
               }
             },
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 16),
+          Text('Shortcuts', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 8),
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -300,19 +302,19 @@ class _KeyboardScreenState extends State<KeyboardScreen> {
                     onDeleted: canManageShortcuts
                         ? () => _addOrEditShortcut(existing: custom)
                         : null,
-                    deleteIcon: const Icon(Icons.edit, size: 16),
+                    deleteIcon: const Icon(Icons.edit_outlined, size: 18),
                     deleteButtonTooltipMessage: 'Edit shortcut',
                   ),
                 ),
               if (canManageShortcuts)
                 ActionChip(
                   avatar: const Icon(Icons.add, size: 18),
-                  label: const Text('Shortcut'),
+                  label: const Text('Add shortcut'),
                   onPressed: canAddShortcut ? () => _addOrEditShortcut() : null,
                 ),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 16),
           ClipboardBar(
             client: widget.client,
             connected: widget.connected,
@@ -320,24 +322,29 @@ class _KeyboardScreenState extends State<KeyboardScreen> {
             readClipboard: widget.readClipboard,
             writeClipboard: widget.writeClipboard,
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 16),
+          const Divider(),
+          const SizedBox(height: 16),
+          Text('Keys', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 8),
           Wrap(
-            spacing: 6,
-            runSpacing: 6,
+            spacing: 8,
+            runSpacing: 8,
             children: [
               for (final item in _visibleKeys) _buildKey(item),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 8),
           ExpansionTile(
+            tilePadding: EdgeInsets.zero,
             title: const Text('More keys'),
             initiallyExpanded: false,
             children: [
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
+                padding: const EdgeInsets.only(bottom: 8),
                 child: Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
+                  spacing: 8,
+                  runSpacing: 8,
                   children: [
                     for (final item in _expandableKeys) _buildKey(item),
                   ],
@@ -345,11 +352,10 @@ class _KeyboardScreenState extends State<KeyboardScreen> {
               ),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 8),
           Text(
-            'Text uses the phone keyboard. Backspace, Enter and shortcuts are '
-            'sent as key events.',
-            style: Theme.of(context).textTheme.labelSmall,
+            'Backspace, Enter and shortcuts are sent as key events.',
+            style: Theme.of(context).textTheme.bodySmall,
           ),
         ],
       ),
