@@ -171,3 +171,21 @@ def test_webview2_check_and_gui_off_windows(monkeypatch: pytest.MonkeyPatch) -> 
     assert gui.start() is False
     assert gui.run_blocking() is False
     assert qr_data_uri("") == ""
+
+
+def test_run_blocking_returns_false_if_stopped_first(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+    fake_webview = SimpleNamespace(
+        create_window=lambda *a, **kw: calls.append("create_window"),
+        start=lambda *a, **kw: calls.append("start"),
+    )
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr("pocketdesk.ui.gui.has_webview2_runtime", lambda: True)
+    monkeypatch.setitem(sys.modules, "webview", fake_webview)
+
+    gui = Gui(lambda: _snapshot(), _actions([]))
+    gui.stop()
+    assert gui.run_blocking() is False
+    assert calls == []

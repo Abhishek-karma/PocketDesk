@@ -177,7 +177,9 @@ class Gui:
             LOGGER.error("missing desktop UI asset: %s", index_path)
             return False
 
-        self._quitting = False
+        if self._quitting:
+            return False
+
         window = webview.create_window(
             WINDOW_TITLE,
             url=index_path.resolve().as_uri(),
@@ -200,6 +202,9 @@ class Gui:
             return False
 
         window.events.closing += _on_closing
+        if self._quitting:
+            self._window = None
+            return False
         webview.start(gui="edgechromium", private_mode=True, debug=False)
         self._window = None
         return True

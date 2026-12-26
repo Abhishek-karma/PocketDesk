@@ -192,6 +192,7 @@ def _run_with_windows_gui(settings: Settings) -> None:
             asyncio.run(run(settings, gui=gui, stop_gui_on_exit=True))
         except BaseException as exc:  # noqa: BLE001
             error_box.append(exc)
+        finally:
             gui.stop()
 
     server_thread = threading.Thread(

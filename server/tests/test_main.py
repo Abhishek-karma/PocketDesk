@@ -26,6 +26,10 @@ def test_main_logs_startup(
         lambda level, log_file=None: None,
     )
     monkeypatch.setattr("pocketdesk.__main__._already_running", lambda: False)
+    monkeypatch.setattr("pocketdesk.__main__.has_webview2_runtime", lambda: False)
+    monkeypatch.setattr(
+        "pocketdesk.__main__.show_webview2_missing_dialog", lambda: None
+    )
     monkeypatch.setattr("pocketdesk.__main__.run", _noop)
     with caplog.at_level(logging.INFO, logger="pocketdesk"):
         main()
@@ -66,6 +70,10 @@ def test_startup_error_is_visible(monkeypatch: pytest.MonkeyPatch) -> None:
         raise OSError("port already in use")
 
     monkeypatch.setattr("pocketdesk.__main__._already_running", lambda: False)
+    monkeypatch.setattr("pocketdesk.__main__.has_webview2_runtime", lambda: False)
+    monkeypatch.setattr(
+        "pocketdesk.__main__.show_webview2_missing_dialog", lambda: None
+    )
     monkeypatch.setattr("pocketdesk.__main__.run", fail)
     monkeypatch.setattr("pocketdesk.__main__._show_startup_error", errors.append)
     with pytest.raises(SystemExit):
