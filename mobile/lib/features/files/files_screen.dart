@@ -5,6 +5,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/client.dart';
+import '../../core/share_target.dart';
 import '../../core/uploader.dart';
 
 class FilesScreen extends StatefulWidget {
@@ -12,19 +13,32 @@ class FilesScreen extends StatefulWidget {
     super.key,
     required this.client,
     required this.available,
+    this.sharedFiles = const [],
+    this.onSharedFilesConsumed,
+    this.onCleanupSharedFile,
   });
 
   final DeskClient? client;
   final bool available;
+  final List<SharedFileItem> sharedFiles;
+  final ValueChanged<List<String>>? onSharedFilesConsumed;
+  final Future<void> Function(String path)? onCleanupSharedFile;
 
   @override
   State<FilesScreen> createState() => _FilesScreenState();
 }
 
 class _UploadTask {
-  _UploadTask(this.file);
+  _UploadTask(
+    this.file, {
+    required this.displayName,
+    this.total,
+    this.isSharedTemp = false,
+  });
 
   final File file;
+  final String displayName;
+  final bool isSharedTemp;
   int received = 0;
   int? total;
   String status = 'Ready';
@@ -42,6 +56,7 @@ class _FilesScreenState extends State<FilesScreen> {
   void initState() {
     super.initState();
     _attach(widget.client);
+    _ingestSharedFiles();
   }
 
   @override
@@ -50,6 +65,9 @@ class _FilesScreenState extends State<FilesScreen> {
     if (oldWidget.client != widget.client) {
       unawaited(_uploader?.dispose());
       _attach(widget.client);
+    }
+    if (widget.sharedFiles.isNotEmpty) {
+      _ingestSharedFiles();
     }
   }
 
@@ -63,6 +81,32 @@ class _FilesScreenState extends State<FilesScreen> {
     _uploader = client == null ? null : FileUploader(client);
   }
 
+  void _ingestSharedFiles() {
+    final incoming = widget.sharedFiles;
+    if (incoming.isEmpty) return;
+    final known = _tasks.map((task) => task.file.path).toSet();
+    final consumedPaths = <String>[];
+    for (final item in incoming) {
+      consumedPaths.add(item.path);
+      if (known.contains(item.path)) continue;
+      _tasks.add(
+        _UploadTask(
+          File(item.path),
+          displayName: item.name,
+          total: item.size,
+          isSharedTemp: true,
+        ),
+      );
+      known.add(item.path);
+    }
+    final callback = widget.onSharedFilesConsumed;
+    if (callback != null && consumedPaths.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) callback(consumedPaths);
+      });
+    }
+  }
+
   Future<void> _pick() async {
     final result = await FilePicker.pickFiles();
     if (!mounted) return;
@@ -70,21 +114,31 @@ class _FilesScreenState extends State<FilesScreen> {
       for (final picked in result) {
         final path = picked.path;
         if (path == null) continue;
-        _tasks.add(_UploadTask(File(path)));
+        final name = path.replaceAll('\\', '/').split('/').last;
+        _tasks.add(_UploadTask(File(path), displayName: name));
       }
     });
+  }
+
+  void _removeTask(_UploadTask task) {
+    if (_uploading) return;
+    setState(() => _tasks.remove(task));
+    if (task.isSharedTemp) {
+      unawaited(widget.onCleanupSharedFile?.call(task.file.path));
+    }
   }
 
   Future<void> _uploadAll() async {
     final uploader = _uploader;
     if (uploader == null || _uploading) return;
     setState(() => _uploading = true);
-    for (final task in _tasks) {
+    for (final task in List<_UploadTask>.from(_tasks)) {
       if (task.status == 'Saved') continue;
       setState(() => task.status = 'Uploading…');
       try {
         await uploader.upload(
           task.file,
+          name: task.displayName,
           onProgress: (received, total) {
             if (!mounted) return;
             setState(() {
@@ -94,6 +148,9 @@ class _FilesScreenState extends State<FilesScreen> {
           },
         );
         if (mounted) setState(() => task.status = 'Saved');
+        if (task.isSharedTemp) {
+          unawaited(widget.onCleanupSharedFile?.call(task.file.path));
+        }
       } on FileUploadException catch (error) {
         if (mounted) setState(() => task.status = error.message);
       } on Exception catch (error) {
@@ -170,7 +227,7 @@ class _FilesScreenState extends State<FilesScreen> {
                                 children: [
                                   Expanded(
                                     child: Text(
-                                      task.file.path.replaceAll('\\', '/').split('/').last,
+                                      task.displayName,
                                       overflow: TextOverflow.ellipsis,
                                     ),
                                   ),
@@ -179,6 +236,13 @@ class _FilesScreenState extends State<FilesScreen> {
                                     style:
                                         Theme.of(context).textTheme.labelSmall,
                                   ),
+                                  if (!_uploading)
+                                    IconButton(
+                                      visualDensity: VisualDensity.compact,
+                                      tooltip: 'Remove',
+                                      onPressed: () => _removeTask(task),
+                                      icon: const Icon(Icons.close, size: 18),
+                                    ),
                                 ],
                               ),
                               const SizedBox(height: 8),

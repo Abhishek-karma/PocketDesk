@@ -44,12 +44,15 @@ class DeskClient {
       StreamController<Uint8List>.broadcast();
   final StreamController<Map<String, dynamic>> _fileEvents =
       StreamController<Map<String, dynamic>>.broadcast();
+  final StreamController<Map<String, dynamic>> _clipboardEvents =
+      StreamController<Map<String, dynamic>>.broadcast();
   final StreamController<Map<String, dynamic>> _serverErrors =
       StreamController<Map<String, dynamic>>.broadcast();
 
   Stream<ScreenInfo> get screenInfos => _screenInfos.stream;
   Stream<Uint8List> get screenFrames => _screenFrames.stream;
   Stream<Map<String, dynamic>> get fileEvents => _fileEvents.stream;
+  Stream<Map<String, dynamic>> get clipboardEvents => _clipboardEvents.stream;
   Stream<Map<String, dynamic>> get serverErrors => _serverErrors.stream;
 
   WebSocket? _socket;
@@ -229,6 +232,8 @@ class DeskClient {
         type == 'file_ok' ||
         type == 'file_credit') {
       _fileEvents.add(message);
+    } else if (type == 'clipboard_ok' || type == 'clipboard_data') {
+      _clipboardEvents.add(message);
     } else if (type == 'error') {
       final code = message['code'] is String ? message['code'] as String : '';
       if (message['id'] is String) {
@@ -302,6 +307,7 @@ class DeskClient {
     await _screenInfos.close();
     await _screenFrames.close();
     await _fileEvents.close();
+    await _clipboardEvents.close();
     await _serverErrors.close();
   }
 }

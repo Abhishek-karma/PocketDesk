@@ -6,6 +6,7 @@ import 'features/connect/connect_screen.dart';
 import 'features/home/home_shell.dart';
 import 'state/connection.dart';
 import 'state/settings.dart';
+import 'state/share_inbox.dart';
 
 class PocketDeskApp extends ConsumerWidget {
   const PocketDeskApp({super.key});
@@ -42,6 +43,7 @@ class RootGate extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(shareInboxProvider);
     final state = ref.watch(connectionProvider);
     if (state.status == LinkStatus.booting) {
       return const Scaffold(

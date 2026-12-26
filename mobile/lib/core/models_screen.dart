@@ -88,6 +88,7 @@ class AppSettings {
     this.screenScale = 0.5,
     this.screenPrecisionLoupe = false,
     this.screenShowStats = false,
+    this.customShortcuts = const [],
   });
 
   final double sensitivity;
@@ -104,6 +105,7 @@ class AppSettings {
   final double screenScale;
   final bool screenPrecisionLoupe;
   final bool screenShowStats;
+  final List<CustomShortcut> customShortcuts;
 
   AppSettings copyWith({
     double? sensitivity,
@@ -120,6 +122,7 @@ class AppSettings {
     double? screenScale,
     bool? screenPrecisionLoupe,
     bool? screenShowStats,
+    List<CustomShortcut>? customShortcuts,
   }) => AppSettings(
     sensitivity: sensitivity ?? this.sensitivity,
     scrollSpeed: scrollSpeed ?? this.scrollSpeed,
@@ -135,6 +138,7 @@ class AppSettings {
     screenScale: screenScale ?? this.screenScale,
     screenPrecisionLoupe: screenPrecisionLoupe ?? this.screenPrecisionLoupe,
     screenShowStats: screenShowStats ?? this.screenShowStats,
+    customShortcuts: customShortcuts ?? this.customShortcuts,
   );
 
   AppSettings applyPreset(String preset) {
@@ -163,6 +167,7 @@ class AppSettings {
     'screenScale': screenScale,
     'screenPrecisionLoupe': screenPrecisionLoupe,
     'screenShowStats': screenShowStats,
+    'customShortcuts': [for (final item in customShortcuts) item.toJson()],
   };
 
   static const _screenPresetNames = {'smooth', 'balanced', 'sharp', 'custom'};
@@ -221,6 +226,7 @@ class AppSettings {
             0.5,
         screenPrecisionLoupe: map['screenPrecisionLoupe'] as bool? ?? false,
         screenShowStats: map['screenShowStats'] as bool? ?? false,
+        customShortcuts: parseCustomShortcuts(map['customShortcuts']),
       );
     } on FormatException {
       return const AppSettings();

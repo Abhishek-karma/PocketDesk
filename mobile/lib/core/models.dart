@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'custom_shortcuts.dart';
+
 part 'models_screen.dart';
 
 enum LinkStatus {

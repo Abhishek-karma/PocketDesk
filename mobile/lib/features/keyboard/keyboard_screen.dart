@@ -3,16 +3,29 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/client.dart';
+import '../../core/custom_shortcuts.dart';
+import 'clipboard_bar.dart';
+import 'custom_shortcut_dialog.dart';
 
 class KeyboardScreen extends StatefulWidget {
   const KeyboardScreen({
     super.key,
     required this.client,
     this.connected = true,
+    this.caps = const [],
+    this.customShortcuts = const [],
+    this.onCustomShortcutsChanged,
+    this.readClipboard,
+    this.writeClipboard,
   });
 
   final DeskClient? client;
   final bool connected;
+  final List<String> caps;
+  final List<CustomShortcut> customShortcuts;
+  final ValueChanged<List<CustomShortcut>>? onCustomShortcutsChanged;
+  final ClipboardReader? readClipboard;
+  final ClipboardWriter? writeClipboard;
 
   @override
   State<KeyboardScreen> createState() => _KeyboardScreenState();
@@ -187,6 +200,25 @@ class _KeyboardScreenState extends State<KeyboardScreen> {
     _enqueue({'t': 'hotkey', 'keys': keys});
   }
 
+  Future<void> _addOrEditShortcut({CustomShortcut? existing}) async {
+    final callback = widget.onCustomShortcutsChanged;
+    if (callback == null) return;
+    final result = await showCustomShortcutDialog(context, existing: existing);
+    if (result == null || !mounted) return;
+    final next = List<CustomShortcut>.from(widget.customShortcuts);
+    if (result.deleted && existing != null) {
+      next.removeWhere((item) => item.id == existing.id);
+    } else if (result.shortcut != null) {
+      final index = next.indexWhere((item) => item.id == result.shortcut!.id);
+      if (index >= 0) {
+        next[index] = result.shortcut!;
+      } else if (next.length < maxCustomShortcuts) {
+        next.add(result.shortcut!);
+      }
+    }
+    callback(List<CustomShortcut>.unmodifiable(next));
+  }
+
   Widget _buildKey((String, String) item) {
     final label = item.$1;
     final key = item.$2;
@@ -209,6 +241,9 @@ class _KeyboardScreenState extends State<KeyboardScreen> {
   @override
   Widget build(BuildContext context) {
     final enabled = _canSend;
+    final canManageShortcuts = widget.onCustomShortcutsChanged != null;
+    final canAddShortcut =
+        canManageShortcuts && widget.customShortcuts.length < maxCustomShortcuts;
     return SafeArea(
       child: ListView(
         padding: const EdgeInsets.all(12),
@@ -251,7 +286,39 @@ class _KeyboardScreenState extends State<KeyboardScreen> {
                         }
                       : null,
                 ),
+              for (final custom in widget.customShortcuts)
+                Tooltip(
+                  message: formatShortcutKeys(custom.keys),
+                  child: InputChip(
+                    label: Text(custom.label),
+                    onPressed: enabled
+                        ? () {
+                            setState(_sticky.clear);
+                            _sendHotkey(custom.keys);
+                          }
+                        : null,
+                    onDeleted: canManageShortcuts
+                        ? () => _addOrEditShortcut(existing: custom)
+                        : null,
+                    deleteIcon: const Icon(Icons.edit, size: 16),
+                    deleteButtonTooltipMessage: 'Edit shortcut',
+                  ),
+                ),
+              if (canManageShortcuts)
+                ActionChip(
+                  avatar: const Icon(Icons.add, size: 18),
+                  label: const Text('Shortcut'),
+                  onPressed: canAddShortcut ? () => _addOrEditShortcut() : null,
+                ),
             ],
+          ),
+          const SizedBox(height: 12),
+          ClipboardBar(
+            client: widget.client,
+            connected: widget.connected,
+            available: widget.caps.contains('clipboard'),
+            readClipboard: widget.readClipboard,
+            writeClipboard: widget.writeClipboard,
           ),
           const SizedBox(height: 12),
           Wrap(

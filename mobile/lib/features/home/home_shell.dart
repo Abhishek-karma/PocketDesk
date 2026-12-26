@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/models.dart';
 import '../../state/connection.dart';
 import '../../state/settings.dart';
+import '../../state/share_inbox.dart';
 import '../files/files_screen.dart';
 import '../keyboard/keyboard_screen.dart';
 import '../media/media_screen.dart';
@@ -19,6 +20,8 @@ class HomeShell extends ConsumerStatefulWidget {
 }
 
 class _HomeShellState extends ConsumerState<HomeShell> {
+  static const int _filesTabIndex = 4;
+
   int _index = 0;
   bool _screenFullscreen = false;
 
@@ -26,11 +29,26 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   Widget build(BuildContext context) {
     final state = ref.watch(connectionProvider);
     final settings = ref.watch(settingsProvider);
+    final sharedFiles = ref.watch(shareInboxProvider);
+    if (sharedFiles.isNotEmpty && _index != _filesTabIndex) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _index == _filesTabIndex) return;
+        setState(() => _index = _filesTabIndex);
+      });
+    }
     final client = state.client;
     final connected = state.status == LinkStatus.connected;
     final pages = <Widget>[
       TouchpadScreen(client: client, settings: settings, connected: connected),
-      KeyboardScreen(client: client, connected: connected),
+      KeyboardScreen(
+        client: client,
+        connected: connected,
+        caps: state.caps,
+        customShortcuts: settings.customShortcuts,
+        onCustomShortcutsChanged: (next) => ref
+            .read(settingsProvider.notifier)
+            .replace(settings.copyWith(customShortcuts: next)),
+      ),
       ScreenScreen(
         client: client,
         available: state.caps.contains('screen'),
@@ -52,6 +70,11 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       FilesScreen(
         client: client,
         available: state.caps.contains('files'),
+        sharedFiles: sharedFiles,
+        onSharedFilesConsumed: (paths) =>
+            ref.read(shareInboxProvider.notifier).removeByPaths(paths),
+        onCleanupSharedFile: (path) =>
+            ref.read(shareInboxProvider.notifier).cleanupFile(path),
       ),
     ];
 
