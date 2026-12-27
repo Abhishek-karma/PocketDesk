@@ -97,16 +97,21 @@ void main() {
     // Never auto-syncs on mount.
     expect(client.sent, isEmpty);
 
-    await tester.tap(find.text('Send clipboard'));
+    await tester.tap(find.text('Paste on PC'));
     await tester.pump();
     expect(client.sent, [
       {'t': 'clipboard_set', 's': 'Phone ñ 😀 日本語'},
     ]);
+    // Ctrl+V MUST NOT be sent before clipboard_ok arrives.
     client.clipController.add({'t': 'clipboard_ok'});
     await tester.pump();
-    expect(find.textContaining('Sent 13 chars'), findsOneWidget);
+    expect(client.sent, [
+      {'t': 'clipboard_set', 's': 'Phone ñ 😀 日本語'},
+      {'t': 'hotkey', 'keys': ['ctrl', 'v']},
+    ]);
+    expect(find.textContaining('Pasted 13 chars'), findsOneWidget);
 
-    await tester.tap(find.text('Get clipboard'));
+    await tester.tap(find.text('Copy from PC'));
     await tester.pump();
     expect(client.sent.last, {'t': 'clipboard_get'});
     client.clipController.add({
