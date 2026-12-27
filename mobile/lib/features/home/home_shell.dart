@@ -1,6 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/clipboard_sync.dart';
+import '../../core/client.dart';
+import '../../core/friendly_errors.dart';
 import '../../core/models.dart';
 import '../../core/theme.dart';
 import '../../state/connection.dart' as app_conn;
@@ -11,6 +16,7 @@ import '../keyboard/keyboard_screen.dart';
 import '../media/media_screen.dart';
 import '../screen/screen_screen.dart';
 import '../settings/settings_screen.dart';
+import '../touchpad/gesture_guide_sheet.dart';
 import '../touchpad/touchpad_screen.dart';
 
 class HomeShell extends ConsumerStatefulWidget {
@@ -20,11 +26,120 @@ class HomeShell extends ConsumerStatefulWidget {
   ConsumerState<HomeShell> createState() => _HomeShellState();
 }
 
-class _HomeShellState extends ConsumerState<HomeShell> {
+class _HomeShellState extends ConsumerState<HomeShell>
+    with WidgetsBindingObserver {
   static const int _filesTabIndex = 3;
 
   int _index = 0;
   bool _screenFullscreen = false;
+  bool _foreground = true;
+  bool _guidePrompted = false;
+  DeskClient? _watchedClient;
+  StreamSubscription<Map<String, dynamic>>? _clipChangeSub;
+  final ClipboardSyncController _clipboardSync = ClipboardSyncController();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    unawaited(_clipChangeSub?.cancel());
+    _clipboardSync.clear(send: _watchedClient?.send);
+    super.dispose();
+  }
+
+  bool _clipboardAllowed(app_conn.ConnectionState state) {
+    if (!state.caps.contains('clipboard')) return false;
+    final isV2 = state.credentials?.isKeyPaired ?? false;
+    if (isV2) return state.permissions.contains('clipboard.text');
+    return state.permissions.isEmpty ||
+        state.permissions.contains('clipboard.text');
+  }
+
+  void _syncClipboardBindings(
+    app_conn.ConnectionState state,
+    AppSettings settings,
+  ) {
+    final client = state.client;
+    if (!identical(client, _watchedClient)) {
+      unawaited(_clipChangeSub?.cancel());
+      _watchedClient = client;
+      _clipboardSync.clear();
+      _clipChangeSub = client?.clipboardChanges.listen((event) {
+        final text = event['s'];
+        if (text is! String) return;
+        final currentState = ref.read(app_conn.connectionProvider);
+        final currentSettings = ref.read(settingsProvider);
+        unawaited(
+          _clipboardSync.handleRemoteChanged(
+            text,
+            foreground: _foreground,
+            enabled: currentSettings.clipboardAutoSync,
+            allowed: _clipboardAllowed(currentState),
+          ),
+        );
+      });
+    }
+    if (client == null) return;
+    _clipboardSync.updateWatch(
+      foreground: _foreground,
+      enabled: settings.clipboardAutoSync,
+      connected: state.status == LinkStatus.connected,
+      allowed: _clipboardAllowed(state),
+      send: client.send,
+    );
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState lifecycle) {
+    final nextForeground = lifecycle == AppLifecycleState.resumed;
+    if (nextForeground == _foreground) return;
+    _foreground = nextForeground;
+    final state = ref.read(app_conn.connectionProvider);
+    final settings = ref.read(settingsProvider);
+    final client = state.client;
+    if (client == null) return;
+    final allowed = _clipboardAllowed(state);
+    final connected = state.status == LinkStatus.connected;
+    _clipboardSync.updateWatch(
+      foreground: _foreground,
+      enabled: settings.clipboardAutoSync,
+      connected: connected,
+      allowed: allowed,
+      send: client.send,
+    );
+    if (_foreground) {
+      unawaited(
+        _clipboardSync.checkPhoneOnResume(
+          foreground: true,
+          enabled: settings.clipboardAutoSync,
+          connected: connected,
+          allowed: allowed,
+          send: client.send,
+        ),
+      );
+    }
+  }
+
+  void _maybeShowGestureGuide(AppSettings settings) {
+    if (_guidePrompted || settings.gestureGuideCompleted) return;
+    _guidePrompted = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      await showGestureGuideSheet(context);
+      if (!mounted) return;
+      final current = ref.read(settingsProvider);
+      if (!current.gestureGuideCompleted) {
+        ref
+            .read(settingsProvider.notifier)
+            .replace(current.copyWith(gestureGuideCompleted: true));
+      }
+    });
+  }
 
   void _openKeysSheet() {
     showModalBottomSheet<void>(
@@ -43,6 +158,12 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                 client: state.client,
                 connected: state.status == LinkStatus.connected,
                 caps: state.caps,
+                clipboardAllowed: _clipboardAllowed(state),
+                autoSync: settings.clipboardAutoSync,
+                onAutoSyncChanged: (value) => ref
+                    .read(settingsProvider.notifier)
+                    .replace(settings.copyWith(clipboardAutoSync: value)),
+                onClipboardSynced: _clipboardSync.noteSyncedText,
                 customShortcuts: settings.customShortcuts,
                 onCustomShortcutsChanged: (next) => ref
                     .read(settingsProvider.notifier)
@@ -91,6 +212,9 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     final state = ref.watch(app_conn.connectionProvider);
     final settings = ref.watch(settingsProvider);
     final sharedFiles = ref.watch(shareInboxProvider);
+    _syncClipboardBindings(state, settings);
+    _maybeShowGestureGuide(settings);
+
     if (sharedFiles.isNotEmpty && _index != _filesTabIndex) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || _index == _filesTabIndex) return;
@@ -138,15 +262,22 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       ),
     ];
 
-    final bannerMessage =
-        state.error ??
-        switch (state.status) {
-          LinkStatus.reconnecting =>
-            'Connection lost. Check Wi-Fi or retry.',
-          LinkStatus.connecting || LinkStatus.booting =>
-            'Connecting to your PC…',
-          _ => 'Not connected to your PC. Retry to reconnect.',
-        };
+    final bannerInfo = state.error != null
+        ? FriendlyError(state.error!, actionLabel: state.errorAction ?? 'Retry')
+        : switch (state.status) {
+            LinkStatus.reconnecting => const FriendlyError(
+              "Connection lost. Check that both devices are on the same Wi-Fi, then retry.",
+              actionLabel: 'Retry',
+            ),
+            LinkStatus.connecting || LinkStatus.booting => const FriendlyError(
+              'Connecting to your PC…',
+            ),
+            _ => const FriendlyError(
+              'Not connected to your PC. Make sure PocketDesk is running on your PC, then retry.',
+              actionLabel: 'Retry',
+            ),
+          };
+    final isDanger = state.status == LinkStatus.error || state.error != null;
 
     return Scaffold(
       appBar: _screenFullscreen
@@ -214,8 +345,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
             ),
       body: Column(
         children: [
-          if (!_screenFullscreen &&
-              (state.status != LinkStatus.connected || state.error != null))
+          if (!_screenFullscreen && (!connected || state.error != null))
             Container(
               width: double.infinity,
               padding: const EdgeInsets.symmetric(
@@ -223,41 +353,46 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                 vertical: PocketDeskSpacing.s8,
               ),
               decoration: BoxDecoration(
-                color: state.status == LinkStatus.error || state.error != null
-                    ? colors.statusDangerBg
-                    : colors.statusWarnBg,
+                color: isDanger ? colors.statusDangerBg : colors.statusWarnBg,
                 border: Border(bottom: BorderSide(color: colors.border)),
               ),
               child: Row(
                 children: [
                   Icon(
-                    state.status == LinkStatus.error || state.error != null
-                        ? Icons.error_outline
-                        : Icons.wifi_off,
+                    isDanger ? Icons.error_outline : Icons.wifi_off,
                     size: 20,
-                    color: state.status == LinkStatus.error || state.error != null
+                    color: isDanger
                         ? colors.statusDangerFg
                         : colors.statusWarnFg,
                   ),
                   const SizedBox(width: PocketDeskSpacing.s8),
                   Expanded(
                     child: Text(
-                      bannerMessage,
+                      bannerInfo.message,
                       style: TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w500,
-                        color: state.status == LinkStatus.error ||
-                                state.error != null
+                        color: isDanger
                             ? colors.statusDangerFg
                             : colors.statusWarnFg,
                       ),
                     ),
                   ),
-                  TextButton(
-                    onPressed: () =>
-                        ref.read(app_conn.connectionProvider.notifier).retry(),
-                    child: const Text('Retry'),
-                  ),
+                  if (bannerInfo.actionLabel != null)
+                    TextButton(
+                      onPressed: () {
+                        final notifier =
+                            ref.read(app_conn.connectionProvider.notifier);
+                        if (bannerInfo.actionLabel == 'Pair again') {
+                          unawaited(notifier.forget());
+                        } else if (bannerInfo.actionLabel == 'OK') {
+                          notifier.clearError();
+                        } else {
+                          unawaited(notifier.retry());
+                        }
+                      },
+                      child: Text(bannerInfo.actionLabel!),
+                    ),
                 ],
               ),
             ),

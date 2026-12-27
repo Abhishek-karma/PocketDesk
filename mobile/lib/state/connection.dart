@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/client.dart';
+import '../core/friendly_errors.dart';
 import '../core/models.dart';
 import '../core/pairing.dart';
 import 'providers.dart';
@@ -17,6 +18,7 @@ class ConnectionState {
     this.caps = const [],
     this.rttMs,
     this.error,
+    this.errorAction,
     this.serverName = '',
     this.permissions = const [],
   });
@@ -27,6 +29,7 @@ class ConnectionState {
   final List<String> caps;
   final int? rttMs;
   final String? error;
+  final String? errorAction;
   final String serverName;
   final List<String> permissions;
 
@@ -39,6 +42,7 @@ class ConnectionState {
     List<String>? caps,
     Object? rttMs = _unset,
     Object? error = _unset,
+    Object? errorAction = _unset,
     String? serverName,
     List<String>? permissions,
   }) => ConnectionState(
@@ -50,6 +54,9 @@ class ConnectionState {
     caps: caps ?? this.caps,
     rttMs: identical(rttMs, _unset) ? this.rttMs : rttMs as int?,
     error: identical(error, _unset) ? this.error : error as String?,
+    errorAction: identical(errorAction, _unset)
+        ? this.errorAction
+        : errorAction as String?,
     serverName: serverName ?? this.serverName,
     permissions: permissions ?? this.permissions,
   );
@@ -85,9 +92,11 @@ class ConnectionController extends Notifier<ConnectionState> {
       }
     } on Exception catch (error) {
       if (!_disposed) {
+        final friendly = friendlyErrorFor(error.toString());
         state = ConnectionState(
           status: LinkStatus.unpaired,
-          error: error.toString(),
+          error: friendly.message,
+          errorAction: friendly.actionLabel,
         );
       }
     }
@@ -100,7 +109,11 @@ class ConnectionController extends Notifier<ConnectionState> {
     bool fromQr = false,
   }) async {
     if (_disposed) return;
-    state = state.copyWith(status: LinkStatus.pairing, error: null);
+    state = state.copyWith(
+      status: LinkStatus.pairing,
+      error: null,
+      errorAction: null,
+    );
     try {
       final publicKey = await ref.read(deviceKeyProvider).publicKeyBase64();
       final result = await PairingService.pairWithFallback(
@@ -125,15 +138,19 @@ class ConnectionController extends Notifier<ConnectionState> {
       await _connect(credentials);
     } on PairingException catch (error) {
       if (_disposed) return;
+      final friendly = friendlyErrorFor(error.message, code: error.code);
       state = ConnectionState(
         status: LinkStatus.unpaired,
-        error: error.message,
+        error: friendly.message,
+        errorAction: friendly.actionLabel,
       );
     } on Exception catch (error) {
       if (_disposed) return;
+      final friendly = friendlyErrorFor(error.toString());
       state = ConnectionState(
         status: LinkStatus.unpaired,
-        error: error.toString(),
+        error: friendly.message,
+        errorAction: friendly.actionLabel,
       );
     }
   }
@@ -160,6 +177,7 @@ class ConnectionController extends Notifier<ConnectionState> {
           caps: caps,
           serverName: server,
           error: null,
+          errorAction: null,
         );
         unawaited(ref.read(secureStoreProvider).saveCredentials(updated));
       },
@@ -177,18 +195,25 @@ class ConnectionController extends Notifier<ConnectionState> {
       },
       onError: (message) {
         if (_disposed || !identical(_client, client)) return;
-        final readable = message == 'permission denied'
-            ? 'Permission denied by the PC'
-            : message;
-        state = state.copyWith(error: readable);
+        final friendly = friendlyErrorFor(message);
+        state = state.copyWith(
+          error: friendly.message,
+          errorAction: friendly.actionLabel,
+        );
       },
       onAuthFailed: (message) {
         if (_disposed || !identical(_client, client)) return;
-        unawaited(_dropCredentials(message));
+        final friendly = friendlyErrorFor(message, code: 'auth_failed');
+        unawaited(_dropCredentials(friendly.message, friendly.actionLabel));
       },
       onFatal: (message) {
         if (_disposed || !identical(_client, client)) return;
-        state = state.copyWith(status: LinkStatus.error, error: message);
+        final friendly = friendlyErrorFor(message, code: 'unsupported');
+        state = state.copyWith(
+          status: LinkStatus.error,
+          error: friendly.message,
+          errorAction: friendly.actionLabel,
+        );
       },
     );
     _client = client;
@@ -205,13 +230,22 @@ class ConnectionController extends Notifier<ConnectionState> {
     await client.connect();
   }
 
-  Future<void> _dropCredentials(String message) async {
+  Future<void> _dropCredentials(String message, [String? action]) async {
     final client = _client;
     _client = null;
     if (client != null) await client.dispose();
     await ref.read(secureStoreProvider).clearCredentials();
     if (_disposed) return;
-    state = ConnectionState(status: LinkStatus.unpaired, error: message);
+    state = ConnectionState(
+      status: LinkStatus.unpaired,
+      error: message,
+      errorAction: action,
+    );
+  }
+
+  void clearError() {
+    if (_disposed) return;
+    state = state.copyWith(error: null, errorAction: null);
   }
 
   Future<void> forget() async {
