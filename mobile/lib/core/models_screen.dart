@@ -89,6 +89,8 @@ class AppSettings {
     this.screenPrecisionLoupe = false,
     this.screenShowStats = false,
     this.customShortcuts = const [],
+    this.gestureGuideCompleted = false,
+    this.clipboardAutoSync = false,
   });
 
   final double sensitivity;
@@ -106,6 +108,8 @@ class AppSettings {
   final bool screenPrecisionLoupe;
   final bool screenShowStats;
   final List<CustomShortcut> customShortcuts;
+  final bool gestureGuideCompleted;
+  final bool clipboardAutoSync;
 
   AppSettings copyWith({
     double? sensitivity,
@@ -123,6 +127,8 @@ class AppSettings {
     bool? screenPrecisionLoupe,
     bool? screenShowStats,
     List<CustomShortcut>? customShortcuts,
+    bool? gestureGuideCompleted,
+    bool? clipboardAutoSync,
   }) => AppSettings(
     sensitivity: sensitivity ?? this.sensitivity,
     scrollSpeed: scrollSpeed ?? this.scrollSpeed,
@@ -139,6 +145,8 @@ class AppSettings {
     screenPrecisionLoupe: screenPrecisionLoupe ?? this.screenPrecisionLoupe,
     screenShowStats: screenShowStats ?? this.screenShowStats,
     customShortcuts: customShortcuts ?? this.customShortcuts,
+    gestureGuideCompleted: gestureGuideCompleted ?? this.gestureGuideCompleted,
+    clipboardAutoSync: clipboardAutoSync ?? this.clipboardAutoSync,
   );
 
   AppSettings applyPreset(String preset) {
@@ -168,6 +176,8 @@ class AppSettings {
     'screenPrecisionLoupe': screenPrecisionLoupe,
     'screenShowStats': screenShowStats,
     'customShortcuts': [for (final item in customShortcuts) item.toJson()],
+    'gestureGuideCompleted': gestureGuideCompleted,
+    'clipboardAutoSync': clipboardAutoSync,
   };
 
   static const _screenPresetNames = {'smooth', 'balanced', 'sharp', 'custom'};
@@ -227,6 +237,8 @@ class AppSettings {
         screenPrecisionLoupe: map['screenPrecisionLoupe'] as bool? ?? false,
         screenShowStats: map['screenShowStats'] as bool? ?? false,
         customShortcuts: parseCustomShortcuts(map['customShortcuts']),
+        gestureGuideCompleted: map['gestureGuideCompleted'] as bool? ?? false,
+        clipboardAutoSync: map['clipboardAutoSync'] as bool? ?? false,
       );
     } on FormatException {
       return const AppSettings();

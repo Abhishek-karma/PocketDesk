@@ -1,5 +1,8 @@
 package com.pocketdesk.pocketdesk
 
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -14,12 +17,15 @@ import java.util.UUID
 class MainActivity : FlutterActivity() {
     companion object {
         private const val SHARE_CHANNEL = "com.pocketdesk.pocketdesk/share"
+        private const val CLIPBOARD_CHANNEL = "com.pocketdesk.pocketdesk/clipboard"
+        private const val EXTRA_IS_SENSITIVE_LEGACY = "android.content.extra.IS_SENSITIVE"
         private const val MAX_SHARED_FILE_BYTES = 2L * 1024L * 1024L * 1024L
         private const val COPY_BUFFER_BYTES = 64 * 1024
         private const val SHARED_CACHE_DIR = "shared"
     }
 
     private var shareChannel: MethodChannel? = null
+    private var clipboardChannel: MethodChannel? = null
     private val pendingFiles = mutableListOf<Map<String, Any>>()
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -43,7 +49,50 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+        val clipChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            CLIPBOARD_CHANNEL,
+        )
+        clipboardChannel = clipChannel
+        clipChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "readText" -> result.success(readClipboardSafely())
+                else -> result.notImplemented()
+            }
+        }
         handleShareIntent(intent, notify = false)
+    }
+
+    private fun readClipboardSafely(): Map<String, Any?> {
+        return try {
+            val manager = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                ?: return mapOf("sensitive" to false, "text" to null)
+            val description = manager.primaryClipDescription
+                ?: return mapOf("sensitive" to false, "text" to null)
+            val extras = description.extras
+            val sensitive = extras != null && (
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    extras.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE, false)) ||
+                    extras.getBoolean(EXTRA_IS_SENSITIVE_LEGACY, false)
+                )
+            // Skip without reading primaryClip when marked sensitive.
+            if (sensitive) {
+                return mapOf("sensitive" to true, "text" to null)
+            }
+            val clip = manager.primaryClip
+            if (clip == null || clip.itemCount == 0) {
+                return mapOf("sensitive" to false, "text" to null)
+            }
+            val isText = description.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) ||
+                description.hasMimeType(ClipDescription.MIMETYPE_TEXT_HTML)
+            if (!isText) {
+                return mapOf("sensitive" to false, "text" to null)
+            }
+            val text = clip.getItemAt(0).coerceToText(this)?.toString()
+            mapOf("sensitive" to false, "text" to text)
+        } catch (_: Exception) {
+            mapOf("sensitive" to false, "text" to null)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
