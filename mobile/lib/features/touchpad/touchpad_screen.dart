@@ -1,15 +1,16 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../core/client.dart';
 import '../../core/models.dart';
 import '../../core/theme.dart';
+import 'touchpad_controls.dart';
 import 'touchpad_rail.dart';
 
-class TouchpadScreen extends StatelessWidget {
+class TouchpadScreen extends StatefulWidget {
   const TouchpadScreen({
     super.key,
     required this.client,
@@ -24,14 +25,27 @@ class TouchpadScreen extends StatelessWidget {
   final VoidCallback? onOpenKeys;
 
   @override
+  State<TouchpadScreen> createState() => _TouchpadScreenState();
+}
+
+class _TouchpadScreenState extends State<TouchpadScreen> {
+  bool _scrollMode = false;
+
+  void _click(String button) {
+    if (!widget.connected || widget.client == null) return;
+    widget.client?.send({'t': 'click', 'b': button, 'n': 1});
+    _buzz(widget.settings);
+  }
+
+  void _sendHotkey(List<String> keys) {
+    if (!widget.connected || widget.client == null) return;
+    widget.client?.send({'t': 'hotkey', 'keys': keys});
+    _buzz(widget.settings);
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final colors = PocketDeskColors.of(context);
-    final enabled = connected && client != null;
-    void click(String button) {
-      if (!enabled) return;
-      client?.send({'t': 'click', 'b': button, 'n': 1});
-      _buzz(settings);
-    }
+    final enabled = widget.connected && widget.client != null;
 
     return SafeArea(
       child: Padding(
@@ -48,116 +62,40 @@ class TouchpadScreen extends StatelessWidget {
                 children: [
                   Expanded(
                     child: _TouchpadSurface(
-                      client: client,
-                      settings: settings,
-                      connected: connected,
+                      client: widget.client,
+                      settings: widget.settings,
+                      connected: widget.connected,
+                      scrollMode: _scrollMode,
                     ),
                   ),
-                  if (settings.scrollRailVisible) ...[
+                  if (widget.settings.scrollRailVisible) ...[
                     const SizedBox(width: PocketDeskSpacing.s8),
                     SizedBox(
                       width: PocketDeskTargets.standard,
-                      child: ScrollRail(client: client, settings: settings),
+                      child: ScrollRail(
+                        client: widget.client,
+                        settings: widget.settings,
+                      ),
                     ),
                   ],
                 ],
               ),
             ),
             const SizedBox(height: PocketDeskSpacing.s8),
-            Row(
-              children: [
-                Expanded(
-                  flex: 10,
-                  child: Semantics(
-                    button: true,
-                    label: 'Left click',
-                    child: OutlinedButton(
-                      style: OutlinedButton.styleFrom(
-                        minimumSize: const Size(0, PocketDeskTargets.remote),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: PocketDeskSpacing.s8,
-                        ),
-                      ),
-                      onPressed: enabled ? () => click('left') : null,
-                      child: const Text(
-                        'Left',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: PocketDeskSpacing.s8),
-                Expanded(
-                  flex: 8,
-                  child: Semantics(
-                    button: true,
-                    label: 'Middle click',
-                    child: OutlinedButton(
-                      style: OutlinedButton.styleFrom(
-                        backgroundColor: colors.surfaceAlt,
-                        minimumSize: const Size(0, PocketDeskTargets.remote),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: PocketDeskSpacing.s8,
-                        ),
-                      ),
-                      onPressed: enabled ? () => click('middle') : null,
-                      child: const Text(
-                        'Mid',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: PocketDeskSpacing.s8),
-                Expanded(
-                  flex: 10,
-                  child: Semantics(
-                    button: true,
-                    label: 'Right click',
-                    child: OutlinedButton(
-                      style: OutlinedButton.styleFrom(
-                        minimumSize: const Size(0, PocketDeskTargets.remote),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: PocketDeskSpacing.s8,
-                        ),
-                      ),
-                      onPressed: enabled ? () => click('right') : null,
-                      child: const Text(
-                        'Right',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ),
-                ),
-                if (onOpenKeys != null) ...[
-                  const SizedBox(width: PocketDeskSpacing.s8),
-                  Expanded(
-                    flex: 11,
-                    child: Semantics(
-                      button: true,
-                      label: 'Open keyboard and shortcuts',
-                      child: FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                          minimumSize: const Size(0, PocketDeskTargets.remote),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: PocketDeskSpacing.s8,
-                          ),
-                        ),
-                        onPressed: onOpenKeys,
-                        icon: const Icon(Icons.keyboard_outlined, size: 18),
-                        label: const Text(
-                          'Keys',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ],
+            ControlQuickActionsRow(enabled: enabled, onHotkey: _sendHotkey),
+            const SizedBox(height: PocketDeskSpacing.s8),
+            IntrinsicHeight(
+              child: ControlPrimaryRow(
+                enabled: enabled,
+                scrollMode: _scrollMode,
+                onLeftClick: () => _click('left'),
+                onRightClick: () => _click('right'),
+                onOpenKeyboard: widget.onOpenKeys,
+                onToggleScroll: () {
+                  setState(() => _scrollMode = !_scrollMode);
+                  _buzz(widget.settings);
+                },
+              ),
             ),
           ],
         ),
@@ -171,11 +109,13 @@ class _TouchpadSurface extends StatefulWidget {
     required this.client,
     required this.settings,
     this.connected = true,
+    this.scrollMode = false,
   });
 
   final DeskClient? client;
   final AppSettings settings;
   final bool connected;
+  final bool scrollMode;
 
   @override
   State<_TouchpadSurface> createState() => _TouchpadSurfaceState();
@@ -206,17 +146,15 @@ class _TouchpadSurfaceState extends State<_TouchpadSurface> {
   @override
   void didUpdateWidget(covariant _TouchpadSurface oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.connected != widget.connected) {
-      if (!widget.connected && _down) {
+    if (oldWidget.connected != widget.connected && !widget.connected) {
+      if (_down) {
         widget.client?.send({'t': 'up', 'b': 'left'});
         _down = false;
       }
-      if (!widget.connected) {
-        _holdTimer?.cancel();
-        _pointers.clear();
-        _mode = 0;
-        _moved = false;
-      }
+      _holdTimer?.cancel();
+      _pointers.clear();
+      _mode = 0;
+      _moved = false;
     }
   }
 
@@ -230,6 +168,17 @@ class _TouchpadSurfaceState extends State<_TouchpadSurface> {
       widget.client?.send({'t': 'move', 'dx': mx, 'dy': my});
       _scrollAccX -= mx;
       _scrollAccY -= my;
+    }
+  }
+
+  void _sendScroll(double dx, double dy) {
+    final speed = widget.settings.scrollSpeed;
+    final natural = widget.settings.naturalScrolling;
+    final sx = (dx * speed).round();
+    final sy = ((natural ? -dy : dy) * speed).round();
+    if (sx != 0 || sy != 0) {
+      widget.client?.send({'t': 'scroll', 'dx': sx, 'dy': sy});
+      _moved = true;
     }
   }
 
@@ -254,11 +203,13 @@ class _TouchpadSurfaceState extends State<_TouchpadSurface> {
     _scrollAccX = 0;
     _scrollAccY = 0;
     _holdTimer?.cancel();
-    _holdTimer = Timer(const Duration(milliseconds: 350), _beginHold);
+    if (!widget.scrollMode) {
+      _holdTimer = Timer(const Duration(milliseconds: 350), _beginHold);
+    }
   }
 
   void _beginHold() {
-    if (_mode != 1 || _moved || _down) return;
+    if (_mode != 1 || _moved || _down || widget.scrollMode) return;
     _down = true;
     widget.client?.send({'t': 'down', 'b': 'left'});
     _buzz(widget.settings);
@@ -282,6 +233,10 @@ class _TouchpadSurfaceState extends State<_TouchpadSurface> {
       final dx = position.dx - _last.dx;
       final dy = position.dy - _last.dy;
       _last = position;
+      if (widget.scrollMode) {
+        if (dx.abs() >= 1 || dy.abs() >= 1) _sendScroll(dx, dy);
+        return;
+      }
       if (!_moved && (position - _start).distance > 6) {
         _moved = true;
         _holdTimer?.cancel();
@@ -313,17 +268,7 @@ class _TouchpadSurfaceState extends State<_TouchpadSurface> {
         }
         return;
       }
-
-      if (dx.abs() >= 1 || dy.abs() >= 1) {
-        final speed = widget.settings.scrollSpeed;
-        final natural = widget.settings.naturalScrolling;
-        final sx = (dx * speed).round();
-        final sy = ((natural ? -dy : dy) * speed).round();
-        if (sx != 0 || sy != 0) {
-          widget.client?.send({'t': 'scroll', 'dx': sx, 'dy': sy});
-          _moved = true;
-        }
-      }
+      if (dx.abs() >= 1 || dy.abs() >= 1) _sendScroll(dx, dy);
     }
   }
 
@@ -342,6 +287,7 @@ class _TouchpadSurfaceState extends State<_TouchpadSurface> {
     if (_down) {
       widget.client?.send({'t': 'up', 'b': 'left'});
     } else if (allowTap &&
+        !widget.scrollMode &&
         !_moved &&
         DateTime.now().difference(_started).inMilliseconds < 300) {
       widget.client?.send({'t': 'click', 'b': 'left', 'n': 1});
@@ -375,13 +321,18 @@ class _TouchpadSurfaceState extends State<_TouchpadSurface> {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     final colors = PocketDeskColors.of(context);
-    final label = widget.connected
-        ? 'Touchpad'
-        : 'Not connected — touchpad paused';
+    final label = !widget.connected
+        ? 'Not connected — touchpad paused'
+        : widget.scrollMode
+        ? 'Scroll mode · drag up or down to scroll'
+        : 'Touchpad · drag to move, tap to click';
     return Semantics(
       label: widget.connected
-          ? 'Touchpad surface. Drag to move pointer, tap to click, two-finger tap to right click.'
+          ? (widget.scrollMode
+                ? 'Touchpad in scroll mode. Drag with one finger to scroll.'
+                : 'Touchpad surface. Drag to move pointer, tap to click, two-finger tap to right click.')
           : 'Touchpad paused while disconnected',
       child: Listener(
         behavior: HitTestBehavior.opaque,
@@ -393,16 +344,45 @@ class _TouchpadSurfaceState extends State<_TouchpadSurface> {
           decoration: BoxDecoration(
             color: colors.touchpadSurface,
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: colors.border),
-          ),
-          alignment: Alignment.bottomLeft,
-          padding: const EdgeInsets.all(PocketDeskSpacing.s16),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 14,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            border: Border.all(
+              color: widget.scrollMode ? scheme.primary : colors.border,
+              width: widget.scrollMode ? 2 : 1,
             ),
+          ),
+          padding: const EdgeInsets.all(PocketDeskSpacing.s16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              if (widget.scrollMode)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: PocketDeskSpacing.s8,
+                    vertical: PocketDeskSpacing.s4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: scheme.primaryContainer,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    'Scroll mode on',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                      color: scheme.onPrimaryContainer,
+                    ),
+                  ),
+                )
+              else
+                const SizedBox.shrink(),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 14,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ],
           ),
         ),
       ),

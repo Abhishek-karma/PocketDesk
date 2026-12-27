@@ -6,6 +6,7 @@ import '../../core/models.dart';
 import '../../core/theme.dart';
 import '../../state/connection.dart';
 import '../../state/settings.dart';
+import '../touchpad/gesture_guide_sheet.dart';
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
@@ -207,6 +208,27 @@ class SettingsScreen extends ConsumerWidget {
                 );
               },
             ),
+          ),
+          const Divider(height: 32),
+          Text('Clipboard', style: Theme.of(context).textTheme.titleMedium),
+          SwitchListTile(
+            title: const Text('Auto sync clipboard'),
+            subtitle: const Text(
+              'Off by default · foreground only · skips sensitive text · requires clipboard.text on PC',
+            ),
+            value: settings.clipboardAutoSync,
+            onChanged: (value) => controller.replace(
+              settings.copyWith(clipboardAutoSync: value),
+            ),
+          ),
+          const Divider(height: 32),
+          Text('Help', style: Theme.of(context).textTheme.titleMedium),
+          ListTile(
+            leading: const Icon(Icons.touch_app_outlined),
+            title: const Text('Gesture guide'),
+            subtitle: const Text('Review the 3-step touchpad walkthrough'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => showGestureGuideSheet(context),
           ),
           const Divider(height: 32),
           Text('Connection', style: Theme.of(context).textTheme.titleMedium),
