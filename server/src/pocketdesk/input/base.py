@@ -118,6 +118,8 @@ class FakeClipboardBackend:
     """In-memory clipboard fake used by tests; never logs contents."""
 
     text: str = ""
+    sequence: int = 0
+    sensitive: bool = False
     calls: list[tuple[object, ...]] = field(default_factory=list)
 
     def get_text(self) -> str:
@@ -126,7 +128,14 @@ class FakeClipboardBackend:
 
     def set_text(self, text: str) -> None:
         self.text = text
+        self.sequence += 1
         self.calls.append(("set", len(text)))
+
+    def sequence_number(self) -> int:
+        return self.sequence
+
+    def is_sensitive(self) -> bool:
+        return self.sensitive
 
 
 @dataclass

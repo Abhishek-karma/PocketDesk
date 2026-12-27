@@ -47,6 +47,7 @@ class WebSocketServerProtocol(Protocol):
     _transfer_reaper: Any
     _files: Any
     _input: Any
+    _clipboard_watcher: Any
 
     capabilities: Any
     single_controller: Any
@@ -121,11 +122,20 @@ class WebSocketServerCore(WebSocketServerProtocol):
         )
         self._transfer_reaper: asyncio.Task[None] | None = None
         self._files = FileHandler(self._notify_file, self._on_file_saved)
+        from pocketdesk.transport.clipboard_watcher import ClipboardWatcher
+
+        self._clipboard_watcher = ClipboardWatcher(
+            backend=lambda: self.injectors.clipboard,
+            sessions=self._registry.sessions,
+            capabilities=lambda: self.capabilities,
+            permissions=self._session_permissions,
+        )
         self._input = InputHandler(
             injectors,
             lambda: self.capabilities,
             self._screen,
             self._set_presenting,
+            on_clipboard_written=self._clipboard_watcher.note_written,
         )
         tokens.revoke_hook = self._on_revoke
         tokens.devices.policy_hook = self._on_policy_change
@@ -149,6 +159,7 @@ class WebSocketServerCore(WebSocketServerProtocol):
         self._loop = loop
         if self._transfer_reaper is None or self._transfer_reaper.done():
             self._transfer_reaper = loop.create_task(self._reap_transfers_loop())
+        self._clipboard_watcher.start(loop)
 
     async def _reap_transfers_loop(self) -> None:
         interval = min(
@@ -167,6 +178,7 @@ class WebSocketServerCore(WebSocketServerProtocol):
         reaper = self._transfer_reaper
         self._transfer_reaper = None
         try:
+            await self._clipboard_watcher.stop()
             if reaper is not None:
                 reaper.cancel()
                 try:
@@ -267,6 +279,8 @@ class WebSocketServerCore(WebSocketServerProtocol):
                 await self._screen.stop(session)
             if "files.upload" not in permissions:
                 await self._files.cancel_all(session)
+            if "clipboard.text" not in permissions:
+                session.clipboard_watch = False
             if not {
                 "input.pointer",
                 "input.keyboard",

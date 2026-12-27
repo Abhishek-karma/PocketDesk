@@ -113,5 +113,11 @@ class ClipboardData(_Model):
     truncated: bool = False
 
 
+class ClipboardChanged(_Model):
+    t: Literal["clipboard_changed"] = "clipboard_changed"
+    s: str
+    truncated: bool = False
+
+
 def error(code: str, msg: str, transfer_id: str | None = None) -> Error:
     return Error(code=code, msg=msg, id=transfer_id)

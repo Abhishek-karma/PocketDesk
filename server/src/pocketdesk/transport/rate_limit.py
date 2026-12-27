@@ -40,6 +40,7 @@ BUCKET_BY_TYPE: dict[str, str] = {
     "hotkey": HOTKEY,
     "clipboard_set": CLIPBOARD,
     "clipboard_get": CLIPBOARD,
+    "clipboard_watch": CLIPBOARD,
     "screen_start": SCREEN,
     "screen_update": SCREEN,
     "screen_stop": SCREEN,

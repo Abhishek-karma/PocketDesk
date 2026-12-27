@@ -14,6 +14,7 @@ from pocketdesk.protocol.messages import (
     ClipboardGet,
     ClipboardOk,
     ClipboardSet,
+    ClipboardWatch,
     Down,
     Hotkey,
     Key,
@@ -53,11 +54,13 @@ class InputHandler:
         capabilities: Callable[[], tuple[str, ...]],
         screen: ScreenHandler,
         set_presenting: Callable[[Session, bool], None],
+        on_clipboard_written: Callable[[str], None] | None = None,
     ) -> None:
         self._injectors = injectors
         self._capabilities = capabilities
         self._screen = screen
         self._set_presenting_callback = set_presenting
+        self._on_clipboard_written = on_clipboard_written
 
     async def dispatch(self, session: Session, message: BaseModel) -> None:
         ws = session.ws
@@ -130,10 +133,24 @@ class InputHandler:
             await self._clipboard_set(session, message)
         elif isinstance(message, ClipboardGet):
             await self._clipboard_get(session)
+        elif isinstance(message, ClipboardWatch):
+            await self._clipboard_watch(session, message)
         else:
             await ws.send_str(
                 encode_message(error("not_available", "feature not ready"))
             )
+
+    async def _clipboard_watch(self, session: Session, message: ClipboardWatch) -> None:
+        if not message.enabled:
+            session.clipboard_watch = False
+            return
+        if self._injectors.clipboard is None or "clipboard" not in self._capabilities():
+            session.clipboard_watch = False
+            await session.ws.send_str(
+                encode_message(error("not_available", "clipboard is unavailable"))
+            )
+            return
+        session.clipboard_watch = True
 
     async def _clipboard_set(self, session: Session, message: ClipboardSet) -> None:
         ws = session.ws
@@ -143,6 +160,9 @@ class InputHandler:
                 encode_message(error("not_available", "clipboard is unavailable"))
             )
             return
+        # Record hash before writing so the watcher never echoes it back.
+        if self._on_clipboard_written is not None:
+            self._on_clipboard_written(message.s)
         try:
             await asyncio.to_thread(backend.set_text, message.s)
         except (OSError, RuntimeError):
