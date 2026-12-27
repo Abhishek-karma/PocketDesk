@@ -90,8 +90,8 @@ PocketDesk can type, click, and read the screen of a PC. Treat it as remote-acce
 ## 7. Input safety
 - Key allowlist only (`PROTOCOL.md` §4.2); anything else → `bad_key`. `text` ≤ 256 characters; `hotkey` 2–4 keys.
 - `system` actions (`lock`, `sleep`) are **off by default**; only present in `caps` when `allow_system_actions = true` on the PC.
-- Rate limits per connection: pointer 200/s, text (`text`, `key`) 20/s, hotkey 10/s, clipboard (`clipboard_set`, `clipboard_get`) 10/s, screen 60/s, other 20/s (`PROTOCOL.md` §8). File chunks are bounded by frame size and concurrent-transfer limits.
-- Clipboard text is manual button-tap only (never auto-synced), capped at 16,384 characters and 49,152 UTF-8 bytes, rejects lone surrogates and control characters other than `\r`, `\n`, `\t`, requires the `clipboard` cap and `clipboard.text` permission on v2 sessions, and is never logged or echoed in errors.
+- Rate limits per connection: pointer 200/s, text (`text`, `key`) 20/s, hotkey 10/s, clipboard (`clipboard_set`, `clipboard_get`, `clipboard_watch`) 10/s, screen 60/s, other 20/s (`PROTOCOL.md` §8). File chunks are bounded by frame size and concurrent-transfer limits.
+- Clipboard text is manual by default with optional opt-in auto sync **only while the phone app is in the foreground**. It skips sensitive/excluded items on both Windows and Android, uses in-memory SHA-256 echo suppression, is capped at 16,384 characters and 49,152 UTF-8 bytes, rejects lone surrogates and control characters other than `\r`, `\n`, `\t`, requires the `clipboard` cap and `clipboard.text` permission on v2 sessions, and is never stored on disk, logged, or echoed in errors.
 - Move deltas are coalesced at ~8 ms; any held mouse buttons are released on disconnect, panic, or error.
 - Never log typed text, clipboard contents, tokens, or pairing codes. Log device names, connect/disconnect, error codes, and source IPs.
 

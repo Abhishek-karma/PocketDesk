@@ -207,19 +207,25 @@ Backpressure and adaptation:
 - Multiple concurrent transfers are allowed, up to `max_concurrent_transfers` (default 2), across the PC rather than separately per connection. `per_device_quota_bytes` limits each device's active and stored uploads, `total_quota_bytes` limits all uploads in `Received/`, and `free_disk_floor_bytes` reserves free space on the destination drive. Quota and disk-floor failures are rejected at `file_begin` with `too_large`. Existing files count toward quotas; quota changes do not delete files. PC → phone transfer and upload resume remain out of scope.
 - An active upload with no accepted chunk or granted credit request for `file_transfer_idle_timeout_s` (default 300 s, minimum 1 s) is abandoned. The server closes its file handle, deletes the `.part` file, and releases its quota reservation. Later messages for that transfer `id` get `bad_message` (`unknown transfer id`). The timeout is checked on incoming file messages and by a periodic sweep.
 
-### 4.6 Clipboard text (manual, v1.1 additive)
+### 4.6 Clipboard text (v1.1 additive; manual + opt-in foreground sync)
 ```json
 {"t":"clipboard_set","s":"Hello, World! ñ 😀"}
 {"t":"clipboard_ok"}
 {"t":"clipboard_get"}
 {"t":"clipboard_data","s":"Hello, World! ñ 😀","truncated":false}
+{"t":"clipboard_watch","enabled":true}
+{"t":"clipboard_changed","s":"Hello, World! ñ 😀","truncated":false}
 ```
-- **Manual only:** clients send `clipboard_set` or `clipboard_get` only on an explicit user button tap. Never sync automatically in the background.
+- **Manual actions:** `clipboard_set` and `clipboard_get` run on explicit user action (e.g. **Paste on PC** waits for `clipboard_ok` before sending `hotkey(["ctrl","v"])`; **Copy from PC** copies `clipboard_data` to the phone).
+- **Opt-in foreground auto sync:** off by default. Clients send `clipboard_watch` (`enabled: true`) only while opted in and in the foreground, and `enabled: false` when leaving the foreground or disabling the toggle. Server resets `watch` to `false` on disconnect.
+- `clipboard_changed` is pushed only to sessions with `watch = true`, the `clipboard` capability, and (on v2 sessions) the `clipboard.text` permission — re-checked at send time. Outgoing pushes are throttled (at most 2/s, coalescing bursts to the latest text).
+- **Sensitive/excluded skip:** auto sync skips Windows clipboard items marked with `ExcludeClipboardContentFromMonitorProcessing`, `Clipboard Viewer Ignore`, `CanIncludeInClipboardHistory = 0`, or `CanUploadToCloudClipboard = 0`, and skips Android items marked `EXTRA_IS_SENSITIVE` / `android.content.extra.IS_SENSITIVE`.
+- **Echo-loop prevention:** both endpoints compare in-memory SHA-256 digests only (never persisted or logged) so writes do not echo back.
 - `clipboard_set.s`: Unicode string, 0–16,384 characters and ≤ 49,152 UTF-8 bytes. `\r`, `\n`, and `\t` are allowed; lone surrogates and all other `Cc` control characters are rejected with `bad_message` (without echoing `s`).
 - `clipboard_ok`: confirms the PC clipboard was updated.
 - `clipboard_get`: requests the current PC clipboard text. Server returns `clipboard_data` with `s` sanitized (control chars other than `\r`, `\n`, `\t` stripped; lone surrogates replaced) and safely truncated to ≤ 16,384 characters and ≤ 49,152 UTF-8 bytes. `truncated` is `true` if the PC clipboard text exceeded either cap and `false` otherwise.
 - Requires the `clipboard` capability (`not_available` if no clipboard backend exists) and, on v2 sessions, the `clipboard.text` permission (`forbidden` otherwise).
-- Clipboard contents are **never** logged, recorded in the audit log, or echoed in error messages.
+- Clipboard contents are **never** logged, recorded in the audit log, stored on disk, or echoed in error messages.
 
 ## 5. Error messages
 ```json
@@ -265,6 +271,7 @@ v1 ships **Windows only**. The macOS/Linux behaviours below are specified now fo
 | pointer | `move`, `click`, `down`, `up`, `scroll`, `zoom`, `tap_abs`, `pointer_abs` | 200 msg/s |
 | text | `text`, `key` | 20 msg/s |
 | hotkey | `hotkey` | 10 msg/s |
+| clipboard | `clipboard_set`, `clipboard_get`, `clipboard_watch` | 10 msg/s |
 | screen | `screen_start`, `screen_update`, `screen_stop`, `screen_ack` | 60 msg/s |
 | file credit | `file_credit_request` | 1,024 msg/s (one per 256 KiB window) |
 | other | `ping`, `file_begin`, `file_end`, remaining text types | 20 msg/s |
