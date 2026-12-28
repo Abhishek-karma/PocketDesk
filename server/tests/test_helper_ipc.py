@@ -317,6 +317,41 @@ def test_desktop_screen_raises_when_helper_missing() -> None:
         screen.grab(1)
 
 
+def test_desktop_none_routes_to_helper_for_winlogon_and_uac() -> None:
+    """Normal-user processes get DesktopKind.NONE on Winlogon/UAC."""
+    helper_calls: list[object] = []
+
+    class RecordingHelper:
+        def request(self, req: object) -> HelperResponse:
+            helper_calls.append(req)
+            if getattr(req, "op", "") == "capture":
+                return HelperResponse(
+                    ok=True,
+                    jpeg_b64=base64.b64encode(b"\xff\xd8uac\xff\xd9").decode("ascii"),
+                    width=50,
+                    height=25,
+                    monitor_width=100,
+                    monitor_height=50,
+                    desktop_width=100,
+                    desktop_height=50,
+                    monitors=1,
+                )
+            return HelperResponse(ok=True)
+
+    def none_state() -> DesktopState:
+        return DesktopState(DesktopKind.NONE, "", 1)
+
+    mouse = DesktopAwareMouse(object(), RecordingHelper(), detector=none_state)  # type: ignore[arg-type]
+    kb = DesktopAwareKeyboard(object(), RecordingHelper(), detector=none_state)  # type: ignore[arg-type]
+    screen = DesktopAwareScreen(object(), RecordingHelper(), detector=none_state)  # type: ignore[arg-type]
+
+    mouse.move(4, 5)
+    kb.type_text("1234")
+    cap = screen.grab(1)
+    assert cap.width == 50
+    assert [getattr(c, "op", "") for c in helper_calls] == ["move", "text", "capture"]
+
+
 def test_pynput_mouse_move_ignores_none_position() -> None:
     class LockedController:
         def move(self, dx: int, dy: int) -> None:

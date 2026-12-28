@@ -8,7 +8,7 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
-from pocketdesk.desktop import DesktopState, detect_desktop_state
+from pocketdesk.desktop import DesktopKind, DesktopState, detect_desktop_state
 from pocketdesk.helper_client import HelperClient
 from pocketdesk.helper_protocol import (
     ButtonReq,
@@ -45,8 +45,15 @@ def shared_helper_client() -> HelperClient:
     return _shared_client
 
 
-def _is_secure(detector: Callable[[], DesktopState]) -> bool:
-    return detector().is_secure
+def _needs_helper(detector: Callable[[], DesktopState]) -> bool:
+    """Return True when the normal-user process cannot access ``Default``.
+
+    On Windows, a normal-user process gets ``ERROR_ACCESS_DENIED`` from
+    ``OpenInputDesktop`` while ``Winlogon`` (lock, sign-in, password) or a UAC
+    prompt is active, so ``detect_desktop_state()`` returns ``DesktopKind.NONE``.
+    Every non-``ACTIVE`` state must route through the ``LocalSystem`` helper.
+    """
+    return detector().kind is not DesktopKind.ACTIVE
 
 
 class DesktopAwareMouse:
@@ -76,7 +83,7 @@ class DesktopAwareMouse:
         return False
 
     def _check_transition(self) -> bool:
-        secure = _is_secure(self._detector)
+        secure = _needs_helper(self._detector)
         if self._was_secure and not secure:
             self._helper.request(ReleaseAllReq(op="release_all"))
             self._logged_unavailable = False
@@ -170,7 +177,7 @@ class DesktopAwareKeyboard:
         self._logged_unavailable = False
 
     def _check_transition(self) -> bool:
-        secure = _is_secure(self._detector)
+        secure = _needs_helper(self._detector)
         if self._was_secure and not secure:
             self._helper.request(ReleaseAllReq(op="release_all"))
             self._logged_unavailable = False
@@ -224,14 +231,14 @@ class DesktopAwareScreen:
         self._local.probe()
 
     def grab(self, monitor: int, with_cursor: bool = True) -> RawCapture:
-        if not _is_secure(self._detector):
+        if not _needs_helper(self._detector):
             try:
                 return self._local.grab(monitor, with_cursor=with_cursor)  # type: ignore[no-any-return]
             except Exception as exc:
                 # Desktop transitions (Win+L, UAC) can race right between
                 # OpenInputDesktop() and mss BitBlt(). Fall through to the
                 # helper instead of killing the screen stream.
-                if _is_secure(self._detector) or "BitBlt" in str(exc):
+                if _needs_helper(self._detector) or "BitBlt" in str(exc):
                     LOGGER.debug(
                         "local grab failed during desktop switch; trying helper: %s",
                         type(exc).__name__,
