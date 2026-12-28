@@ -113,6 +113,7 @@ class _HomeShellState extends ConsumerState<HomeShell>
       send: client.send,
     );
     if (_foreground) {
+      client.reconnectIfNeeded();
       unawaited(
         _clipboardSync.checkPhoneOnResume(
           foreground: true,
@@ -254,6 +255,7 @@ class _HomeShellState extends ConsumerState<HomeShell>
       FilesScreen(
         client: client,
         available: state.caps.contains('files'),
+        connected: connected,
         sharedFiles: sharedFiles,
         onSharedFilesConsumed: (paths) =>
             ref.read(shareInboxProvider.notifier).removeByPaths(paths),

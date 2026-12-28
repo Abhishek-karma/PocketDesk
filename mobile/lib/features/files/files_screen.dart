@@ -14,6 +14,7 @@ class FilesScreen extends StatefulWidget {
     super.key,
     required this.client,
     required this.available,
+    this.connected = true,
     this.sharedFiles = const [],
     this.onSharedFilesConsumed,
     this.onCleanupSharedFile,
@@ -21,6 +22,7 @@ class FilesScreen extends StatefulWidget {
 
   final DeskClient? client;
   final bool available;
+  final bool connected;
   final List<SharedFileItem> sharedFiles;
   final ValueChanged<List<String>>? onSharedFilesConsumed;
   final Future<void> Function(String path)? onCleanupSharedFile;
@@ -35,11 +37,13 @@ class _UploadTask {
     required this.displayName,
     this.total,
     this.isSharedTemp = false,
+    this.pendingAutoUpload = false,
   });
 
   final File file;
   final String displayName;
   final bool isSharedTemp;
+  bool pendingAutoUpload;
   int received = 0;
   int? total;
   String status = 'Ready';
@@ -66,9 +70,20 @@ class _FilesScreenState extends State<FilesScreen> {
     if (oldWidget.client != widget.client) {
       unawaited(_uploader?.dispose());
       _attach(widget.client);
+    } else if (oldWidget.connected && !widget.connected && _uploading) {
+      _uploader?.abortPending();
     }
     if (widget.sharedFiles.isNotEmpty) {
       _ingestSharedFiles();
+    }
+    if (!oldWidget.connected &&
+        widget.connected &&
+        !_uploading &&
+        widget.client != null &&
+        _tasks.any((task) => task.pendingAutoUpload && task.status != 'Saved')) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_uploadAll(autoOnly: true));
+      });
     }
   }
 
@@ -110,15 +125,27 @@ class _FilesScreenState extends State<FilesScreen> {
 
   Future<void> _pick() async {
     final result = await FilePicker.pickFiles();
-    if (!mounted) return;
+    if (!mounted || result.isEmpty) return;
+    final startNow = widget.connected && widget.client != null && !_uploading;
     setState(() {
       for (final picked in result) {
         final path = picked.path;
         if (path == null) continue;
         final name = path.replaceAll('\\', '/').split('/').last;
-        _tasks.add(_UploadTask(File(path), displayName: name));
+        final task = _UploadTask(
+          File(path),
+          displayName: name,
+          pendingAutoUpload: true,
+        );
+        if (!widget.connected) {
+          task.status = 'Waiting to reconnect…';
+        }
+        _tasks.add(task);
       }
     });
+    if (startNow) {
+      await _uploadAll(autoOnly: true);
+    }
   }
 
   void _removeTask(_UploadTask task) {
@@ -139,12 +166,14 @@ class _FilesScreenState extends State<FilesScreen> {
     };
   }
 
-  Future<void> _uploadAll() async {
+  Future<void> _uploadAll({bool autoOnly = false}) async {
     final uploader = _uploader;
-    if (uploader == null || _uploading) return;
+    if (uploader == null || _uploading || !widget.connected) return;
     setState(() => _uploading = true);
     for (final task in List<_UploadTask>.from(_tasks)) {
       if (task.status == 'Saved') continue;
+      if (autoOnly && !task.pendingAutoUpload) continue;
+      task.pendingAutoUpload = false;
       setState(() {
         task.status = 'Uploading…';
         task.failed = false;
@@ -206,7 +235,8 @@ class _FilesScreenState extends State<FilesScreen> {
 
     final colors = PocketDeskColors.of(context);
     final hasReady = _tasks.any((task) => task.status != 'Saved');
-    final canUpload = hasReady && !_uploading && widget.client != null;
+    final canUpload =
+        hasReady && !_uploading && widget.client != null && widget.connected;
 
     return SafeArea(
       child: Padding(
@@ -236,7 +266,13 @@ class _FilesScreenState extends State<FilesScreen> {
                 ),
                 onPressed: canUpload ? _uploadAll : null,
                 icon: const Icon(Icons.arrow_upward, size: 20),
-                label: Text(_uploading ? 'Uploading…' : 'Upload queued files'),
+                label: Text(
+                  _uploading
+                      ? 'Uploading…'
+                      : widget.connected
+                      ? 'Upload queued files'
+                      : 'Waiting to reconnect…',
+                ),
               ),
             ],
             const SizedBox(height: PocketDeskSpacing.s24),

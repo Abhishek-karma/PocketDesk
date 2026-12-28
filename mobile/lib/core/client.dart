@@ -66,6 +66,7 @@ class DeskClient {
   Timer? _reconnectTimer;
   Timer? _handshakeTimer;
   bool _ready = false;
+  bool _opening = false;
   bool _manualClose = false;
   bool _disposed = false;
   int _attempt = 0;
@@ -77,8 +78,23 @@ class DeskClient {
     await _open();
   }
 
-  Future<void> _open() async {
+  /// Trigger an immediate reconnect after returning from background, or send
+  /// a ping so a silently frozen socket drops and reconnects quickly.
+  void reconnectIfNeeded() {
     if (_disposed || _manualClose) return;
+    if (_ready && _socket != null) {
+      _sendPing();
+      return;
+    }
+    if (_opening) return;
+    _reconnectTimer?.cancel();
+    _attempt = 0;
+    unawaited(_open());
+  }
+
+  Future<void> _open() async {
+    if (_disposed || _manualClose || _opening) return;
+    _opening = true;
     _reconnectTimer?.cancel();
     _handshakeTimer?.cancel();
     _stopPing();
@@ -149,6 +165,8 @@ class DeskClient {
       _scheduleReconnect();
     } on TimeoutException {
       _scheduleReconnect();
+    } finally {
+      _opening = false;
     }
   }
 
