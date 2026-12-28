@@ -95,6 +95,13 @@ PocketDesk can type, click, and read the screen of a PC. Treat it as remote-acce
 - Move deltas are coalesced at ~8 ms; any held mouse buttons are released on disconnect, panic, or error.
 - Never log typed text, clipboard contents, tokens, or pairing codes. Log device names, connect/disconnect, error codes, and source IPs.
 
+## 7a. Optional secure-desktop helper IPC (Windows)
+- `PocketDeskHelper` (`LocalSystem`) has **zero network sockets**, **zero TLS/pairing keys**, **zero file-transfer code**, **zero shell execution**, and **zero clipboard access**.
+- Named pipe `\\.\pipe\PocketDeskHelper`: `PIPE_REJECT_REMOTE_CLIENTS`, `max_instances = 1`, DACL restricted to `SYSTEM` (`S-1-5-18`), `Administrators` (`S-1-5-32-544`), and the active console user SID; client PID must belong to the active console session.
+- Framing: 4-byte big-endian length prefix, 1 MiB hard cap, strict Pydantic schema and `ALLOWED_KEYS` allowlist on every request.
+- Worker spawns with `TOKEN_SESSION_ID` + `TokenUIAccess = 1`, and isolates capture (`mss`) and input (`SendInput`) onto separate clean `0x01FF`-attached threads (`docs/adr/0009-secure-desktop-helper.md`).
+- Pipe disconnect, error, or return to `Default` immediately releases all held mouse buttons and modifier keys. Never log typed text, keys, or screen frames.
+
 ## 8. File safety
 - Save only inside `~/PocketDesk/Received/`. Resolve the final path and verify it is still inside that directory before every write.
 - Sanitize algorithm, in order:

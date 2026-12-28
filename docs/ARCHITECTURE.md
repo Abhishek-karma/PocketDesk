@@ -180,9 +180,14 @@ mDNS advertises `_pocketdesk._tcp` with TXT `name=<server name>`, `v=1`, `port=<
 Client settings (Flutter): `sensitivity` 1.0 (0.5–3), `scroll_speed` 1.0, `natural_scrolling` true, `haptics` true, `theme` system, plus scroll-rail and screen-preset settings. Screen `fps`/`quality`/`scale` are sent per `screen_start`/`screen_update`; the server does no scaling.
 
 ## Platform notes
-Windows is the only v1 target. The server runs as a normal-user tray app with
-no Windows service, no LocalSystem agent, no agent IPC and no secure-desktop
-code. UAC prompts, the lock screen and the sign-in screen are not controlled.
+Windows is the only v1 target. The server runs as a normal-user tray app and
+is the only network listener. When the optional `PocketDeskHelper` service is
+installed (`docs/adr/0009-secure-desktop-helper.md`), it runs as a
+zero-network `LocalSystem` supervisor launching a console-session worker with
+`TokenUIAccess = 1` that serves `\\.\pipe\PocketDeskHelper` using separate
+`0x01FF`-attached capture and `SendInput` threads for lock/sign-in/UAC screens.
+Without the helper, UAC prompts, the lock screen and the sign-in screen are not
+controlled.
 macOS and Linux server support is frozen out of the active roadmap; Linux is
 used for development and tests with fake injectors.
 

@@ -18,14 +18,20 @@ def build_injectors() -> Injectors:
 
     enable_dpi_awareness()
     from pocketdesk.input.clipboard import WindowsClipboard
+    from pocketdesk.input.desktop_router import (
+        DesktopAwareKeyboard,
+        DesktopAwareMouse,
+        shared_helper_client,
+    )
     from pocketdesk.input.keyboard import SendInputKeyboard
     from pocketdesk.input.media import MediaKeys
     from pocketdesk.input.mouse import PynputMouse
 
     try:
+        helper = shared_helper_client()
         injectors = Injectors(
-            mouse=PynputMouse(),
-            keyboard=SendInputKeyboard(),
+            mouse=DesktopAwareMouse(PynputMouse(), helper),
+            keyboard=DesktopAwareKeyboard(SendInputKeyboard(), helper),
             media=MediaKeys(),
             clipboard=WindowsClipboard(),
         )

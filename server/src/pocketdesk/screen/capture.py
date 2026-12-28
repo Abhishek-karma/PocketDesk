@@ -207,5 +207,10 @@ def build_screen_source() -> ScreenSource | None:
     except Exception as exc:  # noqa: BLE001  # pragma: no cover - desktop dependent
         LOGGER.warning("screen capture unavailable: %s", type(exc).__name__)
         return None
-    LOGGER.info("using mss screen capture")
-    return source
+    from pocketdesk.input.desktop_router import (
+        DesktopAwareScreen,
+        shared_helper_client,
+    )
+
+    LOGGER.info("using mss screen capture (with optional secure-desktop helper)")
+    return DesktopAwareScreen(source, shared_helper_client())

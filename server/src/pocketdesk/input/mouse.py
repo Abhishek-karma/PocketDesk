@@ -90,7 +90,13 @@ class PynputMouse:
         )
 
     def move(self, dx: int, dy: int) -> None:
-        self._controller.move(int(dx), int(dy))
+        try:
+            self._controller.move(int(dx), int(dy))
+        except TypeError:
+            # pynput raises TypeError('NoneType' object is not iterable) when
+            # GetCursorPos returns None on a locked/secure desktop without the
+            # optional helper service.
+            return
 
     def click(self, button: str, count: int) -> None:
         self._controller.click(self._button(button), count)

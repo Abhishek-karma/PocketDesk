@@ -18,8 +18,13 @@ app. It lets a phone use a PC on the same private network.
   private-network-only access.
 - **Clients:** one Android app and the PC server. No browser client, no desktop
   client.
-- **Not in v1:** internet relay, unattended access, UAC/lock/sign-in screen
-  control, clipboard, audio, iOS, gamepad emulation, PC-to-phone file transfer.
+- **Not in v1:** internet relay, unattended access, clipboard sync (added as
+  opt-in in v1.1), audio, iOS, gamepad emulation, PC-to-phone file transfer.
+- **Secure desktop (opt-in helper, `feat/secure-desktop-agent`):** Windows
+  lock/sign-in/UAC screen viewing and control run only via the optional
+  zero-network `PocketDeskHelper` service and hardened local named-pipe IPC
+  (`docs/adr/0009-secure-desktop-helper.md`). The tray app remains the only
+  network listener.
 
 ## Read these files in this order before writing code
 1. `README.md` — what and why
@@ -73,8 +78,12 @@ app. It lets a phone use a PC on the same private network.
 - **Access model:** LAN attended use only. Paired devices reconnect
   automatically; there is no unattended access, no per-session approval code,
   and no UAC/lock/sign-in control.
-- **Windows process model:** the server runs as a normal-user tray app. No
-  Windows service, no LocalSystem agent, no agent IPC, no secure-desktop code.
+- **Windows process model:** the server runs as a normal-user tray app and is
+  the only network listener. On `feat/secure-desktop-agent`, an optional
+  zero-network `LocalSystem` helper service (`PocketDeskHelper`) handles
+  secure-desktop (`Winlogon`/UAC) capture and `SendInput` only over the
+  ACL-restricted named pipe `\\.\pipe\PocketDeskHelper` (see
+  `docs/adr/0009-secure-desktop-helper.md`).
 - **File safety:** always enforce the sanitizer, SHA-256 verification, quotas
   and the blocked executable extension list (`docs/SECURITY.md` §8).
 - **Gamepad emulation and audio streaming are out of scope.**
