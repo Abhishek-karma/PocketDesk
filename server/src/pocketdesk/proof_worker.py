@@ -175,15 +175,91 @@ def _send_absolute_left_click(
     return px, py
 
 
+def _process_has_ui_access() -> bool:
+    """Return True if the current process token has TokenUIAccess set."""
+    if sys.platform != "win32":
+        return False
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    advapi32.OpenProcessToken.argtypes = [
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.HANDLE),
+    ]
+    advapi32.OpenProcessToken.restype = wintypes.BOOL
+    advapi32.GetTokenInformation.argtypes = [
+        wintypes.HANDLE,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    advapi32.GetTokenInformation.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    token = wintypes.HANDLE()
+    if not advapi32.OpenProcessToken(
+        kernel32.GetCurrentProcess(), 0x0008, ctypes.byref(token)
+    ):
+        return False
+    try:
+        value = wintypes.DWORD()
+        needed = wintypes.DWORD()
+        if not advapi32.GetTokenInformation(
+            token, 26, ctypes.byref(value), ctypes.sizeof(value), ctypes.byref(needed)
+        ):
+            return False
+        return bool(value.value)
+    finally:
+        kernel32.CloseHandle(token)
+
+
+def _input_click_thread(
+    monitor: dict[str, int],
+    click_x: float,
+    click_y: float,
+    is_secure: bool,
+    out: dict[str, Any],
+) -> None:
+    """Inject one left click on a clean thread never touched by mss/GDI."""
+    attached = False
+    attachment = InputDesktopAttachment()
+    try:
+        if is_secure:
+            attachment.__enter__()
+            attached = True
+        t1 = time.monotonic()
+        px, py = _send_absolute_left_click(monitor, click_x, click_y)
+        out["click_ms"] = round((time.monotonic() - t1) * 1000.0, 2)
+        out["click"] = {
+            "x_norm": click_x,
+            "y_norm": click_y,
+            "x_px": px,
+            "y_px": py,
+        }
+        out["ok"] = True
+    except Exception as exc:  # noqa: BLE001 - report diagnostic for admin proof
+        out["ok"] = False
+        out["error"] = f"{type(exc).__name__}: {exc}"
+    finally:
+        if attached:
+            attachment.__exit__(None, None, None)
+
+
 def _capture_and_click_thread(
     click_x: float, click_y: float, out: dict[str, Any]
 ) -> None:
-    """Dedicated clean thread (no windows/hooks) for SetThreadDesktop + mss."""
+    """Run capture and click on separate clean threads for Winlogon access."""
     state = detect_desktop_state()
     out["desktop_before"] = state.as_payload()
     out["has_secure_access"] = has_secure_desktop_access()
+    out["ui_access"] = _process_has_ui_access()
     attached = False
     attachment = InputDesktopAttachment()
+    monitor: dict[str, int] | None = None
     try:
         if state.kind is DesktopKind.NONE:
             raise RuntimeError("no active console desktop")
@@ -203,19 +279,25 @@ def _capture_and_click_thread(
             stats = compute_frame_stats(shot.bgra, shot.width, shot.height)
         out["capture_ms"] = round((time.monotonic() - t0) * 1000.0, 2)
         out["capture"] = stats
-
-        t1 = time.monotonic()
-        px, py = _send_absolute_left_click(monitor, click_x, click_y)
-        out["click_ms"] = round((time.monotonic() - t1) * 1000.0, 2)
-        out["click"] = {"x_norm": click_x, "y_norm": click_y, "x_px": px, "y_px": py}
-        out["ok"] = True
     except Exception as exc:  # noqa: BLE001 - report diagnostic for admin proof
         out["ok"] = False
         out["error"] = f"{type(exc).__name__}: {exc}"
     finally:
         if attached:
             attachment.__exit__(None, None, None)
-        out["desktop_after"] = detect_desktop_state().as_payload()
+
+    if monitor is not None and "error" not in out:
+        click_thread = threading.Thread(
+            target=_input_click_thread,
+            args=(monitor, click_x, click_y, state.is_secure, out),
+            name="proof-input-op",
+        )
+        click_thread.start()
+        click_thread.join(timeout=10.0)
+        if click_thread.is_alive():
+            out["ok"] = False
+            out["error"] = "TimeoutError: proof click exceeded 10s"
+    out["desktop_after"] = detect_desktop_state().as_payload()
 
 
 def _write_result(proof_dir: Path, payload: dict[str, Any]) -> None:

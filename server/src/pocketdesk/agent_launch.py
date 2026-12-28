@@ -20,6 +20,7 @@ LOGGER = logging.getLogger("pocketdesk.agent_launch")
 
 TOKEN_ALL_ACCESS = 0xF01FF
 TOKEN_SESSION_ID = 12
+TOKEN_UI_ACCESS = 26
 SECURITY_IMPERSONATION = 2
 TOKEN_PRIMARY = 1
 CREATE_UNICODE_ENVIRONMENT = 0x00000400
@@ -230,6 +231,17 @@ def launch_agent(command: list[str], session_id: int) -> AgentProcess:
             ctypes.sizeof(session),
         ):
             raise OSError(ctypes.get_last_error(), "SetTokenInformation failed")
+        ui_access = ctypes.c_uint32(1)
+        if not advapi32.SetTokenInformation(
+            primary,
+            TOKEN_UI_ACCESS,
+            ctypes.byref(ui_access),
+            ctypes.sizeof(ui_access),
+        ):
+            raise OSError(
+                ctypes.get_last_error(),
+                "SetTokenInformation(TokenUIAccess) failed",
+            )
         startup = _StartupInfo()
         startup.cb = ctypes.sizeof(_StartupInfo)
         startup.lpDesktop = "winsta0\\default"

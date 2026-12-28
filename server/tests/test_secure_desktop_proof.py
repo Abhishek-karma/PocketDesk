@@ -49,12 +49,25 @@ def test_desktop_kind_classification() -> None:
     )
 
 
-def test_secure_dir_rejects_symlink(tmp_path: Path) -> None:
+def test_secure_dir_rejects_symlink(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     real = tmp_path / "real"
     real.mkdir()
     link = tmp_path / "link"
-    link.symlink_to(real, target_is_directory=True)
+    try:
+        link.symlink_to(real, target_is_directory=True)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) == 1314:
+            pytest.skip("symlink creation requires admin or Developer Mode on Windows")
+        raise
 
+    monkeypatch.setattr(
+        "pocketdesk.secure_dir._windows_owner_sid", lambda _p: "S-1-5-18"
+    )
+    monkeypatch.setattr(
+        "pocketdesk.secure_dir._apply_windows_protected_acl", lambda _p: None
+    )
     assert is_reparse_point(link) is True
     with pytest.raises(SecureDirError, match="symlink/junction"):
         ensure_secure_dir(link)
@@ -97,6 +110,12 @@ def test_parse_trigger_validates_bounds_and_action() -> None:
 def test_run_once_consumes_trigger_and_never_saves_images(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(
+        "pocketdesk.secure_dir._windows_owner_sid", lambda _p: "S-1-5-18"
+    )
+    monkeypatch.setattr(
+        "pocketdesk.secure_dir._apply_windows_protected_acl", lambda _p: None
+    )
     proof_dir = ensure_secure_dir(tmp_path / "proof")
     trigger = proof_dir / TRIGGER_FILENAME
     trigger.write_text(
