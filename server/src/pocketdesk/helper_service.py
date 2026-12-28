@@ -11,6 +11,7 @@ import asyncio
 import logging
 import os
 import sys
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 from pocketdesk.agent_launch import (
@@ -70,7 +71,14 @@ if _HAS_PYWIN32:  # pragma: no cover - Windows-only
             logging.basicConfig(
                 level=logging.INFO,
                 format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-                handlers=[logging.FileHandler(log_dir / LOG_NAME, encoding="utf-8")],
+                handlers=[
+                    RotatingFileHandler(
+                        log_dir / LOG_NAME,
+                        maxBytes=1_048_576,
+                        backupCount=2,
+                        encoding="utf-8",
+                    )
+                ],
                 force=True,
             )
             LOGGER.info("helper service started (log_dir=%s)", log_dir)

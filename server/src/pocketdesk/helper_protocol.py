@@ -127,10 +127,14 @@ class HotkeyReq(_StrictModel):
     @classmethod
     def _validate_keys(cls, value: list[str]) -> list[str]:
         result: list[str] = []
+        seen: set[str] = set()
         for item in value:
             lower = item.lower()
             if lower not in ALLOWED_KEYS:
                 raise ValueError("unsupported key")
+            if lower in seen:
+                raise ValueError("duplicate key in hotkey")
+            seen.add(lower)
             result.append(lower)
         return result
 

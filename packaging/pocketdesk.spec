@@ -26,6 +26,10 @@ hiddenimports = [
     "clr",
     # qrcode resolves the Pillow image factory dynamically.
     "qrcode.image.pil",
+    # Local named-pipe client for optional PocketDeskHelper service.
+    "pywintypes",
+    "win32file",
+    "win32pipe",
     *webview_hiddenimports,
 ]
 

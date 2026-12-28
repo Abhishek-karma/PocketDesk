@@ -58,6 +58,8 @@ def test_ipc_roundtrip_and_strict_validation() -> None:
     with pytest.raises(IpcError):
         decode_ipc_request(b'{"op":"key","key":"powershell","action":"press"}')
     with pytest.raises(IpcError):
+        decode_ipc_request(b'{"op":"hotkey","keys":["ctrl","ctrl"]}')
+    with pytest.raises(IpcError):
         decode_ipc_request(
             json.dumps({"op": "text", "text": "a" * 257}).encode("utf-8")
         )
@@ -109,6 +111,12 @@ def test_build_input_events_unicode_scroll_and_release_all() -> None:
     )
     assert held_buttons == {"left"}
     assert held_vks == {0x11}
+
+    from pocketdesk.helper_protocol import ZoomReq
+
+    zoom_held = build_input_events(ZoomReq(op="zoom", steps=1), held_buttons, held_vks)
+    assert all(kind == "mouse" for kind, _ in zoom_held)
+    assert 0x11 in held_vks
 
     rel = build_input_events(ReleaseAllReq(op="release_all"), held_buttons, held_vks)
     assert len(rel) == 2

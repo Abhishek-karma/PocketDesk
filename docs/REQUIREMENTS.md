@@ -90,8 +90,10 @@ drop or real Windows input stays a **manual** check in
 - [ ] Two clients streaming different monitors each get taps mapped into their
       own monitor.
 - [ ] View mode sends no input messages; a stream error returns to inactive.
-- [ ] Lock screen, sign-in screen and UAC secure desktop are **not** controlled;
-      the server never weakens or bypasses Windows security.
+- [ ] Lock screen, sign-in screen and UAC secure desktop are controlled **only**
+      when the optional zero-network `PocketDeskHelper` service is installed
+      (`docs/adr/0009-secure-desktop-helper.md`); without it, the normal-user
+      tray app never weakens or bypasses Windows security.
 
 ## R4. Media and presentation keys
 

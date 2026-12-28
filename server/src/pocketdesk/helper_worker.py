@@ -11,6 +11,7 @@ import logging
 import os
 import sys
 import time
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any
 
@@ -183,7 +184,12 @@ def main() -> int:
     if log_dir.is_dir():
         try:
             handlers.append(
-                logging.FileHandler(log_dir / "helper_worker.log", encoding="utf-8")
+                RotatingFileHandler(
+                    log_dir / "helper_worker.log",
+                    maxBytes=1_048_576,
+                    backupCount=2,
+                    encoding="utf-8",
+                )
             )
         except OSError:
             pass

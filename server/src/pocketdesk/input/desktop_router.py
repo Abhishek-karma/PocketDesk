@@ -232,6 +232,8 @@ class DesktopAwareScreen:
         self._helper = helper
         self._detector = detector
         self._last_jpeg: dict[bytes, CapturedFrame] = {}
+        self._last_scale: float = 0.5
+        self._last_quality: int = 60
 
     def probe(self) -> None:
         self._local.probe()
@@ -255,8 +257,8 @@ class DesktopAwareScreen:
             CaptureReq(
                 op="capture",
                 monitor=monitor,
-                scale=0.5,
-                quality=60,
+                scale=self._last_scale,
+                quality=self._last_quality,
                 with_cursor=with_cursor,
             )
         )
@@ -295,6 +297,8 @@ class DesktopAwareScreen:
         )
 
     def encode(self, raw: RawCapture, scale: float, quality: int) -> CapturedFrame:
+        self._last_scale = max(0.06, min(1.0, float(scale)))
+        self._last_quality = max(10, min(95, int(quality)))
         cached = self._last_jpeg.get(raw.bgra)
         if cached is not None:
             if (

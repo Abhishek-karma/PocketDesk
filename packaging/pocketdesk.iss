@@ -1,8 +1,8 @@
 ; PocketDesk per-machine installer (Inno Setup 6).
-; Build with: ISCC.exe /DMyAppVersion=0.1.1 pocketdesk.iss
+; Build with: ISCC.exe /DMyAppVersion=0.1.2 pocketdesk.iss
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.1.1"
+  #define MyAppVersion "0.1.2"
 #endif
 
 #define MyAppName "PocketDesk"
@@ -57,3 +57,5 @@ Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChang
 
 [UninstallRun]
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""{#FirewallRuleName}"""; Flags: runhidden; RunOnceId: "RemovePocketDeskFirewallRule"
+Filename: "{sys}\sc.exe"; Parameters: "stop PocketDeskHelper"; Flags: runhidden; RunOnceId: "StopPocketDeskHelper"
+Filename: "{sys}\sc.exe"; Parameters: "delete PocketDeskHelper"; Flags: runhidden; RunOnceId: "DeletePocketDeskHelper"

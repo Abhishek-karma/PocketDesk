@@ -200,11 +200,14 @@ def build_input_events(
             )
     elif isinstance(req, ZoomReq):
         if req.steps:
-            events.append(("key", (0x11, 0, 0)))
+            ctrl_already_held = 0x11 in held_vks
+            if not ctrl_already_held:
+                events.append(("key", (0x11, 0, 0)))
             direction = (120 if req.steps > 0 else -120) & 0xFFFFFFFF
             for _ in range(abs(req.steps)):
                 events.append(("mouse", (0, 0, direction, _MOUSEEVENTF_WHEEL)))
-            events.append(("key", (0x11, 0, _KEYEVENTF_KEYUP)))
+            if not ctrl_already_held:
+                events.append(("key", (0x11, 0, _KEYEVENTF_KEYUP)))
     elif isinstance(req, TapAbsReq):
         nx, ny = norm_fn(req.x, req.y, req.rect)
         move = _MOUSEEVENTF_MOVE | _MOUSEEVENTF_ABSOLUTE | _MOUSEEVENTF_VIRTUALDESK
