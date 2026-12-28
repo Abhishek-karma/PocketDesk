@@ -225,7 +225,19 @@ class DesktopAwareScreen:
 
     def grab(self, monitor: int, with_cursor: bool = True) -> RawCapture:
         if not _is_secure(self._detector):
-            return self._local.grab(monitor, with_cursor=with_cursor)  # type: ignore[no-any-return]
+            try:
+                return self._local.grab(monitor, with_cursor=with_cursor)  # type: ignore[no-any-return]
+            except Exception as exc:
+                # Desktop transitions (Win+L, UAC) can race right between
+                # OpenInputDesktop() and mss BitBlt(). Fall through to the
+                # helper instead of killing the screen stream.
+                if _is_secure(self._detector) or "BitBlt" in str(exc):
+                    LOGGER.debug(
+                        "local grab failed during desktop switch; trying helper: %s",
+                        type(exc).__name__,
+                    )
+                else:
+                    raise
         response = self._helper.request(
             CaptureReq(
                 op="capture",

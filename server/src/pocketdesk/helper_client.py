@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
+from typing import Any
 
 from pocketdesk.helper_pipe import (
     close_pipe,
@@ -35,10 +36,10 @@ class HelperClient:
         self,
         pipe_name: str = PIPE_NAME,
         *,
-        opener: Callable[[str], int] | None = None,
-        writer: Callable[[int, bytes], None] | None = None,
-        reader: Callable[[int], bytes] | None = None,
-        closer: Callable[[int], None] | None = None,
+        opener: Callable[[str], Any] | None = None,
+        writer: Callable[[Any, bytes], None] | None = None,
+        reader: Callable[[Any], bytes] | None = None,
+        closer: Callable[[Any], None] | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._pipe_name = pipe_name
@@ -48,7 +49,7 @@ class HelperClient:
         self._closer = closer or (lambda handle: close_pipe(handle, disconnect=False))
         self._clock = clock
         self._lock = threading.Lock()
-        self._handle: int | None = None
+        self._handle: Any | None = None
         self._retry_after = 0.0
 
     def request(self, req: HelperRequest) -> HelperResponse | None:
@@ -81,7 +82,7 @@ class HelperClient:
                 self._closer(self._handle)
                 self._handle = None
 
-    def _ensure_connected(self, now: float) -> int | None:
+    def _ensure_connected(self, now: float) -> Any | None:
         if self._handle is not None:
             return self._handle
         try:

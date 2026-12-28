@@ -11,6 +11,8 @@ import logging
 import os
 import sys
 import time
+from pathlib import Path
+from typing import Any
 
 from pocketdesk.desktop import detect_desktop_state
 from pocketdesk.helper_capture import HelperCaptureThread
@@ -127,7 +129,7 @@ def serve_forever(pipe_name: str = PIPE_NAME) -> None:
 
 
 def _serve_connection(
-    pipe: int,
+    pipe: Any,
     capture: HelperCaptureThread,
     injector: HelperInputThread,
 ) -> None:
@@ -174,9 +176,24 @@ def _enable_dpi_awareness() -> None:
 
 
 def main() -> int:
+    handlers: list[logging.Handler] = []
+    log_dir = (
+        Path(os.environ.get("PROGRAMDATA", r"C:\ProgramData")) / "PocketDesk-Helper"
+    )
+    if log_dir.is_dir():
+        try:
+            handlers.append(
+                logging.FileHandler(log_dir / "helper_worker.log", encoding="utf-8")
+            )
+        except OSError:
+            pass
+    if not handlers:
+        handlers.append(logging.StreamHandler())
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        handlers=handlers,
+        force=True,
     )
     _enable_dpi_awareness()
     serve_forever()

@@ -13,6 +13,7 @@ from __future__ import annotations
 import ctypes
 import logging
 import sys
+from typing import Any
 
 from pocketdesk.helper_protocol import (
     LENGTH_HEADER,
@@ -144,7 +145,7 @@ def active_console_user_sid(session_id: int) -> str | None:
         kernel32.LocalFree(sid_text)
 
 
-def read_pipe_frame(handle: int) -> bytes:
+def read_pipe_frame(handle: Any) -> bytes:
     """Read one length-prefixed frame from a Windows pipe handle."""
     header = _read_exact(handle, LENGTH_HEADER.size)
     (length,) = LENGTH_HEADER.unpack(header)
@@ -153,7 +154,7 @@ def read_pipe_frame(handle: int) -> bytes:
     return _read_exact(handle, length)
 
 
-def write_pipe_frame(handle: int, frame: bytes) -> None:
+def write_pipe_frame(handle: Any, frame: bytes) -> None:
     """Write a complete frame to a Windows pipe handle."""
     import win32file  # type: ignore[import-untyped]
 
@@ -166,7 +167,7 @@ def write_pipe_frame(handle: int, frame: bytes) -> None:
         written += int(count)
 
 
-def _read_exact(handle: int, count: int) -> bytes:
+def _read_exact(handle: Any, count: int) -> bytes:
     import win32file
 
     chunks: list[bytes] = []
@@ -180,7 +181,7 @@ def _read_exact(handle: int, count: int) -> bytes:
     return b"".join(chunks)
 
 
-def verify_client_session(handle: int, expected_session_id: int) -> bool:
+def verify_client_session(handle: Any, expected_session_id: int) -> bool:
     """Verify the connected pipe client PID runs in ``expected_session_id``."""
     if sys.platform != "win32":
         return True
@@ -209,8 +210,12 @@ def verify_client_session(handle: int, expected_session_id: int) -> bool:
 def create_server_pipe(
     console_user_sid: str | None,
     pipe_name: str = PIPE_NAME,
-) -> int:
-    """Create one local-only, ACL-protected named-pipe server instance."""
+) -> Any:
+    """Create one local-only, ACL-protected named-pipe server instance.
+
+    Returns the ``PyHANDLE`` itself (converting to ``int`` drops the reference
+    and immediately closes the pipe on Windows).
+    """
     import win32pipe  # type: ignore[import-untyped]
     import win32security  # type: ignore[import-untyped]
 
@@ -221,7 +226,7 @@ def create_server_pipe(
     sa = win32security.SECURITY_ATTRIBUTES()
     sa.SECURITY_DESCRIPTOR = sd
     sa.bInheritHandle = False
-    handle = win32pipe.CreateNamedPipe(
+    return win32pipe.CreateNamedPipe(
         pipe_name,
         _PIPE_ACCESS_DUPLEX,
         _PIPE_TYPE_BYTE
@@ -234,10 +239,9 @@ def create_server_pipe(
         0,
         sa,
     )
-    return int(handle)
 
 
-def wait_for_client(handle: int) -> bool:
+def wait_for_client(handle: Any) -> bool:
     """Block until a client connects to ``handle``."""
     import pywintypes  # type: ignore[import-untyped]
     import win32pipe
@@ -252,7 +256,7 @@ def wait_for_client(handle: int) -> bool:
         return False
 
 
-def open_client_pipe(pipe_name: str = PIPE_NAME, timeout_ms: int = 500) -> int:
+def open_client_pipe(pipe_name: str = PIPE_NAME, timeout_ms: int = 500) -> Any:
     """Open the local helper named pipe as a normal-user client."""
     import pywintypes
     import win32file
@@ -262,7 +266,7 @@ def open_client_pipe(pipe_name: str = PIPE_NAME, timeout_ms: int = 500) -> int:
         win32pipe.WaitNamedPipe(pipe_name, timeout_ms)
     except pywintypes.error:
         pass
-    handle = win32file.CreateFile(
+    return win32file.CreateFile(
         pipe_name,
         win32file.GENERIC_READ | win32file.GENERIC_WRITE,
         0,
@@ -271,10 +275,9 @@ def open_client_pipe(pipe_name: str = PIPE_NAME, timeout_ms: int = 500) -> int:
         0,
         None,
     )
-    return int(handle)
 
 
-def close_pipe(handle: int, *, disconnect: bool = False) -> None:
+def close_pipe(handle: Any, *, disconnect: bool = False) -> None:
     """Disconnect (server) and close a Windows pipe handle safely."""
     import win32file
     import win32pipe
