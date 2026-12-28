@@ -379,3 +379,38 @@ def test_pynput_mouse_move_ignores_none_position() -> None:
 
     mouse = PynputMouse(controller=LockedController())
     mouse.move(5, 5)  # Must not raise or spam tracebacks.
+
+
+def test_pynput_mouse_uses_relative_move_callback() -> None:
+    calls: list[tuple[int, int]] = []
+
+    class ShouldNotMove:
+        def move(self, dx: int, dy: int) -> None:
+            raise AssertionError("controller.move must not be called")
+
+        def click(self, button: object, count: int = 1) -> None:
+            return None
+
+        def press(self, button: object) -> None:
+            return None
+
+        def release(self, button: object) -> None:
+            return None
+
+        def scroll(self, dx: int, dy: int) -> None:
+            return None
+
+        @property
+        def position(self) -> tuple[int, int]:
+            return (0, 0)
+
+        @position.setter
+        def position(self, value: object) -> None:
+            return None
+
+    mouse = PynputMouse(
+        controller=ShouldNotMove(),
+        relative_move=lambda dx, dy: calls.append((dx, dy)),
+    )
+    mouse.move(7, -3)
+    assert calls == [(7, -3)]

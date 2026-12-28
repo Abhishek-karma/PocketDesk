@@ -87,6 +87,9 @@ class DesktopAwareMouse:
         if self._was_secure and not secure:
             self._helper.request(ReleaseAllReq(op="release_all"))
             self._logged_unavailable = False
+            from pocketdesk.input.mouse import restore_hidden_cursor_windows
+
+            restore_hidden_cursor_windows()
         self._was_secure = secure
         return secure
 
@@ -181,6 +184,9 @@ class DesktopAwareKeyboard:
         if self._was_secure and not secure:
             self._helper.request(ReleaseAllReq(op="release_all"))
             self._logged_unavailable = False
+            from pocketdesk.input.mouse import restore_hidden_cursor_windows
+
+            restore_hidden_cursor_windows()
         self._was_secure = secure
         return secure
 
