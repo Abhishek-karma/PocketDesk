@@ -46,6 +46,8 @@ class DeskClient {
       StreamController<Map<String, dynamic>>.broadcast();
   final StreamController<Map<String, dynamic>> _clipboardEvents =
       StreamController<Map<String, dynamic>>.broadcast();
+  final StreamController<Map<String, dynamic>> _clipboardChanges =
+      StreamController<Map<String, dynamic>>.broadcast();
   final StreamController<Map<String, dynamic>> _serverErrors =
       StreamController<Map<String, dynamic>>.broadcast();
 
@@ -53,6 +55,7 @@ class DeskClient {
   Stream<Uint8List> get screenFrames => _screenFrames.stream;
   Stream<Map<String, dynamic>> get fileEvents => _fileEvents.stream;
   Stream<Map<String, dynamic>> get clipboardEvents => _clipboardEvents.stream;
+  Stream<Map<String, dynamic>> get clipboardChanges => _clipboardChanges.stream;
   Stream<Map<String, dynamic>> get serverErrors => _serverErrors.stream;
 
   WebSocket? _socket;
@@ -63,6 +66,7 @@ class DeskClient {
   Timer? _reconnectTimer;
   Timer? _handshakeTimer;
   bool _ready = false;
+  bool _opening = false;
   bool _manualClose = false;
   bool _disposed = false;
   int _attempt = 0;
@@ -74,8 +78,23 @@ class DeskClient {
     await _open();
   }
 
-  Future<void> _open() async {
+  /// Trigger an immediate reconnect after returning from background, or send
+  /// a ping so a silently frozen socket drops and reconnects quickly.
+  void reconnectIfNeeded() {
     if (_disposed || _manualClose) return;
+    if (_ready && _socket != null) {
+      _sendPing();
+      return;
+    }
+    if (_opening) return;
+    _reconnectTimer?.cancel();
+    _attempt = 0;
+    unawaited(_open());
+  }
+
+  Future<void> _open() async {
+    if (_disposed || _manualClose || _opening) return;
+    _opening = true;
     _reconnectTimer?.cancel();
     _handshakeTimer?.cancel();
     _stopPing();
@@ -146,6 +165,8 @@ class DeskClient {
       _scheduleReconnect();
     } on TimeoutException {
       _scheduleReconnect();
+    } finally {
+      _opening = false;
     }
   }
 
@@ -234,6 +255,8 @@ class DeskClient {
       _fileEvents.add(message);
     } else if (type == 'clipboard_ok' || type == 'clipboard_data') {
       _clipboardEvents.add(message);
+    } else if (type == 'clipboard_changed') {
+      _clipboardChanges.add(message);
     } else if (type == 'error') {
       final code = message['code'] is String ? message['code'] as String : '';
       if (message['id'] is String) {
@@ -308,6 +331,7 @@ class DeskClient {
     await _screenFrames.close();
     await _fileEvents.close();
     await _clipboardEvents.close();
+    await _clipboardChanges.close();
     await _serverErrors.close();
   }
 }

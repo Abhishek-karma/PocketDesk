@@ -138,6 +138,7 @@ class WebSocketServerDispatch(WebSocketServerProtocol):
             Click,
             ClipboardGet,
             ClipboardSet,
+            ClipboardWatch,
             Down,
             FileBegin,
             FileCancel,
@@ -171,6 +172,8 @@ class WebSocketServerDispatch(WebSocketServerProtocol):
             return "input.media"
         if isinstance(message, (ClipboardSet, ClipboardGet)):
             return "clipboard.text"
+        if isinstance(message, ClipboardWatch):
+            return "clipboard.text" if message.enabled else None
         if isinstance(message, System):
             # v1 keeps the server-capability rule; v2 adds the per-device
             # ``input.system`` permission.

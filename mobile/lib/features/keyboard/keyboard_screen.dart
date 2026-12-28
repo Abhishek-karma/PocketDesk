@@ -17,6 +17,10 @@ class KeyboardScreen extends StatefulWidget {
     this.onCustomShortcutsChanged,
     this.readClipboard,
     this.writeClipboard,
+    this.clipboardAllowed = true,
+    this.autoSync = false,
+    this.onAutoSyncChanged,
+    this.onClipboardSynced,
   });
 
   final DeskClient? client;
@@ -26,6 +30,10 @@ class KeyboardScreen extends StatefulWidget {
   final ValueChanged<List<CustomShortcut>>? onCustomShortcutsChanged;
   final ClipboardReader? readClipboard;
   final ClipboardWriter? writeClipboard;
+  final bool clipboardAllowed;
+  final bool autoSync;
+  final ValueChanged<bool>? onAutoSyncChanged;
+  final ValueChanged<String>? onClipboardSynced;
 
   @override
   State<KeyboardScreen> createState() => _KeyboardScreenState();
@@ -288,6 +296,19 @@ class _KeyboardScreenState extends State<KeyboardScreen> {
                         }
                       : null,
                 ),
+              ActionChip(
+                avatar: const Icon(Icons.mouse_outlined, size: 18),
+                label: const Text('Middle click'),
+                onPressed: enabled
+                    ? () {
+                        widget.client?.send({
+                          't': 'click',
+                          'b': 'middle',
+                          'n': 1,
+                        });
+                      }
+                    : null,
+              ),
               for (final custom in widget.customShortcuts)
                 Tooltip(
                   message: formatShortcutKeys(custom.keys),
@@ -319,6 +340,10 @@ class _KeyboardScreenState extends State<KeyboardScreen> {
             client: widget.client,
             connected: widget.connected,
             available: widget.caps.contains('clipboard'),
+            allowed: widget.clipboardAllowed,
+            autoSync: widget.autoSync,
+            onAutoSyncChanged: widget.onAutoSyncChanged,
+            onSyncedText: widget.onClipboardSynced,
             readClipboard: widget.readClipboard,
             writeClipboard: widget.writeClipboard,
           ),

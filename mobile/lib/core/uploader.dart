@@ -160,6 +160,21 @@ class FileUploader {
     client.send({'t': 'file_cancel', 'id': id});
   }
 
+  /// Fail in-flight uploads immediately when the connection drops.
+  void abortPending([String message = 'Disconnected']) {
+    final error = FileUploadException('offline', message);
+    for (final completer in _pending.values) {
+      if (!completer.isCompleted) completer.completeError(error);
+    }
+    for (final waiter in _creditWaiters.values) {
+      if (!waiter.isCompleted) waiter.completeError(error);
+    }
+    _pending.clear();
+    _progress.clear();
+    _creditBytes.clear();
+    _creditWaiters.clear();
+  }
+
   void _onEvent(Map<String, dynamic> event) {
     final id = event['id'];
     if (id is! String) return;

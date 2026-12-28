@@ -22,6 +22,7 @@ from pocketdesk.protocol.client_messages import (
     ClientMessage,
     ClipboardGet,
     ClipboardSet,
+    ClipboardWatch,
     ControlRequest,
     Down,
     FileBegin,
@@ -51,6 +52,7 @@ from pocketdesk.protocol.client_messages import (
 )
 from pocketdesk.protocol.server_messages import (
     Caps,
+    ClipboardChanged,
     ClipboardData,
     ClipboardOk,
     Error,
@@ -76,10 +78,12 @@ __all__ = [
     "Caps",
     "Click",
     "ClientMessage",
+    "ClipboardChanged",
     "ClipboardData",
     "ClipboardGet",
     "ClipboardOk",
     "ClipboardSet",
+    "ClipboardWatch",
     "ControlRequest",
     "Down",
     "Error",

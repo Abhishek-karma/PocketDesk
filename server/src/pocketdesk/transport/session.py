@@ -57,6 +57,7 @@ class Session:
     streaming: bool = False
     last_activity: float = 0.0
     presenting: bool = False
+    clipboard_watch: bool = False
     # Per-device permission set enforced in dispatch (R3).
     permissions: frozenset[str] | None = None
     is_controller: bool = True

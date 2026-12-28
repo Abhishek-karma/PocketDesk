@@ -15,6 +15,13 @@ _GMEM_MOVEABLE = 0x0002
 _RETRY_ATTEMPTS = 5
 _RETRY_DELAY_S = 0.02
 
+_EXCLUDE_FORMAT_NAMES = (
+    "ExcludeClipboardContentFromMonitorProcessing",
+    "Clipboard Viewer Ignore",
+)
+_HISTORY_FORMAT_NAME = "CanIncludeInClipboardHistory"
+_CLOUD_FORMAT_NAME = "CanUploadToCloudClipboard"
+
 
 def encode_utf16le_z(text: str) -> bytes:
     """Encode Unicode text as NUL-terminated UTF-16LE bytes for Win32."""
@@ -28,6 +35,20 @@ def decode_utf16le_z(raw: bytes) -> str:
     return text if nul_index == -1 else text[:nul_index]
 
 
+def is_excluded_clipboard(
+    *,
+    excluded_flag: bool = False,
+    history_allowed: int | None = None,
+    cloud_allowed: int | None = None,
+) -> bool:
+    """Return True when clipboard metadata forbids monitoring or syncing."""
+    if excluded_flag:
+        return True
+    if history_allowed is not None and history_allowed == 0:
+        return True
+    return cloud_allowed is not None and cloud_allowed == 0
+
+
 class WindowsClipboard:
     """Read and write plain Unicode text on the Windows clipboard."""
 
@@ -39,6 +60,7 @@ class WindowsClipboard:
     ) -> None:
         self._user32 = user32
         self._kernel32 = kernel32
+        self._format_ids: dict[str, int] = {}
 
     def _handles(self) -> tuple[Any, Any]:
         if self._user32 is not None and self._kernel32 is not None:
@@ -56,6 +78,10 @@ class WindowsClipboard:
         user32.EmptyClipboard.restype = wintypes.BOOL
         user32.IsClipboardFormatAvailable.argtypes = [wintypes.UINT]
         user32.IsClipboardFormatAvailable.restype = wintypes.BOOL
+        user32.RegisterClipboardFormatW.argtypes = [wintypes.LPCWSTR]
+        user32.RegisterClipboardFormatW.restype = wintypes.UINT
+        user32.GetClipboardSequenceNumber.argtypes = []
+        user32.GetClipboardSequenceNumber.restype = wintypes.DWORD
         user32.GetClipboardData.argtypes = [wintypes.UINT]
         user32.GetClipboardData.restype = wintypes.HANDLE
         user32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
@@ -76,6 +102,34 @@ class WindowsClipboard:
         self._kernel32 = kernel32
         return user32, kernel32
 
+    def _format_id(self, user32: Any, name: str) -> int:
+        cached = self._format_ids.get(name)
+        if cached is not None:
+            return cached
+        fmt = int(user32.RegisterClipboardFormatW(name))
+        if fmt:
+            self._format_ids[name] = fmt
+        return fmt
+
+    @staticmethod
+    def _read_dword(user32: Any, kernel32: Any, fmt: int) -> int | None:
+        if not fmt or not user32.IsClipboardFormatAvailable(fmt):
+            return None
+        handle = user32.GetClipboardData(fmt)
+        if not handle:
+            return None
+        size = int(kernel32.GlobalSize(handle))
+        if size < 4:
+            return None
+        pointer = kernel32.GlobalLock(handle)
+        if not pointer:
+            return None
+        try:
+            raw = ctypes.string_at(pointer, 4)
+            return int.from_bytes(raw, "little", signed=False)
+        finally:
+            kernel32.GlobalUnlock(handle)
+
     @staticmethod
     def _open(user32: Any) -> None:
         for attempt in range(_RETRY_ATTEMPTS):
@@ -84,6 +138,44 @@ class WindowsClipboard:
             if attempt + 1 < _RETRY_ATTEMPTS:
                 time.sleep(_RETRY_DELAY_S)
         raise OSError("clipboard is currently busy")
+
+    def sequence_number(self) -> int:
+        """Return the Windows clipboard change counter without opening it."""
+        user32, _ = self._handles()
+        return int(user32.GetClipboardSequenceNumber())
+
+    def is_sensitive(self) -> bool:
+        """Return True if clipboard formats mark the content excluded/sensitive."""
+        user32, kernel32 = self._handles()
+        excluded = any(
+            fmt and bool(user32.IsClipboardFormatAvailable(fmt))
+            for fmt in (self._format_id(user32, n) for n in _EXCLUDE_FORMAT_NAMES)
+        )
+        if excluded:
+            return True
+        history_fmt = self._format_id(user32, _HISTORY_FORMAT_NAME)
+        cloud_fmt = self._format_id(user32, _CLOUD_FORMAT_NAME)
+        has_history = bool(
+            history_fmt and user32.IsClipboardFormatAvailable(history_fmt)
+        )
+        has_cloud = bool(cloud_fmt and user32.IsClipboardFormatAvailable(cloud_fmt))
+        if not has_history and not has_cloud:
+            return False
+        self._open(user32)
+        try:
+            history_val = (
+                self._read_dword(user32, kernel32, history_fmt) if has_history else None
+            )
+            cloud_val = (
+                self._read_dword(user32, kernel32, cloud_fmt) if has_cloud else None
+            )
+            return is_excluded_clipboard(
+                excluded_flag=False,
+                history_allowed=history_val,
+                cloud_allowed=cloud_val,
+            )
+        finally:
+            user32.CloseClipboard()
 
     def get_text(self) -> str:
         user32, kernel32 = self._handles()

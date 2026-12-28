@@ -253,6 +253,11 @@ class ClipboardGet(_Model):
     t: Literal["clipboard_get"]
 
 
+class ClipboardWatch(_Model):
+    t: Literal["clipboard_watch"]
+    enabled: bool
+
+
 CLIENT_MODELS = (
     Hello,
     PairRequest,
@@ -283,6 +288,7 @@ CLIENT_MODELS = (
     FileCancel,
     ClipboardSet,
     ClipboardGet,
+    ClipboardWatch,
 )
 MESSAGE_TYPES: frozenset[str] = frozenset(
     {
@@ -315,6 +321,7 @@ MESSAGE_TYPES: frozenset[str] = frozenset(
         "file_cancel",
         "clipboard_set",
         "clipboard_get",
+        "clipboard_watch",
     }
 )
 
@@ -347,7 +354,8 @@ ClientMessage = Annotated[
     | FileEnd
     | FileCancel
     | ClipboardSet
-    | ClipboardGet,
+    | ClipboardGet
+    | ClipboardWatch,
     Field(discriminator="t"),
 ]
 _ADAPTER: TypeAdapter[ClientMessage] = TypeAdapter(ClientMessage)

@@ -1,54 +1,17 @@
 import 'dart:async';
-import 'dart:convert';
 
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/clipboard_sync.dart';
 import '../../core/client.dart';
+import '../../core/friendly_errors.dart';
+import '../../core/theme.dart';
 
-const int maxClipboardChars = 16384;
-const int maxClipboardUtf8Bytes = 49152;
+export '../../core/clipboard_sync.dart'
+    show maxClipboardChars, maxClipboardUtf8Bytes, validateOutgoingClipboardText;
 
 typedef ClipboardReader = Future<String?> Function();
 typedef ClipboardWriter = Future<void> Function(String text);
-
-/// Validates text before sending `clipboard_set`; never echoes contents.
-String? validateOutgoingClipboardText(String text) {
-  if (text.length > maxClipboardChars) {
-    return 'Clipboard text is too long (max $maxClipboardChars characters).';
-  }
-  for (final unit in text.codeUnits) {
-    if (unit >= 0xD800 && unit <= 0xDFFF) {
-      // Allow valid UTF-16 surrogate pairs only (validated below via runes).
-      continue;
-    }
-    if (unit != 0x09 &&
-        unit != 0x0A &&
-        unit != 0x0D &&
-        ((unit >= 0x00 && unit <= 0x1F) || (unit >= 0x7F && unit <= 0x9F))) {
-      return 'Clipboard contains unsupported control characters.';
-    }
-  }
-  for (var i = 0; i < text.length; i += 1) {
-    final unit = text.codeUnitAt(i);
-    if (unit >= 0xD800 && unit <= 0xDBFF) {
-      if (i + 1 >= text.length) {
-        return 'Clipboard contains invalid Unicode text.';
-      }
-      final next = text.codeUnitAt(i + 1);
-      if (next < 0xDC00 || next > 0xDFFF) {
-        return 'Clipboard contains invalid Unicode text.';
-      }
-      i += 1;
-    } else if (unit >= 0xDC00 && unit <= 0xDFFF) {
-      return 'Clipboard contains invalid Unicode text.';
-    }
-  }
-  if (utf8.encode(text).length > maxClipboardUtf8Bytes) {
-    return 'Clipboard text exceeds the $maxClipboardUtf8Bytes byte limit.';
-  }
-  return null;
-}
 
 class ClipboardBar extends StatefulWidget {
   const ClipboardBar({
@@ -56,6 +19,10 @@ class ClipboardBar extends StatefulWidget {
     required this.client,
     required this.connected,
     required this.available,
+    this.allowed = true,
+    this.autoSync = false,
+    this.onAutoSyncChanged,
+    this.onSyncedText,
     this.readClipboard,
     this.writeClipboard,
   });
@@ -63,6 +30,10 @@ class ClipboardBar extends StatefulWidget {
   final DeskClient? client;
   final bool connected;
   final bool available;
+  final bool allowed;
+  final bool autoSync;
+  final ValueChanged<bool>? onAutoSyncChanged;
+  final ValueChanged<String>? onSyncedText;
   final ClipboardReader? readClipboard;
   final ClipboardWriter? writeClipboard;
 
@@ -77,7 +48,11 @@ class _ClipboardBarState extends State<ClipboardBar> {
   bool _busy = false;
 
   bool get _enabled =>
-      widget.connected && widget.available && widget.client != null && !_busy;
+      widget.connected &&
+      widget.available &&
+      widget.allowed &&
+      widget.client != null &&
+      !_busy;
 
   @override
   void initState() {
@@ -91,6 +66,10 @@ class _ClipboardBarState extends State<ClipboardBar> {
     if (oldWidget.client != widget.client) {
       _detach();
       _attach(widget.client);
+    } else if ((!widget.connected || !widget.allowed || !widget.available) &&
+        _pending != null &&
+        !_pending!.isCompleted) {
+      _pending!.complete({'t': 'error', 'code': 'closed', 'msg': 'Disconnected.'});
     }
   }
 
@@ -123,7 +102,7 @@ class _ClipboardBarState extends State<ClipboardBar> {
     _errSub = null;
     final pending = _pending;
     if (pending != null && !pending.isCompleted) {
-      pending.complete({'t': 'error', 'msg': 'Disconnected.'});
+      pending.complete({'t': 'error', 'code': 'closed', 'msg': 'Disconnected.'});
     }
     _pending = null;
   }
@@ -135,11 +114,10 @@ class _ClipboardBarState extends State<ClipboardBar> {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
-  Future<String?> _readLocal() async {
+  Future<ClipboardReadResult> _readLocal() async {
     final reader = widget.readClipboard;
-    if (reader != null) return reader();
-    final data = await Clipboard.getData(Clipboard.kTextPlain);
-    return data?.text;
+    if (reader != null) return ClipboardReadResult(text: await reader());
+    return readPhoneClipboardSafely();
   }
 
   Future<void> _writeLocal(String text) async {
@@ -148,7 +126,7 @@ class _ClipboardBarState extends State<ClipboardBar> {
       await writer(text);
       return;
     }
-    await Clipboard.setData(ClipboardData(text: text));
+    await writePhoneClipboard(text);
   }
 
   Future<Map<String, dynamic>?> _awaitReply(
@@ -160,24 +138,29 @@ class _ClipboardBarState extends State<ClipboardBar> {
     _pending = completer;
     try {
       if (!client.send(payload)) {
-        _showStatus('Not connected.');
+        _showStatus(friendlyErrorFor('', code: 'closed').message);
         return null;
       }
       return await completer.future.timeout(const Duration(seconds: 5));
     } on TimeoutException {
-      _showStatus('PC did not respond to clipboard request.');
+      _showStatus(friendlyErrorFor('', code: 'timeout').message);
       return null;
     } finally {
       if (identical(_pending, completer)) _pending = null;
     }
   }
 
-  Future<void> _sendClipboard() async {
+  Future<void> _pasteOnPc() async {
     if (!_enabled) return;
     setState(() => _busy = true);
     try {
-      final text = await _readLocal();
-      if (text == null) {
+      final read = await _readLocal();
+      if (read.sensitive) {
+        _showStatus('Skipped sensitive clipboard item.');
+        return;
+      }
+      final text = read.text;
+      if (text == null || text.isEmpty) {
         _showStatus('Phone clipboard has no text.');
         return;
       }
@@ -186,22 +169,38 @@ class _ClipboardBarState extends State<ClipboardBar> {
         _showStatus(validationError);
         return;
       }
+      widget.onSyncedText?.call(text);
       final reply = await _awaitReply({'t': 'clipboard_set', 's': text});
       if (reply == null) return;
-      if (reply['t'] == 'clipboard_ok') {
-        _showStatus('Sent ${text.runes.length} chars to PC clipboard.');
+      if (reply['t'] != 'clipboard_ok') {
+        final code = reply['code'] is String ? reply['code'] as String : '';
+        final raw = reply['msg'] is String ? reply['msg'] as String : '';
+        _showStatus(friendlyErrorFor(raw, code: code).message);
+        return;
+      }
+      // Only send Ctrl+V after clipboard_ok AND if still connected/permitted.
+      if (!mounted ||
+          !widget.connected ||
+          !widget.allowed ||
+          !widget.available ||
+          widget.client == null) {
+        return;
+      }
+      final pasted = widget.client!.send({
+        't': 'hotkey',
+        'keys': ['ctrl', 'v'],
+      });
+      if (pasted) {
+        _showStatus('Pasted ${text.runes.length} chars on PC.');
       } else {
-        final msg = reply['msg'] is String
-            ? reply['msg'] as String
-            : 'Could not update PC clipboard.';
-        _showStatus(msg);
+        _showStatus(friendlyErrorFor('', code: 'closed').message);
       }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  Future<void> _getClipboard() async {
+  Future<void> _copyFromPc() async {
     if (!_enabled) return;
     setState(() => _busy = true);
     try {
@@ -210,16 +209,16 @@ class _ClipboardBarState extends State<ClipboardBar> {
       if (reply['t'] == 'clipboard_data' && reply['s'] is String) {
         final text = reply['s'] as String;
         final truncated = reply['truncated'] == true;
+        widget.onSyncedText?.call(text);
         await _writeLocal(text);
         final suffix = truncated ? ' (truncated)' : '';
         _showStatus(
           'Copied ${text.runes.length} chars from PC clipboard$suffix.',
         );
       } else {
-        final msg = reply['msg'] is String
-            ? reply['msg'] as String
-            : 'Could not read PC clipboard.';
-        _showStatus(msg);
+        final code = reply['code'] is String ? reply['code'] as String : '';
+        final raw = reply['msg'] is String ? reply['msg'] as String : '';
+        _showStatus(friendlyErrorFor(raw, code: code).message);
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -229,33 +228,56 @@ class _ClipboardBarState extends State<ClipboardBar> {
   @override
   Widget build(BuildContext context) {
     final hint = !widget.available
-        ? 'Clipboard is unavailable on this PC.'
-        : 'Manual only — nothing syncs until you tap a button.';
+        ? "Clipboard isn't available on this PC right now."
+        : !widget.allowed
+        ? 'Clipboard permission is turned off. Enable clipboard.text for this phone under Devices in PocketDesk on your PC.'
+        : 'Paste on PC sets the PC clipboard and presses Ctrl+V only after the PC confirms.';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const Divider(),
-        const SizedBox(height: 16),
-        Text('Clipboard text', style: Theme.of(context).textTheme.titleMedium),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
+        const SizedBox(height: PocketDeskSpacing.s16),
+        Text('Clipboard', style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: PocketDeskSpacing.s8),
+        Row(
           children: [
-            OutlinedButton.icon(
-              onPressed: _enabled ? _sendClipboard : null,
-              icon: const Icon(Icons.upload, size: 18),
-              label: const Text('Send clipboard'),
+            Expanded(
+              child: FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(0, PocketDeskTargets.standard),
+                ),
+                onPressed: _enabled ? _pasteOnPc : null,
+                icon: const Icon(Icons.content_paste, size: 18),
+                label: const Text('Paste on PC'),
+              ),
             ),
-            OutlinedButton.icon(
-              onPressed: _enabled ? _getClipboard : null,
-              icon: const Icon(Icons.download, size: 18),
-              label: const Text('Get clipboard'),
+            const SizedBox(width: PocketDeskSpacing.s8),
+            Expanded(
+              child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(0, PocketDeskTargets.standard),
+                ),
+                onPressed: _enabled ? _copyFromPc : null,
+                icon: const Icon(Icons.content_copy, size: 18),
+                label: const Text('Copy from PC'),
+              ),
             ),
           ],
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: PocketDeskSpacing.s8),
         Text(hint, style: Theme.of(context).textTheme.bodySmall),
+        if (widget.onAutoSyncChanged != null) ...[
+          const SizedBox(height: PocketDeskSpacing.s8),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Auto sync clipboard'),
+            subtitle: const Text(
+              'Foreground only · skips sensitive text · never saved or logged',
+            ),
+            value: widget.autoSync,
+            onChanged: widget.onAutoSyncChanged,
+          ),
+        ],
       ],
     );
   }
