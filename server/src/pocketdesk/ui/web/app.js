@@ -30,6 +30,8 @@
   const revokeAllBtn = document.getElementById("revoke-all-btn");
   const deviceList = document.getElementById("device-list");
   const allowSystemToggle = document.getElementById("allow-system-toggle");
+  const startupToggle = document.getElementById("startup-toggle");
+  const startupHint = document.getElementById("startup-hint");
   const settingsList = document.getElementById("settings-list");
   const navButtons = Array.from(document.querySelectorAll(".nav-btn"));
 
@@ -194,6 +196,15 @@
     metaCert.textContent = state.cert_fp_short || "—";
     pauseBtn.textContent = state.paused ? "Resume server" : "Pause server";
     allowSystemToggle.checked = Boolean(state.allow_system_actions);
+    if (startupToggle) {
+      startupToggle.checked = Boolean(state.start_with_windows);
+      startupToggle.disabled = !state.start_with_windows_supported;
+    }
+    if (startupHint) {
+      startupHint.textContent =
+        state.start_with_windows_note ||
+        "Starts PocketDesk in the system tray after you sign in.";
+    }
 
     if (hasConnected) {
       const active = state.connected[0];
@@ -287,6 +298,22 @@
   allowSystemToggle.addEventListener("change", () => {
     void callAction("set_allow_system", allowSystemToggle.checked);
   });
+  if (startupToggle) {
+    startupToggle.addEventListener("change", async () => {
+      const bridge = api();
+      if (!bridge || typeof bridge.set_start_with_windows !== "function") return;
+      try {
+        const ok = await bridge.set_start_with_windows(startupToggle.checked);
+        await refresh();
+        if (ok === false && lastState && lastState.start_with_windows_note) {
+          showError(lastState.start_with_windows_note);
+        }
+      } catch (_err) {
+        await refresh();
+        showError("Could not update Start with Windows. Try again or use the installer.");
+      }
+    });
+  }
 
   window.addEventListener("pywebviewready", () => {
     void refresh();

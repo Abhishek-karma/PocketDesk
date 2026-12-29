@@ -141,6 +141,34 @@ def test_window_api_states_qr_and_actions(
     ]
 
 
+def test_window_api_start_with_windows() -> None:
+    from pocketdesk.startup import StartupStatus
+
+    enabled = [False]
+
+    def get_status() -> StartupStatus:
+        return StartupStatus(supported=True, enabled=enabled[0], note="After sign-in.")
+
+    def set_status(value: bool) -> StartupStatus:
+        enabled[0] = value
+        return StartupStatus(supported=True, enabled=value, note="After sign-in.")
+
+    api = WindowApi(
+        lambda: _snapshot(),
+        _actions([]),
+        startup_status=get_status,
+        startup_setter=set_status,
+    )
+    state = api.get_state()
+    assert state["start_with_windows_supported"] is True
+    assert state["start_with_windows"] is False
+    assert state["start_with_windows_note"] == "After sign-in."
+    assert api.set_start_with_windows(True) is True
+    assert api.get_state()["start_with_windows"] is True
+    assert api.set_start_with_windows(False) is True
+    assert api.get_state()["start_with_windows"] is False
+
+
 def test_window_api_paused_hides_qr_and_resumes() -> None:
     calls: list[tuple[object, ...]] = []
     snap = _snapshot(paused=True)

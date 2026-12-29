@@ -9,6 +9,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from pocketdesk.startup import (
+    StartupStatus,
+    get_startup_status,
+    set_startup_enabled,
+)
 from pocketdesk.ui.status import StatusKind, tray_state, ui_state
 from pocketdesk.ui.tray import DEVICE_PERMISSIONS, format_last_seen
 
@@ -100,13 +105,29 @@ class WindowApi:
         actions: Any,
         hotkey: str = "",
         info_provider: Callable[[], WindowInfo] | None = None,
+        startup_status: Callable[[], StartupStatus] = get_startup_status,
+        startup_setter: Callable[[bool], StartupStatus] = set_startup_enabled,
     ) -> None:
         self._snapshot = snapshot
         self._actions = actions
         self._hotkey = hotkey
         self._info_provider = info_provider
+        self._startup_status = startup_status
+        self._startup_setter = startup_setter
+
+    def _safe_startup(self) -> StartupStatus:
+        try:
+            return self._startup_status()
+        except Exception:
+            LOGGER.debug("startup status check failed", exc_info=True)
+            return StartupStatus(
+                supported=False,
+                enabled=False,
+                note="Could not read Windows startup setting.",
+            )
 
     def get_state(self) -> dict[str, Any]:
+        startup = self._safe_startup()
         try:
             snap = self._snapshot()
             state = tray_state(snap)
@@ -119,6 +140,9 @@ class WindowApi:
                 "paused": False,
                 "panic_hotkey": self._hotkey,
                 "allow_system_actions": False,
+                "start_with_windows_supported": startup.supported,
+                "start_with_windows": startup.enabled,
+                "start_with_windows_note": startup.note,
                 "pairing_code": "",
                 "qr_data_uri": "",
                 "address": "",
@@ -186,6 +210,9 @@ class WindowApi:
             "paused": bool(snap.paused),
             "panic_hotkey": self._hotkey,
             "allow_system_actions": bool(snap.allow_system_actions),
+            "start_with_windows_supported": startup.supported,
+            "start_with_windows": startup.enabled,
+            "start_with_windows_note": startup.note,
             "pairing_code": str(getattr(snap, "pairing_code", "") or ""),
             "qr_data_uri": qr_uri,
             "address": info.address,
@@ -223,6 +250,14 @@ class WindowApi:
     def set_allow_system(self, enabled: bool) -> bool:
         self._actions.set_allow_system(bool(enabled))
         return True
+
+    def set_start_with_windows(self, enabled: bool) -> bool:
+        try:
+            status = self._startup_setter(bool(enabled))
+        except Exception:
+            LOGGER.warning("could not update Start with Windows", exc_info=True)
+            return False
+        return bool(status.supported and status.enabled == bool(enabled))
 
     def toggle_pause(self) -> bool:
         if self._snapshot().paused:
