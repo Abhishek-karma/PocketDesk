@@ -253,10 +253,33 @@ drop or real Windows input stays a **manual** check in
   contents and typed text are never logged.
 - **No outbound calls:** no telemetry, STUN/TURN, update check or relay.
 
-## Not in v1 / v1.1
+## Feature status matrix (verified against `main` at `499860c`)
 
-Internet relay / rendezvous, unattended access (no-person-at-the-PC sessions),
-UAC / lock-screen / sign-in-screen control, automatic background clipboard sync,
-audio streaming, iOS client, browser client, gamepad emulation, PC-to-phone file
-transfer, multi-user accounts.
+Every feature uses exactly one of the six status categories:
+`Implemented and merged`, `Implemented but unmerged`, `Partially implemented`,
+`Designed but not implemented`, `Tested and verified`, or `Blocked or deferred`.
 
+| Feature | Status | Evidence / Remaining gap |
+|---|---|---|
+| LAN TLS + cert/identity pinning + pairing (R1) | Implemented and merged | Automated tests green; physical phone/clean Windows checks still open. `hello_v2` nonce binding & v1 downgrade gaps tracked in ADR-0010. |
+| Touchpad, scroll rail, Scroll toggle, quick actions, 3-step guide (R2) | Implemented and merged | Automated Flutter tests green (`360 dp @ 200%` + landscape); physical latency/feel unverified. |
+| Keyboard Unicode, sticky modifiers, custom shortcuts (R2, R9) | Implemented and merged | `SendInput` cursor-visibility fix merged in `v0.1.2`; physical Unicode/IME test open. |
+| Screen view & control (R3) | Implemented and merged | JPEG streaming, loupe, presets, multi-monitor; physical 30-min soak & multi-monitor QA open. |
+| Media & presentation keys, opt-in Lock/Sleep (R4) | Implemented and merged | `MediaScreen` `connected` prop gap fixed in audit remediation; physical app test open. |
+| Phone → PC file upload + SHA-256 + quotas + Share target (R5, R7) | Implemented and merged | Picker reconnect fix in `v0.1.2`; 500 MB real transfer & async share copy open. |
+| Clipboard text (**Paste on PC**, **Copy from PC**, opt-in foreground auto-sync) (R8) | Implemented and merged | Atomic Windows sensitivity check & manual `clipboard_get` sensitivity gap fixed in audit remediation; real password-manager check open. |
+| PC desktop window (`pywebview`/WebView2) & tray control (R6) | Implemented and merged | Bundled & CI-built; real Windows 10/11 WebView2 & missing-runtime dialog unverified. |
+| Secure-desktop helper (`PocketDeskHelper`, lock/UAC) (R3) | Partially implemented | Merged on `main` (`v0.1.2`) as dev-script opt-in; missing bundled signed EXE, pre-sign-in support, per-device `desktop.secure` file, and security hardening (ADR-0010). |
+| Pre-sign-in / reboot-before-logon & unattended access | Designed but not implemented | Requires low-privilege `PocketDeskNet` service + `%ProgramData%\PocketDesk\` migration. |
+| Internet connectivity, NAT traversal & encrypted relay | Designed but not implemented | Long-term product requirement; no relay/E2E transport exists on `main`. |
+| Windows Authenticode signing & auto-update | Blocked or deferred | Requires code-signing certificate and update-hosting decision. |
+| PC-to-phone file transfer (`files.download`) | Designed but not implemented | Reserved permission name only; not implemented. |
+
+## Out of scope (non-goals)
+
+Audio streaming, iOS client, browser client, gamepad emulation, unnecessary
+cloud accounts, AI features.
+
+*(Long-term intentional requirements — NOT permanently deferred: internet
+connectivity, NAT traversal, encrypted relay fallback, unattended access,
+pre-sign-in lock/sign-in/UAC control.)*

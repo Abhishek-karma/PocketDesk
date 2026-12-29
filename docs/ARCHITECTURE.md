@@ -54,16 +54,18 @@ pocketdesk/
 │   ├── QA-BUG-TRACKER.md
 │   ├── PERF.md
 │   ├── V1-REGRESSION.md
-│   ├── adr/             # ADR-0001, 0004, 0006, 0007, 0008
+│   ├── RELEASE-CHECKLIST.md # release gates & physical-device test matrix
+│   ├── WINDOWS-RECOVERY.md  # install, helper, recovery & uninstall guide
+│   ├── adr/             # ADR-0001, 0004, 0006, 0007, 0008, 0009, 0010
 │   └── screenshots/
 ├── .github/workflows/ci.yml, release.yml
-├── packaging/           # PyInstaller spec, icon, Inno Setup script, build.ps1
+├── packaging/           # PyInstaller spec, icon, Inno Setup, helper_install/remove.ps1, smoke_exe.py
 ├── server/
 │   ├── pyproject.toml
 │   ├── tools/perf_pass.py
 │   ├── tests/
 │   └── src/pocketdesk/
-│       ├── __main__.py          # entry point: normal-user tray app
+│       ├── __main__.py          # entry point: normal-user tray app + pywebview main thread
 │       ├── config.py            # settings, paths, ports, logging
 │       ├── app.py               # wires everything together
 │       ├── app_runtime.py       # lifecycle, pairing code, pause/resume, tray actions
@@ -71,12 +73,24 @@ pocketdesk/
 │       ├── fs_security.py       # owner-only file permissions (0600 / Windows ACL)
 │       ├── network.py           # private address discovery/filtering
 │       ├── clock.py             # injectable clock
+│       ├── desktop.py           # Windows desktop state detection (active/locked/sign_in/uac/secure/none)
+│       ├── secure_desktop.py    # LocalSystem check + InputDesktopAttachment
+│       ├── secure_dir.py        # reparse-point + owner check for protected dirs
+│       ├── agent_launch.py      # active console session worker launcher/supervisor
+│       ├── helper_protocol.py   # length-prefixed helper IPC Pydantic models
+│       ├── helper_pipe.py       # Windows named-pipe transport (\\.\pipe\PocketDeskHelper)
+│       ├── helper_client.py     # tray-side named-pipe client
+│       ├── helper_service.py    # optional zero-network LocalSystem service wrapper
+│       ├── helper_worker.py     # console-session worker (TokenUIAccess = 1)
+│       ├── helper_capture.py    # 0x01FF capture thread (mss + JPEG)
+│       ├── helper_input.py      # 0x01FF SendInput thread
 │       ├── transport/
 │       │   ├── ws_server.py     # WSS server composition
 │       │   ├── ws_server_core.py, ws_server_common.py, ws_server_auth.py,
 │       │   │   ws_server_dispatch.py, ws_server_handle.py
 │       │   ├── session.py       # per-connection session and live registry
-│       │   ├── input_handler.py # pointer, keyboard, media and system input
+│       │   ├── input_handler.py # pointer, keyboard, media, clipboard and system input
+│       │   ├── clipboard_watcher.py # opt-in foreground clipboard change watcher
 │       │   ├── screen_handler.py # screen stream lifecycle and pointer mapping
 │       │   ├── file_handler.py  # file upload and binary chunk handling
 │       │   ├── http_server.py   # minimal GET / notice and POST /pair
@@ -97,18 +111,15 @@ pocketdesk/
 │       │   └── codec.py         # parse/serialize, binary frame header
 │       ├── input/
 │       │   ├── base.py          # injector interfaces + fakes for tests
-│       │   ├── mouse.py
-│       │   ├── keyboard.py      # key allowlist + Unicode typing
-│       │   ├── media.py
+│       │   ├── mouse.py, keyboard.py, media.py, clipboard.py
+│       │   ├── desktop_router.py # routes secure desktops through PocketDeskHelper
 │       │   ├── coalesce.py      # ~8 ms move accumulator
 │       │   ├── factory.py       # builds real injectors (Windows-only)
 │       │   ├── arbiter.py       # per-session input ownership/held state
 │       │   └── hotkeys.py       # panic global hotkey
 │       ├── screen/
-│       │   ├── capture.py
-│       │   ├── cursor.py        # Windows cursor capture
-│       │   ├── cursor_types.py  # cursor image and snapshot types
-│       │   ├── cursor_render.py # cursor compositing and cropping
+│       │   ├── capture.py       # mss capture + helper routing
+│       │   ├── cursor.py, cursor_types.py, cursor_render.py
 │       │   ├── idle.py          # static-frame skip + idle cadence
 │       │   └── streamer.py      # frame loop, adaptive quality
 │       ├── files/
@@ -116,15 +127,18 @@ pocketdesk/
 │       │   └── transfer_runtime.py  # quotas, credit flow control, expiry
 │       └── ui/
 │           ├── tray.py, tray_runtime.py  # tray icon, devices menu, notifications
-│           ├── gui.py, window.py         # native status window
+│           ├── gui.py, gui_api.py, window.py # pywebview/WebView2 desktop window + bridge
+│           ├── web/             # local index.html, app.js, app.css, theme.css (strict CSP)
 │           ├── qr.py, icon.py, status.py
 └── mobile/                      # Flutter app
     ├── lib/
-    │   ├── core/                # protocol client, pairing, pinning, device key, models, storage
-    │   ├── features/            # connect, home, touchpad, keyboard, screen, media, files, settings
-    │   ├── state/               # Riverpod connection/settings controllers
+    │   ├── core/                # client, pairing, pinning, device_key, clipboard_sync,
+    │   │                        # friendly_errors, custom_shortcuts, share_target, theme, uploader
+    │   ├── features/            # connect, home, touchpad (+controls/guide/rail), keyboard (+clipboard_bar),
+    │   │                        # screen, media, files, settings
+    │   ├── state/               # Riverpod connection/settings/share_inbox controllers
     │   └── main.dart
-    ├── test/                    # protocol, pinning, QR, pairing, settings, widget tests
+    ├── test/                    # protocol, pinning, QR, pairing, clipboard, onboarding, layout, widget tests
     └── tool/smoke_client.dart   # live core pairing/client smoke
 ```
 

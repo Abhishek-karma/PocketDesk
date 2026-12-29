@@ -37,8 +37,8 @@ PocketDesk can type, click, and read the screen of a PC. Treat it as remote-acce
 
 ## 2. Credential storage
 - Server: device records and legacy token hashes in the config dir, file mode
-  `0600` (Windows: ACL restricted to the current user); `server_identity.key`
-  and TLS key are owner-only.
+  `0600` (Windows: ACL restricted to the current user via `System32\icacls.exe`);
+  `server_identity.key` and TLS key are owner-only.
 - Flutter client: device private key, endpoint and pins in
   `flutter_secure_storage` (Keychain / Keystore). Never in plain `SharedPreferences`.
 
@@ -54,10 +54,11 @@ PocketDesk can type, click, and read the screen of a PC. Treat it as remote-acce
 ## 4. Auth gate
 - First WS message must be a valid `hello` (v1) or the v2 `challenge`/
   `hello_v2` exchange within **5 s**; nothing else is processed or sent before then.
+  `hello_v2.nonce` must match the server-issued `challenge.nonce` for that socket.
 - Auth failure → `error: auth_failed`, close **4401**. No handshake → close 4401 after 5 s.
 - Protocol-version mismatch → `error: unsupported`, close **4402**.
-- A legacy token for a device that has a device key → `error: forbidden`, close **4403**.
-- No message of any kind within 15 s on an authenticated socket → close **4000**.
+- A legacy token (v1 `hello` or v2 `hello_v2` with `token`) for a device that has a device key → `error: forbidden`, close **4403**.
+- No message of any kind within 15 s on an authenticated socket (v1) or 900 s (v2) → close **4000**.
 
 ## 5. Device trust, indicators, revocation
 - Multiple devices may connect; every connected client may send input unless the
@@ -76,7 +77,7 @@ PocketDesk can type, click, and read the screen of a PC. Treat it as remote-acce
   | Presenting | orange | `Presenting: <device>` |
   | Screen streaming | blue | `Screen shared with <device>` |
   | Paused | grey | `PocketDesk paused` |
-- Revocation takes effect on the next `hello`; an already-connected socket is closed immediately.
+- Revocation takes effect immediately: live sockets are closed and permission lookup fails closed (`frozenset()`) when the device record is absent.
 
 ## 6. Bind address and network boundary
 - Default bind `0.0.0.0` **with source filtering**. Allowed source ranges:
@@ -91,16 +92,17 @@ PocketDesk can type, click, and read the screen of a PC. Treat it as remote-acce
 - Key allowlist only (`PROTOCOL.md` §4.2); anything else → `bad_key`. `text` ≤ 256 characters; `hotkey` 2–4 keys.
 - `system` actions (`lock`, `sleep`) are **off by default**; only present in `caps` when `allow_system_actions = true` on the PC.
 - Rate limits per connection: pointer 200/s, text (`text`, `key`) 20/s, hotkey 10/s, clipboard (`clipboard_set`, `clipboard_get`, `clipboard_watch`) 10/s, screen 60/s, other 20/s (`PROTOCOL.md` §8). File chunks are bounded by frame size and concurrent-transfer limits.
-- Clipboard text is manual by default with optional opt-in auto sync **only while the phone app is in the foreground**. It skips sensitive/excluded items on both Windows and Android, uses in-memory SHA-256 echo suppression, is capped at 16,384 characters and 49,152 UTF-8 bytes, rejects lone surrogates and control characters other than `\r`, `\n`, `\t`, requires the `clipboard` cap and `clipboard.text` permission on v2 sessions, and is never stored on disk, logged, or echoed in errors.
+- Clipboard text is manual by default with optional opt-in auto sync **only while the phone app is in the foreground**. Both manual `clipboard_get` and automatic `clipboard_watch` skip sensitive/excluded items (using a single atomic `OpenClipboard()`/`CloseClipboard()` check on Windows and `EXTRA_IS_SENSITIVE` on Android), use in-memory SHA-256 echo suppression, are capped at 16,384 characters and 49,152 UTF-8 bytes, reject lone surrogates and control characters other than `\r`, `\n`, `\t`, require the `clipboard` cap and `clipboard.text` permission on v2 sessions, and are never stored on disk, logged, or echoed in errors.
 - Move deltas are coalesced at ~8 ms; any held mouse buttons are released on disconnect, panic, or error.
 - Never log typed text, clipboard contents, tokens, or pairing codes. Log device names, connect/disconnect, error codes, and source IPs.
 
 ## 7a. Optional secure-desktop helper IPC (Windows)
 - `PocketDeskHelper` (`LocalSystem`) has **zero network sockets**, **zero TLS/pairing keys**, **zero file-transfer code**, **zero shell execution**, and **zero clipboard access**.
-- Named pipe `\\.\pipe\PocketDeskHelper`: `PIPE_REJECT_REMOTE_CLIENTS`, `max_instances = 1`, DACL restricted to `SYSTEM` (`S-1-5-18`), `Administrators` (`S-1-5-32-544`), and the active console user SID; client PID must belong to the active console session.
-- Framing: 4-byte big-endian length prefix, 1 MiB hard cap, strict Pydantic schema and `ALLOWED_KEYS` allowlist on every request.
-- Worker spawns with `TOKEN_SESSION_ID` + `TokenUIAccess = 1`, and isolates capture (`mss`) and input (`SendInput`) onto separate clean `0x01FF`-attached threads (`docs/adr/0009-secure-desktop-helper.md`).
+- Named pipe `\\.\pipe\PocketDeskHelper`: `PIPE_REJECT_REMOTE_CLIENTS`, `FILE_FLAG_FIRST_PIPE_INSTANCE`, `max_instances = 1`, DACL restricted to `SYSTEM` (`S-1-5-18`), `Administrators` (`S-1-5-32-544`), and the active console user SID; client verifies server PID is `S-1-5-18` with `SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION`; server verifies client PID belongs to the active console session.
+- Framing: 4-byte big-endian length prefix, 1 MiB hard cap, strict Pydantic schema (rejecting `NaN`/`Infinity` and lone surrogates) and `ALLOWED_KEYS` allowlist on every request.
+- Worker spawns with `TOKEN_SESSION_ID` + `TokenUIAccess = 1`, refuses capture/input on `Default` desktop (`DesktopKind.ACTIVE`), and isolates capture (`mss`) and input (`SendInput`) onto separate clean `0x01FF`-attached threads (`docs/adr/0009-secure-desktop-helper.md`, `docs/adr/0010-audit-remediation-and-architecture.md`).
 - Pipe disconnect, error, or return to `Default` immediately releases all held mouse buttons and modifier keys. Never log typed text, keys, or screen frames.
+- **Status note:** `PocketDeskHelper` is merged on `main` (`v0.1.2`) as an opt-in helper script but is **not yet bundled into the Inno Setup installer or verified on real Windows 10/11 hardware**. See [`RELEASE-CHECKLIST.md`](RELEASE-CHECKLIST.md) and [`adr/0010-audit-remediation-and-architecture.md`](adr/0010-audit-remediation-and-architecture.md).
 
 ## 8. File safety
 - Save only inside `~/PocketDesk/Received/`. Resolve the final path and verify it is still inside that directory before every write.

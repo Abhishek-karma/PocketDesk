@@ -1,6 +1,6 @@
 # ADR-0009: Opt-in Windows Secure-Desktop Helper Service
 
-- **Status:** Accepted (on `feat/secure-desktop-agent`; pending real Windows 11 + phone verification before merging to `main`)
+- **Status:** Accepted and merged on `main` (`v0.1.2`, commit `499860c`). **Not yet verified** end-to-end across Windows 10/11 + phone matrix (see `docs/RELEASE-CHECKLIST.md` and `docs/adr/0010-audit-remediation-and-architecture.md` for audit remediations and remaining pre-sign-in/packaging gaps).
 - **Date:** 2026-12-28
 
 ## Context

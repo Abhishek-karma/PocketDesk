@@ -79,15 +79,15 @@ relay, no unattended access, no browser client, no cloud account.
 | Executable / script upload | Blocked extensions `.exe .bat .cmd .ps1 .msi .scr .vbs .js .hta .lnk .jar .reg .com` unless `allow_executables = true`; files never auto-opened; not antivirus scanning. |
 | Corrupt or forged upload | SHA-256 verified at `file_end`; mismatch → `checksum_mismatch` and partial file deleted; size/concurrency/quota/disk-floor checks; abandoned uploads expired and deleted. |
 | Screen or input without consent | Every session is authenticated; v2 sessions check permissions; lock/UAC/sign-in screens are only controlled when the optional zero-network `PocketDeskHelper` service is explicitly installed (see `docs/adr/0009-secure-desktop-helper.md`). |
-| Local IPC privilege escalation | Named pipe `\\.\pipe\PocketDeskHelper` uses `PIPE_REJECT_REMOTE_CLIENTS`, `max_instances = 1`, DACL restricted to `SYSTEM`, `Administrators`, and the active console user SID, same-session client PID verification, 1 MiB cap, strict Pydantic/key allowlist, no shell/file/clipboard ops, and `release_all` on disconnect. |
-| Clipboard exfiltration or injection | Manual by default; opt-in auto sync runs only while the app is in the foreground, skips sensitive/excluded clipboard items (Windows exclusion formats, Android `EXTRA_IS_SENSITIVE`), uses in-memory SHA-256 echo prevention, and stops immediately when backgrounded or revoked; requires `clipboard` cap and `clipboard.text` permission; rate-limited (10 msg/s); size-capped (16,384 chars / 49,152 UTF-8 B); lone surrogates/control chars rejected; contents never stored, logged, or echoed in errors. |
+| Local IPC privilege escalation | Named pipe `\\.\pipe\PocketDeskHelper` uses `PIPE_REJECT_REMOTE_CLIENTS`, `FILE_FLAG_FIRST_PIPE_INSTANCE`, `max_instances = 1`, DACL restricted to `SYSTEM`, `Administrators`, and the active console user SID, client-side `S-1-5-18` server verification, same-session client PID verification, 1 MiB cap, strict Pydantic/key allowlist, `Default`-desktop refusal, no shell/file/clipboard ops, and `release_all` on disconnect. Residual risk: until `PocketDeskNet` virtual-account split (`ADR-0010`) and per-process/per-device authorization land, a compromised process running as the same console user can connect while the helper is active. |
+| Clipboard exfiltration or injection | Manual by default; opt-in auto sync runs only while the app is in the foreground, skips sensitive/excluded clipboard items on both manual `clipboard_get` and automatic `clipboard_watch` (atomic single-`OpenClipboard` check on Windows, `EXTRA_IS_SENSITIVE` on Android), uses in-memory SHA-256 echo prevention, and stops immediately when backgrounded or revoked; requires `clipboard` cap and `clipboard.text` permission; rate-limited (10 msg/s); size-capped (16,384 chars / 49,152 UTF-8 B); lone surrogates/control chars rejected; contents never stored, logged, or echoed in errors. |
 | Malicious Android share intent | Only `content://` stream URIs are accepted (no `file://`); basename sanitized; size checked against 2 GiB cap; copied to private cache and deleted after upload/dismiss; existing server sanitizer/extension blocklist/SHA-256 checks still apply. |
 
 ### 4.5 Endpoint and local threats
 
 | Threat | Mitigation |
 |---|---|
-| Secret leakage | Tokens, pairing codes, private keys and typed text are never logged; audit log filters secrets; `tokens.json`/`devices.json`/keys/cert use owner-only ACLs; QR PNG in temp deleted after the code expires. |
+| Secret leakage | Tokens, pairing codes, private keys and typed text are never logged; audit log filters secrets; `tokens.json`/`devices.json`/keys/cert use owner-only ACLs (`System32\icacls.exe` on Windows); QR PNG in temp deleted after the code expires or server pauses. |
 | Unauthenticated "local admin" access | Admin actions are only in the in-process tray; there is no admin HTTP/WS endpoint. |
 | Clock/timing abuse | Injectable clock in tests; TTL/lockout enforced on the server; ping RTT is informational only. |
 
@@ -97,14 +97,23 @@ relay, no unattended access, no browser client, no cloud account.
   pinning is the trust anchor for the app.
 - DHCP IP change regenerates the certificate on next start and requires
   re-pairing; live rotation is not implemented.
-- TLS and Windows input behaviour are verified on the dev Windows host and
-  with fakes on Linux; a clean Windows 10/11 machine and a physical phone
-  remain manual release checks.
+- `PocketDeskHelper` is merged in `v0.1.2` as an opt-in helper script, but is
+  **not yet bundled into the Inno Setup installer** and still shares the
+  console-user SID boundary (rather than the planned `PocketDeskNet` virtual
+  service account) and blocking synchronous pipe I/O. It has **not** been
+  verified on real Windows 10/11 hardware.
+- TLS and Windows input behaviour are verified with fakes on Linux and CI
+  Windows builds; a clean Windows 10/11 machine and a physical Android phone
+  remain manual release checks (`RELEASE-CHECKLIST.md`).
 - The blocked-extension list is a denylist, not malware scanning.
 - No antivirus integration; `pip-audit` runs in CI with the documented Pillow
   advisory ignored (not reachable in PocketDesk).
+- No Python lockfile is committed yet, and there is no automated vulnerability
+  scan for Flutter packages (`mobile/pubspec.lock` pins versions).
 - No hardware-backed keystore guarantee is enforced for the device key.
 - File transfer has no resume; a dropped upload is discarded (partial deleted).
+- Internet connectivity, NAT traversal, encrypted relay, and pre-sign-in
+  unattended access are long-term product requirements not yet implemented.
 
 ## 6. Required security tests
 

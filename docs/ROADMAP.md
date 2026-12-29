@@ -1,12 +1,20 @@
 # Roadmap & Task Checklist
 
-> This file tracks the v1 LAN milestones (0–8). The v1 scope is LAN-only; the
-> internet relay, unattended access, service/agent split and browser client
-> were removed from v1 and are preserved on the `archive/remote-features`
-> branch. Requirements are in [`REQUIREMENTS.md`](REQUIREMENTS.md).
+> **Current status (`v0.1.2`, commit `499860c`):** M0–M7, the v1.1 UX/UI
+> redesign, and the opt-in `PocketDeskHelper` code are merged on `main`. See
+> [`REQUIREMENTS.md`](REQUIREMENTS.md) for the verified per-feature status
+> matrix, [`RELEASE-CHECKLIST.md`](RELEASE-CHECKLIST.md) for physical-device
+> gates, and [`adr/0010-audit-remediation-and-architecture.md`](adr/0010-audit-remediation-and-architecture.md)
+> for the next milestone (`PocketDeskNet` pre-sign-in service split, E2E relay,
+> and installer bundling).
+>
+> The historical v1 scope below was LAN-only. Long-term requirements (internet
+> relay, unattended access, pre-sign-in lock/sign-in/UAC control) remain
+> intentional product goals; only the browser client, audio, iOS, and gamepad
+> emulation remain out of scope.
 >
 > M2–M5 and M8 originally shipped a browser client; its items below are kept
-> as historical record only — the app is the only client in v1.
+> as historical record only — the Android app is the only client.
 
 Work top to bottom. Tick a box **in the same commit** as the work. Do not start a milestone until the previous one's **Done when** passes. Docs (`PROTOCOL.md`, `SECURITY.md`) are updated before code when behaviour changes.
 

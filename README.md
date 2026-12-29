@@ -243,6 +243,8 @@ project has no bug-bounty program.
 | `docs/ROADMAP-v1.1.md` | v1.1+ upcoming features roadmap |
 | `docs/M8-PLAN.md` | Milestone 8 design input |
 | `docs/TESTING.md` | Test strategy, automated jobs and manual checklists |
+| `docs/RELEASE-CHECKLIST.md` | Release gates and physical-device test matrix |
+| `docs/WINDOWS-RECOVERY.md` | Windows install, helper management, recovery and uninstall |
 | `docs/QA-BUG-TRACKER.md` | Bug log and physical-device acceptance procedures |
 | `docs/PACKAGING.md` | Windows EXE/installer build and release signing |
 | `docs/USER_GUIDE.md` | Install, pair, controls, troubleshooting |

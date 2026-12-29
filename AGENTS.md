@@ -18,17 +18,18 @@ app. It lets a phone use a PC on the same private network.
   private-network-only access.
 - **Clients:** one Android app and the PC server. No browser client, no desktop
   client.
-- **Not in v1:** internet relay, unattended access, clipboard sync (added as
-  opt-in in v1.1), audio, iOS, gamepad emulation, PC-to-phone file transfer.
-- **Secure desktop (opt-in helper, `feat/secure-desktop-agent`):** Windows
+- **Not in current `v0.1.2` LAN build (long-term roadmap):** internet relay,
+  NAT traversal, unattended pre-sign-in access, PC-to-phone file transfer.
+  (Audio, iOS, browser client, and gamepad emulation are out of scope.)
+- **Secure desktop (merged opt-in helper on `main` since `v0.1.2`):** Windows
   lock/sign-in/UAC screen viewing and control run only via the optional
-  zero-network `PocketDeskHelper` service and hardened local named-pipe IPC
+  zero-network `PocketDeskHelper` service and local named-pipe IPC
   (`docs/adr/0009-secure-desktop-helper.md`). The tray app remains the only
-  network listener.
+  network listener; pre-sign-in (reboot before logon) is **not yet implemented**.
 
 ## Read these files in this order before writing code
 1. `README.md` — what and why
-2. `docs/REQUIREMENTS.md` — requirements and testable acceptance criteria
+2. `docs/REQUIREMENTS.md` — requirements, statuses and testable acceptance criteria
 3. `docs/ARCHITECTURE.md` — architecture and folder layout
 4. `docs/PROTOCOL.md` — wire protocol v1 (source of truth for v1)
 5. `docs/PROTOCOL-V2.md` — LAN device keys, sessions and permissions (v2)
@@ -37,7 +38,9 @@ app. It lets a phone use a PC on the same private network.
 8. `docs/FEATURES.md` — per-feature acceptance criteria
 9. `docs/ROADMAP.md` — milestones
 10. `docs/TESTING.md` — how to verify your work
-11. `docs/adr/` — architecture decision records
+11. `docs/RELEASE-CHECKLIST.md` — release gates and physical-device matrix
+12. `docs/WINDOWS-RECOVERY.md` — Windows install, upgrade, recovery and uninstall
+13. `docs/adr/` — architecture decision records
 
 ## Working rules
 - Work **one milestone at a time** from the active roadmap. Do not start the
@@ -73,17 +76,19 @@ app. It lets a phone use a PC on the same private network.
   implement custom cryptography.
 - **Protocol downgrade:** v1 LAN stays frozen. Legacy bearer tokens are LAN
   only. A legacy token used through `hello_v2` gets the least-privilege v2
-  permission set; v1 `hello` keeps v1 behaviour. A v2 client never falls back
-  silently (see `docs/adr/0004-device-identity-and-sessions.md`).
-- **Access model:** LAN attended use only. Paired devices reconnect
-  automatically; there is no unattended access, no per-session approval code,
-  and no UAC/lock/sign-in control.
-- **Windows process model:** the server runs as a normal-user tray app and is
-  the only network listener. On `feat/secure-desktop-agent`, an optional
-  zero-network `LocalSystem` helper service (`PocketDeskHelper`) handles
-  secure-desktop (`Winlogon`/UAC) capture and `SendInput` only over the
-  ACL-restricted named pipe `\\.\pipe\PocketDeskHelper` (see
-  `docs/adr/0009-secure-desktop-helper.md`).
+  permission set; v1 `hello` keeps v1 behaviour only for non-key-paired legacy
+  devices. A key-paired v2 client never falls back silently (see
+  `docs/adr/0004-device-identity-and-sessions.md`).
+- **Access model:** current `v0.1.2` build is LAN attended use plus optional
+  signed-in-session secure-desktop control via `PocketDeskHelper`. Unattended
+  pre-sign-in access, internet connectivity, and encrypted relay are long-term
+  requirements (designed/planned, not yet implemented in `main`).
+- **Windows process model:** the normal-user tray app is currently the only
+  network listener. The optional zero-network `LocalSystem` helper service
+  (`PocketDeskHelper`) handles secure-desktop (`Winlogon`/UAC) capture and
+  `SendInput` only over the ACL-restricted named pipe
+  `\\.\pipe\PocketDeskHelper` (`docs/adr/0009-secure-desktop-helper.md`,
+  `docs/adr/0010-audit-remediation-and-architecture.md`).
 - **File safety:** always enforce the sanitizer, SHA-256 verification, quotas
   and the blocked executable extension list (`docs/SECURITY.md` §8).
 - **Gamepad emulation and audio streaming are out of scope.**
