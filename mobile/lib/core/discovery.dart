@@ -44,6 +44,7 @@ class MdnsDiscovery extends ChangeNotifier {
       discovery.addServiceListener(_onService);
       _refresh();
     } on Exception catch (error) {
+      _running = false;
       _error = error.toString();
       notifyListeners();
     }
@@ -92,6 +93,7 @@ class MdnsDiscovery extends ChangeNotifier {
     _running = false;
     if (discovery != null) {
       discovery.removeListener(_refresh);
+      discovery.removeServiceListener(_onService);
       try {
         await nsd.stopDiscovery(discovery);
       } on Exception {

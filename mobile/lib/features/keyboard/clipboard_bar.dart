@@ -88,6 +88,17 @@ class _ClipboardBarState extends State<ClipboardBar> {
       }
     });
     _errSub = client.serverErrors.listen((error) {
+      final code = error['code'];
+      if (code is String &&
+          code != 'forbidden' &&
+          code != 'not_available' &&
+          code != 'bad_message' &&
+          code != 'rate_limited' &&
+          code != 'too_large' &&
+          code != 'closed' &&
+          code != 'timeout') {
+        return;
+      }
       final pending = _pending;
       if (pending != null && !pending.isCompleted) {
         pending.complete(error);
@@ -169,7 +180,6 @@ class _ClipboardBarState extends State<ClipboardBar> {
         _showStatus(validationError);
         return;
       }
-      widget.onSyncedText?.call(text);
       final reply = await _awaitReply({'t': 'clipboard_set', 's': text});
       if (reply == null) return;
       if (reply['t'] != 'clipboard_ok') {
@@ -178,6 +188,7 @@ class _ClipboardBarState extends State<ClipboardBar> {
         _showStatus(friendlyErrorFor(raw, code: code).message);
         return;
       }
+      widget.onSyncedText?.call(text);
       // Only send Ctrl+V after clipboard_ok AND if still connected/permitted.
       if (!mounted ||
           !widget.connected ||
@@ -209,8 +220,8 @@ class _ClipboardBarState extends State<ClipboardBar> {
       if (reply['t'] == 'clipboard_data' && reply['s'] is String) {
         final text = reply['s'] as String;
         final truncated = reply['truncated'] == true;
-        widget.onSyncedText?.call(text);
         await _writeLocal(text);
+        widget.onSyncedText?.call(text);
         final suffix = truncated ? ' (truncated)' : '';
         _showStatus(
           'Copied ${text.runes.length} chars from PC clipboard$suffix.',

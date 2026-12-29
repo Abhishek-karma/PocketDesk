@@ -10,14 +10,24 @@ class DeviceKeyService {
   static const _privateKeyKey = 'pocketdesk.device_private_key';
   final FlutterSecureStorage _storage;
   SimpleKeyPair? _keyPair;
+  Future<SimpleKeyPair>? _loading;
 
-  Future<SimpleKeyPair> _loadOrCreate() async {
-    if (_keyPair != null) return _keyPair!;
+  Future<SimpleKeyPair> _loadOrCreate() {
+    if (_keyPair != null) return Future.value(_keyPair!);
+    return _loading ??= _loadOrCreateOnce().whenComplete(() {
+      _loading = null;
+    });
+  }
+
+  Future<SimpleKeyPair> _loadOrCreateOnce() async {
     final raw = await _storage.read(key: _privateKeyKey);
     if (raw != null && raw.isNotEmpty) {
       final bytes = base64Decode(raw);
-      _keyPair = await Ed25519().newKeyPairFromSeed(bytes);
-      return _keyPair!;
+      if (bytes.length == 32) {
+        _keyPair = await Ed25519().newKeyPairFromSeed(bytes);
+        return _keyPair!;
+      }
+      throw const FormatException('Stored device key has invalid length');
     }
     final pair = await Ed25519().newKeyPair();
     final seed = await pair.extractPrivateKeyBytes();

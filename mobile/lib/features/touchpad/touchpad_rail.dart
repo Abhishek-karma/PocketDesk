@@ -74,10 +74,12 @@ class ScrollRail extends StatefulWidget {
     super.key,
     required this.client,
     required this.settings,
+    this.connected = true,
   });
 
   final DeskClient? client;
   final AppSettings settings;
+  final bool connected;
 
   @override
   State<ScrollRail> createState() => _ScrollRailState();
@@ -101,7 +103,11 @@ class _ScrollRailState extends State<ScrollRail> {
   @override
   void didUpdateWidget(covariant ScrollRail oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!widget.settings.scrollRailInertia) _stopFling();
+    if (!widget.settings.scrollRailInertia ||
+        !widget.connected ||
+        widget.client == null) {
+      _stopFling();
+    }
   }
 
   void _buzz() {
@@ -111,7 +117,7 @@ class _ScrollRailState extends State<ScrollRail> {
   }
 
   void _sendSteps(int steps) {
-    if (steps == 0) return;
+    if (steps == 0 || !widget.connected || widget.client == null) return;
     widget.client?.send({'t': 'scroll', 'dx': 0, 'dy': -steps});
     _hapticSteps += steps.abs();
     if (_hapticSteps >= 3) {

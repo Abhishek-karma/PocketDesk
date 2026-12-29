@@ -21,9 +21,19 @@ extension DeskClientTransport on DeskClient {
       onAuthFailed('Device revoked or token expired');
       return;
     }
-    if (closeCode == 4402) {
+    if (closeCode == 4402 || closeCode == 4403) {
       _manualClose = true;
-      onFatal('Unsupported protocol version');
+      onFatal(
+        closeCode == 4403
+            ? 'Device key required to connect'
+            : 'Unsupported protocol version',
+      );
+      return;
+    }
+    if (closeCode == 4426) {
+      _manualClose = true;
+      onStatus(LinkStatus.error);
+      onFatal('Server identity key changed. Re-pair this device.');
       return;
     }
     onStatus(LinkStatus.reconnecting);

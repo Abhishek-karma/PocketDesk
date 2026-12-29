@@ -65,6 +65,7 @@ class DeskClient {
   Timer? _pingTimer;
   Timer? _reconnectTimer;
   Timer? _handshakeTimer;
+  DateTime? _lastPongAt;
   bool _ready = false;
   bool _opening = false;
   bool _manualClose = false;
@@ -78,11 +79,17 @@ class DeskClient {
     await _open();
   }
 
-  /// Trigger an immediate reconnect after returning from background, or send
-  /// a ping so a silently frozen socket drops and reconnects quickly.
+  /// Trigger an immediate reconnect after returning from background, or drop
+  /// and reconnect if no pong arrived recently.
   void reconnectIfNeeded() {
     if (_disposed || _manualClose) return;
     if (_ready && _socket != null) {
+      final lastPong = _lastPongAt;
+      if (lastPong != null &&
+          DateTime.now().difference(lastPong) > const Duration(seconds: 15)) {
+        _socket?.close();
+        return;
+      }
       _sendPing();
       return;
     }
@@ -116,11 +123,11 @@ class DeskClient {
     try {
       // Force the TLS handshake before the WebSocket upgrade so a changed
       // certificate is a hard identity failure, not a reconnect loop.
-      final probe = await _http!
-          .getUrl(baseUri)
-          .timeout(const Duration(seconds: 5));
-      final probeResponse = await probe.close();
-      await probeResponse.drain<void>();
+      await (() async {
+        final probe = await _http!.getUrl(baseUri);
+        final probeResponse = await probe.close();
+        await probeResponse.drain<void>();
+      })().timeout(const Duration(seconds: 5));
       final socket = await WebSocket.connect(
         wsUri.toString(),
         customClient: _http,
@@ -153,7 +160,7 @@ class DeskClient {
       _handshakeTimer = Timer(const Duration(seconds: 8), () {
         if (!_ready) _socket?.close();
       });
-    } on HandshakeException {
+    } on TlsException {
       _failPin();
     } on WebSocketException catch (error) {
       if (error.message.contains('CERTIFICATE')) {
@@ -161,6 +168,8 @@ class DeskClient {
       } else {
         _scheduleReconnect();
       }
+    } on HttpException {
+      _scheduleReconnect();
     } on SocketException {
       _scheduleReconnect();
     } on TimeoutException {
@@ -196,32 +205,46 @@ class DeskClient {
       final v = message['v'];
       final methods = message['methods'];
       final nonce = message['nonce'];
+      final identity = message['identity'];
       if (deviceKey != null &&
           credentials.deviceId.isNotEmpty &&
           credentials.serverIdentityFingerprint.isNotEmpty) {
-        if (v != 2 || (methods is List && !methods.contains('device_key'))) {
+        if (v != 2 || methods is! List || !methods.contains('device_key')) {
           _manualClose = true;
           onError('Server does not support v2 device keys.');
+          onStatus(LinkStatus.error);
           _socket?.close(4402);
           return;
         }
-        if (nonce is! String) return;
-        _sendHelloV2(nonce);
+        if (identity is String &&
+            identity.isNotEmpty &&
+            identity.toLowerCase() !=
+                credentials.serverIdentityFingerprint.toLowerCase()) {
+          _manualClose = true;
+          onError('Server identity key changed. Re-pair this device.');
+          onStatus(LinkStatus.error);
+          _socket?.close(4426);
+          return;
+        }
+        if (nonce is! String || nonce.isEmpty) return;
+        unawaited(_sendHelloV2(nonce));
       }
       return;
     }
     if (type == 'hello_ok') {
       final serverFingerprint = message['fingerprint'];
-      if (serverFingerprint is String &&
-          credentials.serverIdentityFingerprint.isNotEmpty &&
-          serverFingerprint.toLowerCase() !=
-              credentials.serverIdentityFingerprint.toLowerCase()) {
+      if (credentials.serverIdentityFingerprint.isNotEmpty &&
+          (serverFingerprint is! String ||
+              serverFingerprint.toLowerCase() !=
+                  credentials.serverIdentityFingerprint.toLowerCase())) {
         _manualClose = true;
         onError('Server identity key changed. Re-pair this device.');
+        onStatus(LinkStatus.error);
         _socket?.close(4426);
         return;
       }
       _ready = true;
+      _lastPongAt = DateTime.now();
       _handshakeTimer?.cancel();
       _attempt = 0;
       final permissions = message['permissions'] is List
@@ -242,6 +265,7 @@ class DeskClient {
         );
       }
     } else if (type == 'pong') {
+      _lastPongAt = DateTime.now();
       final n = message['n'];
       if (n is int) onRtt(DateTime.now().millisecondsSinceEpoch - n);
     } else if (type == 'caps') {
@@ -284,17 +308,26 @@ class DeskClient {
 
   Future<void> _sendHelloV2(String nonce) async {
     if (deviceKey == null) return;
-    final signature = await deviceKey!.signBase64(
-      '${credentials.deviceId}:$nonce:${credentials.serverIdentityFingerprint}',
-    );
-    _sendRaw({
-      't': 'hello_v2',
-      'v': 2,
-      'device_id': credentials.deviceId,
-      'nonce': nonce,
-      'signature': signature,
-      'timestamp': DateTime.now().millisecondsSinceEpoch ~/ 1000,
-    });
+    try {
+      final signature = await deviceKey!.signBase64(
+        '${credentials.deviceId}:$nonce:${credentials.serverIdentityFingerprint}',
+      );
+      if (_disposed || _manualClose || _channel == null) return;
+      _sendRaw({
+        't': 'hello_v2',
+        'v': 2,
+        'device_id': credentials.deviceId,
+        'nonce': nonce,
+        'signature': signature,
+        'timestamp': DateTime.now().millisecondsSinceEpoch ~/ 1000,
+      });
+    } catch (_) {
+      if (!_disposed && !_manualClose) {
+        onError('Could not sign handshake with device key.');
+        onStatus(LinkStatus.error);
+        _socket?.close();
+      }
+    }
   }
 
   List<String> _caps(dynamic value) =>

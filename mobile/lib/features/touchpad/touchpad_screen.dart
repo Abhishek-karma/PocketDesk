@@ -75,6 +75,7 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
                       child: ScrollRail(
                         client: widget.client,
                         settings: widget.settings,
+                        connected: widget.connected,
                       ),
                     ),
                   ],
@@ -159,6 +160,7 @@ class _TouchpadSurfaceState extends State<_TouchpadSurface> {
   }
 
   void _sendMove(double dx, double dy) {
+    if (!widget.connected || widget.client == null) return;
     final sensitivity = widget.settings.sensitivity;
     _scrollAccX += dx * sensitivity;
     _scrollAccY += dy * sensitivity;
@@ -172,6 +174,7 @@ class _TouchpadSurfaceState extends State<_TouchpadSurface> {
   }
 
   void _sendScroll(double dx, double dy) {
+    if (!widget.connected || widget.client == null) return;
     final speed = widget.settings.scrollSpeed;
     final natural = widget.settings.naturalScrolling;
     final sx = (dx * speed).round();
@@ -183,6 +186,7 @@ class _TouchpadSurfaceState extends State<_TouchpadSurface> {
   }
 
   void _onDown(PointerDownEvent event) {
+    if (!widget.connected || widget.client == null) return;
     _pointers[event.pointer] = event.localPosition;
     if (_pointers.length == 1) {
       _finishTwo(false);
@@ -209,7 +213,14 @@ class _TouchpadSurfaceState extends State<_TouchpadSurface> {
   }
 
   void _beginHold() {
-    if (_mode != 1 || _moved || _down || widget.scrollMode) return;
+    if (!widget.connected ||
+        widget.client == null ||
+        _mode != 1 ||
+        _moved ||
+        _down ||
+        widget.scrollMode) {
+      return;
+    }
     _down = true;
     widget.client?.send({'t': 'down', 'b': 'left'});
     _buzz(widget.settings);

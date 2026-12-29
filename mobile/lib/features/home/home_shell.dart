@@ -7,6 +7,7 @@ import '../../core/clipboard_sync.dart';
 import '../../core/client.dart';
 import '../../core/friendly_errors.dart';
 import '../../core/models.dart';
+import '../../core/share_target.dart';
 import '../../core/theme.dart';
 import '../../state/connection.dart' as app_conn;
 import '../../state/settings.dart';
@@ -42,6 +43,16 @@ class _HomeShellState extends ConsumerState<HomeShell>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final state = ref.read(app_conn.connectionProvider);
+      final settings = ref.read(settingsProvider);
+      _syncClipboardBindings(state, settings);
+      _maybeShowGestureGuide(settings);
+      if (ref.read(shareInboxProvider).isNotEmpty && _index != _filesTabIndex) {
+        setState(() => _index = _filesTabIndex);
+      }
+    });
   }
 
   @override
@@ -213,15 +224,21 @@ class _HomeShellState extends ConsumerState<HomeShell>
     final state = ref.watch(app_conn.connectionProvider);
     final settings = ref.watch(settingsProvider);
     final sharedFiles = ref.watch(shareInboxProvider);
-    _syncClipboardBindings(state, settings);
-    _maybeShowGestureGuide(settings);
-
-    if (sharedFiles.isNotEmpty && _index != _filesTabIndex) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || _index == _filesTabIndex) return;
+    ref.listen<app_conn.ConnectionState>(app_conn.connectionProvider, (
+      _,
+      next,
+    ) {
+      _syncClipboardBindings(next, ref.read(settingsProvider));
+    });
+    ref.listen<AppSettings>(settingsProvider, (_, next) {
+      _syncClipboardBindings(ref.read(app_conn.connectionProvider), next);
+      _maybeShowGestureGuide(next);
+    });
+    ref.listen<List<SharedFileItem>>(shareInboxProvider, (_, next) {
+      if (next.isNotEmpty && _index != _filesTabIndex && mounted) {
         setState(() => _index = _filesTabIndex);
-      });
-    }
+      }
+    });
     final client = state.client;
     final connected = state.status == LinkStatus.connected;
     final colors = PocketDeskColors.of(context);
@@ -251,7 +268,7 @@ class _HomeShellState extends ConsumerState<HomeShell>
           });
         },
       ),
-      MediaScreen(client: client, caps: state.caps),
+      MediaScreen(client: client, caps: state.caps, connected: connected),
       FilesScreen(
         client: client,
         available: state.caps.contains('files'),
@@ -382,6 +399,11 @@ class _HomeShellState extends ConsumerState<HomeShell>
                   ),
                   if (bannerInfo.actionLabel != null)
                     TextButton(
+                      style: TextButton.styleFrom(
+                        foregroundColor: isDanger
+                            ? colors.statusDangerFg
+                            : colors.statusWarnFg,
+                      ),
                       onPressed: () {
                         final notifier =
                             ref.read(app_conn.connectionProvider.notifier);

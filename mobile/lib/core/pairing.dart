@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'models.dart';
 import 'pinning.dart';
@@ -258,8 +259,9 @@ class PairingService {
       if (deviceId is! String || deviceId.isEmpty) {
         throw const PairingException('bad_response', 'Missing device id');
       }
-      if (serverIdentity is! String || serverIdentity.isEmpty) {
-        throw const PairingException('bad_response', 'Missing server identity');
+      if (serverIdentity is! String ||
+          !RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(serverIdentity)) {
+        throw const PairingException('bad_response', 'Invalid server identity');
       }
       if (challengeIdentity.isNotEmpty &&
           challengeIdentity.toLowerCase() != serverIdentity.toLowerCase()) {
@@ -274,7 +276,7 @@ class PairingService {
       return PairingResult(
         token: '',
         deviceId: deviceId,
-        serverIdentityFingerprint: serverIdentity,
+        serverIdentityFingerprint: serverIdentity.toLowerCase(),
         trust: reply['trust'] is String ? reply['trust'] as String : '',
         permissions: permissions,
       );
@@ -326,10 +328,17 @@ class PairingService {
       if (publicKey != null) body['public_key'] = publicKey;
       request.write(jsonEncode(body));
       final response = await request.close().timeout(_replyLimit);
-      final responseBody = await response
-          .transform(utf8.decoder)
-          .join()
-          .timeout(_replyLimit);
+      final bytes = BytesBuilder(copy: false);
+      await for (final chunk in response.timeout(_replyLimit)) {
+        bytes.add(chunk);
+        if (bytes.length > 65536) {
+          throw const PairingException(
+            'bad_response',
+            'Pairing response too large',
+          );
+        }
+      }
+      final responseBody = utf8.decode(bytes.takeBytes());
       final payload = responseBody.isEmpty ? null : jsonDecode(responseBody);
       if (response.statusCode != 200) {
         final map = payload is Map<String, dynamic> ? payload : null;
@@ -351,8 +360,10 @@ class PairingService {
       final deviceId = payload['device_id'] is String
           ? payload['device_id'] as String
           : '';
-      final serverIdentityFingerprint = payload['fingerprint'] is String
-          ? payload['fingerprint'] as String
+      final rawFp = payload['fingerprint'];
+      final serverIdentityFingerprint =
+          rawFp is String && RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(rawFp)
+          ? rawFp.toLowerCase()
           : '';
       return PairingResult(
         token: token,

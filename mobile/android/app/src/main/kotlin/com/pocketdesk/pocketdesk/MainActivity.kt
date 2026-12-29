@@ -26,6 +26,7 @@ class MainActivity : FlutterActivity() {
 
     private var shareChannel: MethodChannel? = null
     private var clipboardChannel: MethodChannel? = null
+    private var shareHandlerReady = false
     private val pendingFiles = mutableListOf<Map<String, Any>>()
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -38,6 +39,7 @@ class MainActivity : FlutterActivity() {
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "consumePendingFiles" -> {
+                    shareHandlerReady = true
                     val snapshot = pendingFiles.toList()
                     pendingFiles.clear()
                     result.success(snapshot)
@@ -60,7 +62,22 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+        Thread { sweepStaleSharedFiles() }.start()
         handleShareIntent(intent, notify = false)
+    }
+
+    private fun sweepStaleSharedFiles() {
+        try {
+            val dir = File(cacheDir, SHARED_CACHE_DIR)
+            if (!dir.isDirectory) return
+            val cutoff = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
+            dir.listFiles()?.forEach { file ->
+                if (file.isFile && file.lastModified() < cutoff) {
+                    file.delete()
+                }
+            }
+        } catch (_: Exception) {
+        }
     }
 
     private fun readClipboardSafely(): Map<String, Any?> {
@@ -88,7 +105,12 @@ class MainActivity : FlutterActivity() {
             if (!isText) {
                 return mapOf("sensitive" to false, "text" to null)
             }
-            val text = clip.getItemAt(0).coerceToText(this)?.toString()
+            val item = clip.getItemAt(0)
+            // Never open content/file URI streams via coerceToText.
+            if (item.uri != null) {
+                return mapOf("sensitive" to false, "text" to null)
+            }
+            val text = item.text?.toString()
             mapOf("sensitive" to false, "text" to text)
         } catch (_: Exception) {
             mapOf("sensitive" to false, "text" to null)
@@ -109,22 +131,34 @@ class MainActivity : FlutterActivity() {
             Intent.ACTION_SEND_MULTIPLE -> readMultipleUris(intent)
             else -> return
         }
+        // Clear consumed action so configuration changes never re-copy shares.
+        intent.action = null
         if (uris.isEmpty()) return
 
-        val copied = mutableListOf<Map<String, Any>>()
-        for (uri in uris) {
-            // Reject non-content URIs so untrusted callers cannot read local files.
-            if (uri.scheme != "content") continue
-            val item = copyContentUri(uri) ?: continue
-            copied.add(item)
-        }
-        if (copied.isEmpty()) return
-
-        if (notify && shareChannel != null) {
-            shareChannel?.invokeMethod("onSharedFiles", copied)
-        } else {
-            pendingFiles.addAll(copied)
-        }
+        Thread {
+            val copied = mutableListOf<Map<String, Any>>()
+            var aggregate = 0L
+            for (uri in uris) {
+                // Reject non-content URIs so untrusted callers cannot read local files.
+                if (uri.scheme != "content") continue
+                val item = copyContentUri(uri) ?: continue
+                val size = (item["size"] as? Long) ?: 0L
+                if (aggregate + size > MAX_SHARED_FILE_BYTES) {
+                    (item["path"] as? String)?.let { cleanupFile(it) }
+                    break
+                }
+                aggregate += size
+                copied.add(item)
+            }
+            if (copied.isEmpty()) return@Thread
+            runOnUiThread {
+                if ((notify || shareHandlerReady) && shareChannel != null) {
+                    shareChannel?.invokeMethod("onSharedFiles", copied)
+                } else {
+                    pendingFiles.addAll(copied)
+                }
+            }
+        }.start()
     }
 
     private fun readSingleUri(intent: Intent): Uri? {

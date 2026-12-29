@@ -78,6 +78,7 @@ class _FilesScreenState extends State<FilesScreen> {
     }
     if (!oldWidget.connected &&
         widget.connected &&
+        widget.available &&
         !_uploading &&
         widget.client != null &&
         _tasks.any((task) => task.pendingAutoUpload && task.status != 'Saved')) {
@@ -124,7 +125,12 @@ class _FilesScreenState extends State<FilesScreen> {
   }
 
   Future<void> _pick() async {
-    final result = await FilePicker.pickFiles();
+    List<PlatformFile> result;
+    try {
+      result = await FilePicker.pickFiles();
+    } catch (_) {
+      return;
+    }
     if (!mounted || result.isEmpty) return;
     final startNow = widget.connected && widget.client != null && !_uploading;
     setState(() {

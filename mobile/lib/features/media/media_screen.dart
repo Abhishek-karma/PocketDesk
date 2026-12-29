@@ -22,6 +22,14 @@ class MediaScreen extends StatefulWidget {
 class _MediaScreenState extends State<MediaScreen> {
   bool _presenting = false;
 
+  @override
+  void didUpdateWidget(covariant MediaScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.connected && !widget.connected && _presenting) {
+      _presenting = false;
+    }
+  }
+
   bool get _canSend => widget.connected && widget.client != null;
 
   void _media(String action) {

@@ -324,6 +324,9 @@ class SettingsScreen extends ConsumerWidget {
               );
               if (confirmed == true) {
                 await ref.read(connectionProvider.notifier).forget();
+                if (context.mounted) {
+                  Navigator.of(context).popUntil((route) => route.isFirst);
+                }
               }
             },
             icon: const Icon(Icons.delete_outline),

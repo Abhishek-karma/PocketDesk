@@ -165,12 +165,21 @@ class ClipboardSyncController {
     if (text.isEmpty) {
       return ClipboardSyncOutcome.skippedEmpty;
     }
+    if (validateOutgoingClipboardText(text) != null) {
+      return ClipboardSyncOutcome.skippedInvalid;
+    }
     final hash = _sha256Hex(text);
     if (hash == _lastSyncedHash) {
       return ClipboardSyncOutcome.skippedDuplicate;
     }
+    final previous = _lastSyncedHash;
     _lastSyncedHash = hash;
-    await _writer(text);
+    try {
+      await _writer(text);
+    } catch (_) {
+      _lastSyncedHash = previous;
+      return ClipboardSyncOutcome.sendFailed;
+    }
     return ClipboardSyncOutcome.appliedRemote;
   }
 
@@ -184,7 +193,12 @@ class ClipboardSyncController {
     if (!foreground || !enabled || !connected || !allowed) {
       return ClipboardSyncOutcome.skippedDisabled;
     }
-    final result = await _reader();
+    final ClipboardReadResult result;
+    try {
+      result = await _reader();
+    } catch (_) {
+      return ClipboardSyncOutcome.sendFailed;
+    }
     if (result.sensitive) {
       return ClipboardSyncOutcome.skippedSensitive;
     }
@@ -199,9 +213,10 @@ class ClipboardSyncController {
     if (hash == _lastSyncedHash) {
       return ClipboardSyncOutcome.skippedDuplicate;
     }
+    final previous = _lastSyncedHash;
     _lastSyncedHash = hash;
     if (!send({'t': 'clipboard_set', 's': text})) {
-      _lastSyncedHash = null;
+      _lastSyncedHash = previous;
       return ClipboardSyncOutcome.sendFailed;
     }
     return ClipboardSyncOutcome.sent;
