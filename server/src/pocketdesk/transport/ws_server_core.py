@@ -103,7 +103,7 @@ class WebSocketServerCore(WebSocketServerProtocol):
         self.idle_timeout = idle_timeout
         self._single_controller = bool(single_controller)
         self._used_nonces: set[str] = set()
-        self._recent_drops: dict[str, float] = {}
+        self._recent_drops: dict[str, tuple[str, float]] = {}
         self.server_identity = server_identity
         self.pairing = pairing
         self.audit = audit
@@ -211,16 +211,28 @@ class WebSocketServerCore(WebSocketServerProtocol):
                 LOGGER.debug("caps broadcast failed", exc_info=True)
 
     async def disconnect_all(self, code: int = 1001) -> None:
-        for ws in self._registry.sockets():
-            await self._close(ws, code)
+        sockets = self._registry.sockets()
+        if sockets:
+            await asyncio.gather(
+                *(self._close(ws, code) for ws in sockets),
+                return_exceptions=True,
+            )
 
     async def disconnect_digest(self, digest: str, code: int = 1001) -> None:
-        for ws in self._registry.sockets_for(digest):
-            await self._close(ws, code)
+        sockets = self._registry.sockets_for(digest)
+        if sockets:
+            await asyncio.gather(
+                *(self._close(ws, code) for ws in sockets),
+                return_exceptions=True,
+            )
 
     async def disconnect_device(self, device_id: str, code: int = 4401) -> None:
-        for ws in self._registry.sockets_for_device(device_id):
-            await self._close(ws, code)
+        sockets = self._registry.sockets_for_device(device_id)
+        if sockets:
+            await asyncio.gather(
+                *(self._close(ws, code) for ws in sockets),
+                return_exceptions=True,
+            )
 
     def client_snapshot(self) -> tuple[ClientInfo, ...]:
         return self._registry.client_snapshot()
@@ -250,11 +262,14 @@ class WebSocketServerCore(WebSocketServerProtocol):
     def _on_policy_change(self, device_id: str) -> None:
         """Apply trust/permission changes to live sessions on the event loop."""
         loop = self._loop
-        if loop is None:
+        if loop is None or loop.is_closed():
             return
-        loop.call_soon_threadsafe(
-            lambda: asyncio.create_task(self._apply_policy_change(device_id))
-        )
+        try:
+            loop.call_soon_threadsafe(
+                lambda: asyncio.create_task(self._apply_policy_change(device_id))
+            )
+        except RuntimeError:
+            LOGGER.debug("event loop closed before policy change ran")
 
     async def _apply_policy_change(self, device_id: str) -> None:
         record = self.tokens.devices.get(device_id)
@@ -264,6 +279,8 @@ class WebSocketServerCore(WebSocketServerProtocol):
         for session in self._registry.sessions():
             if session.device_id != device_id or not session.authenticated:
                 continue
+            previous = session.permissions or frozenset()
+            removed = previous - permissions
             session.permissions = permissions
             if session.session_id and not session.ws.closed:
                 payload = list(record.permissions)
@@ -281,13 +298,28 @@ class WebSocketServerCore(WebSocketServerProtocol):
                 await self._files.cancel_all(session)
             if "clipboard.text" not in permissions:
                 session.clipboard_watch = False
-            if not {
-                "input.pointer",
-                "input.keyboard",
-                "input.media",
-                "input.system",
-            }.issubset(permissions):
-                await self._input.cleanup(session)
+            if "input.pointer" in removed:
+                session.moves.flush()
+                for button in list(session.held_buttons):
+                    try:
+                        self.injectors.mouse.up(button)
+                    except Exception:
+                        LOGGER.exception("mouse release failed")
+                session.held_buttons.clear()
+                if session.screen.held_pointer is not None:
+                    button = session.screen.held_pointer
+                    session.screen.held_pointer = None
+                    try:
+                        self.injectors.mouse.up(button)
+                    except Exception:
+                        LOGGER.exception("pointer release failed")
+            if "input.keyboard" in removed:
+                for key in list(session.held_keys):
+                    try:
+                        self.injectors.keyboard.key(key, "up")
+                    except Exception:
+                        LOGGER.exception("key release failed")
+                session.held_keys.clear()
 
     def _set_streaming(self, session: Session, value: bool) -> None:
         self._registry.set_streaming(session, value)
@@ -318,11 +350,14 @@ class WebSocketServerCore(WebSocketServerProtocol):
     def _on_revoke(self, digest: str) -> None:
         """Close live sockets whose token was revoked (SECURITY.md §5)."""
         loop = self._loop
-        if loop is None:
+        if loop is None or loop.is_closed():
             return
 
         def close() -> None:
             for ws in self._registry.sockets_for(digest):
                 asyncio.create_task(self._close(ws, 4401))
 
-        loop.call_soon_threadsafe(close)
+        try:
+            loop.call_soon_threadsafe(close)
+        except RuntimeError:
+            LOGGER.debug("event loop closed before revoke ran")

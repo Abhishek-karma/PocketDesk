@@ -86,6 +86,19 @@ class PocketDeskServerBase:
     def _schedule(self, coro: Coroutine[Any, Any, Any]) -> None: ...
 
 
+_VALID_PERMISSIONS = frozenset(
+    {
+        "input.pointer",
+        "input.keyboard",
+        "input.media",
+        "input.system",
+        "clipboard.text",
+        "screen.view",
+        "files.upload",
+    }
+)
+
+
 class PocketDeskServerRuntime(PocketDeskServerBase):
     def show_pairing_code(self) -> str:
         """Create and show a fresh v2 pairing flow code for the PC UI."""
@@ -99,6 +112,9 @@ class PocketDeskServerRuntime(PocketDeskServerBase):
         self, device_id: str, permission: str, enabled: bool
     ) -> bool:
         """Change one per-device permission (PC UI only)."""
+        if permission not in _VALID_PERMISSIONS:
+            LOGGER.warning("ignored unknown permission toggle=%s", permission)
+            return False
         record = self.tokens.devices.get(device_id)
         if record is None:
             return False
@@ -130,6 +146,10 @@ class PocketDeskServerRuntime(PocketDeskServerBase):
             return
         self.paused = True
         self.ws_server.paused = True
+        if self._pair_flow_id:
+            self.pairing.cancel_flow(self._pair_flow_id)
+            self._pair_flow_id = ""
+        self._clear_qr_image()
         LOGGER.info("server paused")
         await self.ws_server.disconnect_all(1001)
 
@@ -143,6 +163,12 @@ class PocketDeskServerRuntime(PocketDeskServerBase):
     async def panic(self) -> None:
         LOGGER.warning("panic: disconnecting all clients and pausing")
         await self.pause()
+        release = getattr(self.injectors.mouse, "release_all", None)
+        if callable(release):
+            try:
+                release()
+            except Exception:
+                LOGGER.exception("panic release_all failed")
 
     async def set_allow_system_actions(self, enabled: bool) -> None:
         if enabled == self.allow_system_actions:

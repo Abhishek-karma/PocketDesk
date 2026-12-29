@@ -182,7 +182,24 @@ class InputHandler:
             )
             return
         try:
-            raw = await asyncio.to_thread(backend.get_text)
+            atomic_fn = getattr(backend, "get_text_if_allowed", None)
+            if callable(atomic_fn):
+                raw, skipped = await asyncio.to_thread(atomic_fn)
+                if skipped:
+                    await ws.send_str(
+                        encode_message(error("forbidden", "clipboard item is private"))
+                    )
+                    return
+            else:
+                sensitive_fn = getattr(backend, "is_sensitive", None)
+                if callable(sensitive_fn) and bool(
+                    await asyncio.to_thread(sensitive_fn)
+                ):
+                    await ws.send_str(
+                        encode_message(error("forbidden", "clipboard item is private"))
+                    )
+                    return
+                raw = await asyncio.to_thread(backend.get_text)
         except (OSError, RuntimeError):
             LOGGER.warning("clipboard read failed")
             await ws.send_str(

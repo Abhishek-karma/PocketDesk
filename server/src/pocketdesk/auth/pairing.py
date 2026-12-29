@@ -125,6 +125,7 @@ class PairingManager:
         return max(1, self._settings.pairing_global_rate_per_min // 4)
 
     def _prune(self, now: float) -> None:
+        window = self._lockout_seconds()
         self._requests = [stamp for stamp in self._requests if now - stamp < 60]
         for key in list(self._requests_by_key):
             recent = [stamp for stamp in self._requests_by_key[key] if now - stamp < 60]
@@ -132,6 +133,18 @@ class PairingManager:
                 self._requests_by_key[key] = recent
             else:
                 del self._requests_by_key[key]
+        for key in list(self._failed_by):
+            recent_fails = [
+                stamp for stamp in self._failed_by[key] if now - stamp < window
+            ]
+            if recent_fails:
+                self._failed_by[key] = recent_fails
+            else:
+                del self._failed_by[key]
+        for key in list(self._locked_until):
+            if self._locked_until[key] <= now:
+                del self._locked_until[key]
+                self._lockout_hits.pop(key, None)
 
     def _record_failure(self, lock_keys: list[str], now: float) -> None:
         window = self._lockout_seconds()
@@ -210,11 +223,13 @@ class PairingManager:
                 or self._code.attempts >= self._settings.max_pair_attempts
             ):
                 self._code = None
+                self._record_failure(lock_keys, now)
                 raise PairingError(
                     "auth_failed", "pairing code expired or already used"
                 )
 
-            if code != self._code.value:
+            assert isinstance(code, str)
+            if not secrets.compare_digest(code, self._code.value):
                 self._code.attempts += 1
                 self._record_failure(lock_keys, now)
                 if self._code.attempts >= self._settings.max_pair_attempts:

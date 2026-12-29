@@ -97,10 +97,10 @@ async def test_hello_v2_replay_rejected(
         )
         return base64.b64encode(private_key.sign(data)).decode()
 
-    nonce = "replay-nonce"
-    sig = sign(nonce)
     ws1 = await client.ws_connect(url(server, "/ws"), ssl=False)
-    await ws1.receive_json()  # challenge
+    challenge1 = await ws1.receive_json()  # challenge
+    nonce = challenge1["nonce"]
+    sig = sign(nonce)
     await ws1.send_str(
         json.dumps(
             {
@@ -163,14 +163,14 @@ async def test_hello_v2_legacy_token_accepted_on_lan(
     store = server.tokens.devices
     token = store.issue_token("LegacyPhone")
     ws = await client.ws_connect(url(server, "/ws"), ssl=False)
-    await ws.receive_json()  # challenge
+    challenge = await ws.receive_json()  # challenge
     await ws.send_str(
         json.dumps(
             {
                 "t": "hello_v2",
                 "v": 2,
                 "device_id": "",
-                "nonce": "legacy-nonce",
+                "nonce": challenge["nonce"],
                 "signature": "",
                 "token": token,
             }
@@ -191,11 +191,11 @@ async def test_hello_v2_revoked_key_rejected(
     token = store.issue_token("RevokedPhone", public_key=public_b64)
     record = next(iter(store._devices.values()))
     server.tokens.revoke(token)
-    nonce = "revoked-nonce"
+    ws = await client.ws_connect(url(server, "/ws"), ssl=False)
+    challenge = await ws.receive_json()  # challenge
+    nonce = challenge["nonce"]
     data = f"{record.device_id}:{nonce}:{server.server_identity.fingerprint}".encode()
     sig = base64.b64encode(private_key.sign(data)).decode()
-    ws = await client.ws_connect(url(server, "/ws"), ssl=False)
-    await ws.receive_json()  # challenge
     await ws.send_str(
         json.dumps(
             {
@@ -228,14 +228,14 @@ async def test_hello_v2_legacy_token_least_privilege(
         "files.upload",
     }
     ws = await client.ws_connect(url(server, "/ws"), ssl=False)
-    await ws.receive_json()  # challenge
+    challenge = await ws.receive_json()  # challenge
     await ws.send_str(
         json.dumps(
             {
                 "t": "hello_v2",
                 "v": 2,
                 "device_id": "",
-                "nonce": "least-nonce",
+                "nonce": challenge["nonce"],
                 "signature": "",
                 "token": token,
             }
@@ -254,12 +254,12 @@ async def test_hello_v2_wrong_server_key_rejected(
     public_b64 = base64.b64encode(private_key.public_key().public_bytes_raw()).decode()
     store.issue_token("WrongHost", public_key=public_b64)
     record = next(iter(store._devices.values()))
-    nonce = "wrong-host-nonce"
+    ws = await client.ws_connect(url(server, "/ws"), ssl=False)
+    challenge = await ws.receive_json()  # challenge
+    nonce = challenge["nonce"]
     # Sign over a different fingerprint than the server's.
     data = f"{record.device_id}:{nonce}:wrong-fingerprint".encode()
     sig = base64.b64encode(private_key.sign(data)).decode()
-    ws = await client.ws_connect(url(server, "/ws"), ssl=False)
-    await ws.receive_json()  # challenge
     await ws.send_str(
         json.dumps(
             {
@@ -296,14 +296,14 @@ async def test_no_downgrade_device_with_key_rejects_legacy_token(
     public_b64 = base64.b64encode(private_key.public_key().public_bytes_raw()).decode()
     token = store.issue_token("NoDowngrade", public_key=public_b64)
     ws = await client.ws_connect(url(server, "/ws"), ssl=False)
-    await ws.receive_json()  # challenge
+    challenge = await ws.receive_json()  # challenge
     await ws.send_str(
         json.dumps(
             {
                 "t": "hello_v2",
                 "v": 2,
                 "device_id": "",
-                "nonce": "nd-nonce",
+                "nonce": challenge["nonce"],
                 "signature": "",
                 "token": token,
             }
@@ -322,11 +322,11 @@ async def test_resume_session_grace_accepted(
     public_b64 = base64.b64encode(private_key.public_key().public_bytes_raw()).decode()
     store.issue_token("ResumePhone", public_key=public_b64)
     record = next(iter(store._devices.values()))
-    nonce1 = "resume-nonce-1"
+    ws1 = await client.ws_connect(url(server, "/ws"), ssl=False)
+    challenge1 = await ws1.receive_json()  # challenge
+    nonce1 = challenge1["nonce"]
     data1 = f"{record.device_id}:{nonce1}:{server.server_identity.fingerprint}".encode()
     sig1 = base64.b64encode(private_key.sign(data1)).decode()
-    ws1 = await client.ws_connect(url(server, "/ws"), ssl=False)
-    await ws1.receive_json()  # challenge
     await ws1.send_str(
         json.dumps(
             {
@@ -346,11 +346,11 @@ async def test_resume_session_grace_accepted(
     )
     await ws1.close()
     # Reconnect within grace using resume_session.
-    nonce2 = "resume-nonce-2"
+    ws2 = await client.ws_connect(url(server, "/ws"), ssl=False)
+    challenge2 = await ws2.receive_json()  # challenge
+    nonce2 = challenge2["nonce"]
     data2 = f"{record.device_id}:{nonce2}:{server.server_identity.fingerprint}".encode()
     sig2 = base64.b64encode(private_key.sign(data2)).decode()
-    ws2 = await client.ws_connect(url(server, "/ws"), ssl=False)
-    await ws2.receive_json()  # challenge
     payload = {
         "t": "hello_v2",
         "v": 2,
@@ -373,14 +373,14 @@ async def test_legacy_token_v2_least_privilege(
     store = server.tokens.devices
     token = store.issue_token("LegacyLeast")
     ws = await client.ws_connect(url(server, "/ws"), ssl=False)
-    await ws.receive_json()  # challenge
+    challenge = await ws.receive_json()  # challenge
     await ws.send_str(
         json.dumps(
             {
                 "t": "hello_v2",
                 "v": 2,
                 "device_id": "",
-                "nonce": "legacy-nonce",
+                "nonce": challenge["nonce"],
                 "signature": "",
                 "token": token,
                 "timestamp": int(time.time()),

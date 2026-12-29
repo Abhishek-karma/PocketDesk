@@ -44,11 +44,17 @@ class ServerIdentity:
             return ServerIdentity(private_key)
         private_key = Ed25519PrivateKey.generate()
         raw = private_key.private_bytes(Encoding.Raw, PrivateFormat.Raw, NoEncryption())
-        path.write_bytes(raw)
-        try:
-            os.chmod(path, 0o600)
-        except OSError:
-            pass
+        from pocketdesk.fs_security import restrict_file
+
+        if os.name == "posix":
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            try:
+                os.write(fd, raw)
+            finally:
+                os.close(fd)
+        else:
+            path.write_bytes(raw)
+        restrict_file(path)
         return ServerIdentity(private_key)
 
     @staticmethod

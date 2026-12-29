@@ -110,24 +110,36 @@ class ClipboardWatcher:
         if now - self._last_push_time < self._min_push_interval_s:
             # Defer updating _last_seq so the latest value is pushed next window.
             return False
-        self._last_seq = seq
 
-        sensitive_fn = getattr(backend, "is_sensitive", None)
-        if callable(sensitive_fn):
+        atomic_fn = getattr(backend, "get_text_if_allowed", None)
+        if callable(atomic_fn):
             try:
-                if bool(await asyncio.to_thread(sensitive_fn)):
-                    return False
+                raw, skipped = await asyncio.to_thread(atomic_fn)
             except (OSError, RuntimeError):
-                LOGGER.warning("clipboard sensitivity check failed")
+                LOGGER.warning("clipboard watcher read failed")
                 return False
+            self._last_seq = seq
+            if skipped or not raw:
+                return False
+        else:
+            sensitive_fn = getattr(backend, "is_sensitive", None)
+            if callable(sensitive_fn):
+                try:
+                    if bool(await asyncio.to_thread(sensitive_fn)):
+                        self._last_seq = seq
+                        return False
+                except (OSError, RuntimeError):
+                    LOGGER.warning("clipboard sensitivity check failed")
+                    return False
 
-        try:
-            raw = await asyncio.to_thread(backend.get_text)
-        except (OSError, RuntimeError):
-            LOGGER.warning("clipboard watcher read failed")
-            return False
-        if not raw:
-            return False
+            try:
+                raw = await asyncio.to_thread(backend.get_text)
+            except (OSError, RuntimeError):
+                LOGGER.warning("clipboard watcher read failed")
+                return False
+            self._last_seq = seq
+            if not raw:
+                return False
 
         sanitized, truncated = sanitize_clipboard_output(raw)
         if not sanitized:
@@ -171,6 +183,11 @@ class ClipboardWatcher:
         try:
             while True:
                 await asyncio.sleep(self._poll_interval_s)
-                await self.poll_once()
+                try:
+                    await self.poll_once()
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    LOGGER.warning("clipboard watcher poll error", exc_info=True)
         except asyncio.CancelledError:
             return

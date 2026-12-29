@@ -177,26 +177,58 @@ class WindowsClipboard:
         finally:
             user32.CloseClipboard()
 
+    def get_text_if_allowed(self) -> tuple[str, bool]:
+        """Atomically check sensitivity flags and read text under one lock.
+
+        Returns ``(text, skipped_sensitive)``.
+        """
+        user32, kernel32 = self._handles()
+        self._open(user32)
+        try:
+            excluded = any(
+                fmt and bool(user32.IsClipboardFormatAvailable(fmt))
+                for fmt in (self._format_id(user32, n) for n in _EXCLUDE_FORMAT_NAMES)
+            )
+            if excluded:
+                return "", True
+            history_fmt = self._format_id(user32, _HISTORY_FORMAT_NAME)
+            cloud_fmt = self._format_id(user32, _CLOUD_FORMAT_NAME)
+            history_val = self._read_dword(user32, kernel32, history_fmt)
+            cloud_val = self._read_dword(user32, kernel32, cloud_fmt)
+            if is_excluded_clipboard(
+                excluded_flag=False,
+                history_allowed=history_val,
+                cloud_allowed=cloud_val,
+            ):
+                return "", True
+            return self._read_unicode_locked(user32, kernel32), False
+        finally:
+            user32.CloseClipboard()
+
+    @staticmethod
+    def _read_unicode_locked(user32: Any, kernel32: Any) -> str:
+        if not user32.IsClipboardFormatAvailable(_CF_UNICODETEXT):
+            return ""
+        handle = user32.GetClipboardData(_CF_UNICODETEXT)
+        if not handle:
+            return ""
+        size = int(kernel32.GlobalSize(handle))
+        if size <= 0:
+            return ""
+        pointer = kernel32.GlobalLock(handle)
+        if not pointer:
+            raise OSError("failed to lock clipboard memory")
+        try:
+            raw = ctypes.string_at(pointer, size)
+        finally:
+            kernel32.GlobalUnlock(handle)
+        return decode_utf16le_z(raw)
+
     def get_text(self) -> str:
         user32, kernel32 = self._handles()
         self._open(user32)
         try:
-            if not user32.IsClipboardFormatAvailable(_CF_UNICODETEXT):
-                return ""
-            handle = user32.GetClipboardData(_CF_UNICODETEXT)
-            if not handle:
-                return ""
-            size = int(kernel32.GlobalSize(handle))
-            if size <= 0:
-                return ""
-            pointer = kernel32.GlobalLock(handle)
-            if not pointer:
-                raise OSError("failed to lock clipboard memory")
-            try:
-                raw = ctypes.string_at(pointer, size)
-            finally:
-                kernel32.GlobalUnlock(handle)
-            return decode_utf16le_z(raw)
+            return self._read_unicode_locked(user32, kernel32)
         finally:
             user32.CloseClipboard()
 

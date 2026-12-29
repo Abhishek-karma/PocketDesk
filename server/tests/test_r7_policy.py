@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
-import secrets
 import time
 from pathlib import Path
 from typing import Any
@@ -103,8 +102,8 @@ async def _connect(
         "Phone", _public_b64(key), permissions=permissions
     )
     ws = await client.ws_connect(f"https://127.0.0.1:{server.port}/ws", ssl=False)
-    await ws.receive_json()  # challenge
-    nonce = secrets.token_hex(8)
+    challenge = await ws.receive_json()  # challenge
+    nonce = challenge["nonce"]
     data = f"{record.device_id}:{nonce}:{server.server_identity.fingerprint}".encode()
     await ws.send_str(
         json.dumps(

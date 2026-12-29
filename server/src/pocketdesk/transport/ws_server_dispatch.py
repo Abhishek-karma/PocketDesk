@@ -38,7 +38,7 @@ class WebSocketServerDispatch(WebSocketServerProtocol):
                 encode_message(error("controller_busy", "another session owns input"))
             )
             return
-        if getattr(message, "t", "") in _IDLE_ACTIVITY:
+        if not session.session_id or getattr(message, "t", "") in _IDLE_ACTIVITY:
             self._registry.touch(session)
         if not isinstance(message, Move):
             session.moves.flush()
@@ -89,8 +89,7 @@ class WebSocketServerDispatch(WebSocketServerProtocol):
             record = self.tokens.devices.get_by_token_hash(session.digest)
         if record is not None:
             return frozenset(record.permissions)
-        if session.permissions is not None:
-            return session.permissions
+        # Fail closed when a device record has been revoked or removed.
         return frozenset()
 
     @staticmethod

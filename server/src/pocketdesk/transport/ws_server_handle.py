@@ -38,10 +38,12 @@ class WebSocketServerHandle(WebSocketServerProtocol):
         )
         import secrets
 
+        challenge_nonce = secrets.token_urlsafe(32)
+        session.challenge_nonce = challenge_nonce
         await ws.send_str(
             encode_message(
                 Challenge(
-                    nonce=secrets.token_urlsafe(32),
+                    nonce=challenge_nonce,
                     server=self.settings.server_name,
                     identity=(
                         self.server_identity.fingerprint
@@ -79,6 +81,15 @@ class WebSocketServerHandle(WebSocketServerProtocol):
                         continue
 
                     if not session.authenticated:
+                        session.pre_auth_attempts += 1
+                        if session.pre_auth_attempts > 5:
+                            await ws.send_str(
+                                encode_message(
+                                    error("rate_limited", "too many auth attempts")
+                                )
+                            )
+                            await self._close(ws, 4413)
+                            break
                         digest = None
                         if isinstance(parsed, Hello):
                             digest = await self._hello(session, parsed)
@@ -87,6 +98,13 @@ class WebSocketServerHandle(WebSocketServerProtocol):
                         elif isinstance(parsed, PairRequest):
                             await self._pair_request(session, parsed)
                         if digest is not None:
+                            # Guard against revoke/pause racing with auth.
+                            still_valid = self.tokens.devices.get(
+                                session.device_id
+                            ) or self.tokens.devices.get_by_token_hash(digest)
+                            if still_valid is None:
+                                await self._close(ws, 4401)
+                                break
                             session.authenticated = True
                             hello_handle.cancel()
                             idle_handle.cancel()
@@ -174,8 +192,13 @@ class WebSocketServerHandle(WebSocketServerProtocol):
             idle_handle.cancel()
             self._cancel_handle(session.idle_handle)
             self._arbiter.unregister(session)
-            if session.session_id:
-                self._recent_drops[session.session_id] = self.clock.now()
+            if session.session_id and session.device_id:
+                now = self.clock.now()
+                for sid, entry in list(self._recent_drops.items()):
+                    dropped_at = entry[1] if isinstance(entry, tuple) else entry
+                    if now - dropped_at > 120:
+                        self._recent_drops.pop(sid, None)
+                self._recent_drops[session.session_id] = (session.device_id, now)
             self._registry.remove(session)
             await self._screen.cleanup(session)
             await self._files.cleanup(session)

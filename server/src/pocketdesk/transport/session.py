@@ -68,6 +68,8 @@ class Session:
     idle_timeout_s: float = 900.0
     held_buttons: set[str] = field(default_factory=set)
     held_keys: set[str] = field(default_factory=set)
+    challenge_nonce: str = ""
+    pre_auth_attempts: int = 0
     screen: ScreenState = field(default_factory=ScreenState)
 
 
@@ -110,7 +112,11 @@ class SessionRegistry:
     def remove(self, session: Session) -> None:
         with self._lock:
             if session.digest:
-                self._connections.get(session.digest, set()).discard(session.ws)
+                sockets = self._connections.get(session.digest)
+                if sockets is not None:
+                    sockets.discard(session.ws)
+                    if not sockets:
+                        self._connections.pop(session.digest, None)
             self._sessions.pop(session.ws, None)
 
     def sockets(self) -> tuple[web.WebSocketResponse, ...]:

@@ -79,8 +79,10 @@ async def _connect_v2(
     key: Ed25519PrivateKey,
 ) -> Any:
     ws = await client.ws_connect(f"https://127.0.0.1:{server.port}/ws", ssl=False)
-    await ws.receive_json()  # challenge
-    await ws.send_str(json.dumps(_hello_payload(server, device_id, key)))
+    challenge = await ws.receive_json()  # challenge
+    await ws.send_str(
+        json.dumps(_hello_payload(server, device_id, key, nonce=challenge["nonce"]))
+    )
     reply = await ws.receive_json()
     assert reply["t"] == "hello_ok"
     return ws

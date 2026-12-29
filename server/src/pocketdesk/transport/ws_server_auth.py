@@ -8,11 +8,19 @@ from .ws_server_common import (
 )
 from .ws_server_core import WebSocketServerProtocol
 
+_MAX_USED_NONCES = 10_000
+
 
 class WebSocketServerAuth(WebSocketServerProtocol):
     async def _pair_request(self, session: Session, message: PairRequest) -> None:
         """Handle v2 `pair_request` over the end-to-end channel."""
         ws = session.ws
+        if self.paused:
+            await ws.send_str(
+                encode_message(error("not_available", "server is paused"))
+            )
+            await self._close(ws, 1001)
+            return
         if self.pairing is None:
             await ws.send_str(
                 encode_message(error("not_available", "pairing unavailable"))
@@ -67,23 +75,29 @@ class WebSocketServerAuth(WebSocketServerProtocol):
         )
 
     async def _hello_v2(self, session: Session, hello: HelloV2) -> str | None:
+        import secrets
+
         ws = session.ws
+        if self.paused:
+            await ws.send_str(
+                encode_message(error("not_available", "server is paused"))
+            )
+            await self._close(ws, 1001)
+            return None
         if hello.v != 2:
             await ws.send_str(
                 encode_message(error("unsupported", "unsupported version"))
             )
             await self._close(ws, 4402)
             return None
-        if hello.resume_session:
-            dropped = self._recent_drops.get(hello.resume_session)
-            if dropped is None or self.clock.now() - dropped > 120:
-                await ws.send_str(
-                    encode_message(error("auth_failed", "resume expired"))
-                )
-                await self._close(ws, 4401)
-                return None
-        if hello.nonce in self._used_nonces:
-            await ws.send_str(encode_message(error("auth_failed", "replayed nonce")))
+        if (
+            not session.challenge_nonce
+            or not secrets.compare_digest(hello.nonce, session.challenge_nonce)
+            or hello.nonce in self._used_nonces
+        ):
+            await ws.send_str(
+                encode_message(error("auth_failed", "invalid or replayed nonce"))
+            )
             await self._close(ws, 4401)
             return None
         if hello.timestamp is not None:
@@ -122,6 +136,24 @@ class WebSocketServerAuth(WebSocketServerProtocol):
             await self._close(ws, 4403)
             return None
 
+        if hello.resume_session:
+            drop_entry = self._recent_drops.get(hello.resume_session)
+            if isinstance(drop_entry, tuple):
+                dropped_device, dropped_at = drop_entry
+            else:
+                dropped_device, dropped_at = "", drop_entry or 0.0
+            if (
+                drop_entry is None
+                or self.clock.now() - dropped_at > 120
+                or (dropped_device and dropped_device != record.device_id)
+            ):
+                await ws.send_str(
+                    encode_message(error("auth_failed", "resume expired"))
+                )
+                await self._close(ws, 4401)
+                return None
+            self._recent_drops.pop(hello.resume_session, None)
+
         if record.public_key is not None:
             from pocketdesk.identity import verify_signature
 
@@ -136,7 +168,10 @@ class WebSocketServerAuth(WebSocketServerProtocol):
                 await self._close(ws, 4401)
                 return None
 
+        if len(self._used_nonces) >= _MAX_USED_NONCES:
+            self._used_nonces.clear()
         self._used_nonces.add(hello.nonce)
+        session.challenge_nonce = ""
         permissions = LEGACY_PERMISSIONS if legacy else record.permissions
         await ws.send_str(
             encode_message(
@@ -163,8 +198,6 @@ class WebSocketServerAuth(WebSocketServerProtocol):
         )
         session.device_id = record.device_id
         session.permissions = frozenset(permissions)
-        import secrets
-
         now = self.clock.now()
         session.session_id = secrets.token_hex(16)
         session.granted_at = now
@@ -183,6 +216,12 @@ class WebSocketServerAuth(WebSocketServerProtocol):
 
     async def _hello(self, session: Session, hello: Hello) -> str | None:
         ws = session.ws
+        if self.paused:
+            await ws.send_str(
+                encode_message(error("not_available", "server is paused"))
+            )
+            await self._close(ws, 1001)
+            return None
         if hello.v != PROTOCOL_VERSION:
             await ws.send_str(
                 encode_message(error("unsupported", "unsupported version"))
@@ -195,6 +234,15 @@ class WebSocketServerAuth(WebSocketServerProtocol):
         if record is None:
             await ws.send_str(encode_message(error("auth_failed", "invalid token")))
             await self._close(ws, 4401)
+            return None
+        device_record = (
+            await asyncio.to_thread(self.tokens.devices.get, record.device_id)
+            if record.device_id and hasattr(self.tokens, "devices")
+            else None
+        )
+        if device_record is not None and device_record.public_key is not None:
+            await ws.send_str(encode_message(error("forbidden", "device key required")))
+            await self._close(ws, 4403)
             return None
         await ws.send_str(
             encode_message(

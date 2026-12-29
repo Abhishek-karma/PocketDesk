@@ -85,15 +85,21 @@ def create_app(ctx: HttpContext) -> web.Application:
         except ValueError:
             return _error_response(400, "bad_message", "invalid device name")
 
+        public_key = payload.get("public_key")
+        if public_key is not None:
+            if not isinstance(public_key, str):
+                return _error_response(400, "bad_message", "invalid public key")
+            try:
+                ServerIdentity.public_from_b64(public_key)
+            except Exception:  # noqa: BLE001
+                return _error_response(400, "bad_message", "invalid public key")
+
         try:
             ctx.pairing.consume(payload.get("code"), peer)
         except PairingError as exc:
             status = 429 if exc.code == "rate_limited" else 401
             return _error_response(status, exc.code, exc.msg)
 
-        public_key = payload.get("public_key")
-        if public_key is not None and not isinstance(public_key, str):
-            return _error_response(400, "bad_message", "invalid public key")
         token = await asyncio.to_thread(ctx.tokens.issue, device, public_key)
         record = await asyncio.to_thread(ctx.tokens.lookup, token)
         if ctx.audit is not None:
