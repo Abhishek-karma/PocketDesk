@@ -69,8 +69,14 @@ def test_restrict_file_windows_uses_icacls(
     monkeypatch.setenv("USERDOMAIN", "PC")
     fs_security.restrict_file(path)
     assert calls
-    assert calls[0][0] == "icacls"
-    assert "PC\\Alice:(F)" in calls[0]
+    exe = calls[0][0].lower()
+    assert exe == "icacls" or exe.endswith("\\system32\\icacls.exe")
+    assert "/inheritance:r" in calls[0]
+    assert "/grant:r" in calls[0]
+    grant = calls[0][-1]
+    assert grant == "PC\\Alice:(F)" or (
+        grant.startswith("*S-1-") and grant.endswith(":(F)")
+    )
 
 
 def test_authenticate_reports_first_use_once(tmp_path: Path) -> None:

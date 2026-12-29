@@ -169,7 +169,12 @@ def test_helper_handle_request_does_not_log_typed_text(
     caplog.set_level(logging.DEBUG)
     try:
         raw = json.dumps({"op": "text", "text": secret}).encode("utf-8")
-        resp = handle_request(raw, FakeCapture(), injector)  # type: ignore[arg-type]
+        resp = handle_request(
+            raw,
+            FakeCapture(),  # type: ignore[arg-type]
+            injector,
+            detector=lambda: DesktopState(DesktopKind.LOCKED, "Winlogon", 1),
+        )
         assert resp.ok is True
         assert secret not in caplog.text
         assert sent
