@@ -24,6 +24,11 @@ if (Test-Path $LogDir) {
     if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
         throw "Refusing to recursively remove reparse point at $LogDir"
     }
+    $nestedLinks = Get-ChildItem -LiteralPath $LogDir -Recurse -Force -ErrorAction SilentlyContinue |
+        Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }
+    if ($nestedLinks) {
+        throw "Refusing to recursively remove $LogDir because it contains a reparse point"
+    }
     Remove-Item -LiteralPath $LogDir -Recurse -Force
 }
 

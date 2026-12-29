@@ -22,6 +22,32 @@ if (-not $Python) {
 if (-not (Test-Path $Python)) {
     throw "Python not found at $Python"
 }
+
+function Assert-TrustedPath([string]$PathToCheck) {
+    $resolved = (Resolve-Path -LiteralPath $PathToCheck).Path
+    $current = Get-Item -LiteralPath $resolved -Force
+    while ($null -ne $current) {
+        if ($current.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "Refusing symlink/junction at $($current.FullName)"
+        }
+        if ($current -is [IO.FileInfo]) {
+            $current = $current.Directory
+        } else {
+            $current = $current.Parent
+        }
+    }
+    $ownerSid = (Get-Acl -LiteralPath $resolved).GetOwner([Security.Principal.SecurityIdentifier]).Value
+    if ($ownerSid -notin @("S-1-5-18", "S-1-5-32-544")) {
+        throw "Refusing untrusted path $resolved (owner SID $ownerSid). Install into a SYSTEM/Admin-owned directory."
+    }
+}
+
+$scriptsDir = Split-Path -Parent $Python
+$venvRoot = Split-Path -Parent $scriptsDir
+Assert-TrustedPath $Python
+Assert-TrustedPath $scriptsDir
+Assert-TrustedPath $venvRoot
+
 & $Python -c "import pocketdesk.helper_service, pocketdesk.helper_worker, win32serviceutil, mss" 2>$null
 if ($LASTEXITCODE -ne 0) {
     throw "Install server editable first inside $Python (needs pocketdesk, pywin32, mss)."
@@ -40,19 +66,19 @@ if (Test-Path $LogDir) {
 } else {
     New-Item -ItemType Directory -Path $LogDir | Out-Null
 }
-& icacls $LogDir /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
+$icacls = Join-Path $env:SystemRoot "System32\icacls.exe"
+& $icacls $LogDir /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "Could not secure $LogDir" }
 
 # Place pythonservice.exe plus base Python and pywin32 DLLs in Scripts\ so SCM
 # loads python3*.dll under LocalSystem with no PATH changes and the right sys.prefix.
-$scriptsDir = Split-Path -Parent $Python
-$venvRoot = Split-Path -Parent $scriptsDir
 $pyvenvCfg = Join-Path $venvRoot "pyvenv.cfg"
 $serviceExe = ""
 if (Test-Path $pyvenvCfg) {
     $homeLine = Get-Content -LiteralPath $pyvenvCfg | Where-Object { $_ -match "^home\s*=\s*" } | Select-Object -First 1
     if ($homeLine) {
         $baseHome = ($homeLine -replace "^home\s*=\s*", "").Trim()
+        Assert-TrustedPath $baseHome
         $venvSvc = Join-Path $venvRoot "pythonservice.exe"
         if (Test-Path $venvSvc) {
             Copy-Item -LiteralPath $venvSvc -Destination $scriptsDir -Force
@@ -72,7 +98,12 @@ if (Test-Path $pyvenvCfg) {
 }
 
 & sc.exe stop PocketDeskHelper 2>$null | Out-Null
-Start-Sleep -Milliseconds 500
+$stopDeadline = (Get-Date).AddSeconds(10)
+while ((Get-Date) -lt $stopDeadline) {
+    $state = (& sc.exe query PocketDeskHelper 2>$null) -join "`n"
+    if (-not $state -or $state -match "STOPPED") { break }
+    Start-Sleep -Milliseconds 300
+}
 & $Python -m pocketdesk.helper_service install
 if ($LASTEXITCODE -ne 0) { throw "Could not install PocketDeskHelper" }
 if ($serviceExe) {
@@ -81,6 +112,7 @@ if ($serviceExe) {
     & sc.exe config PocketDeskHelper obj= LocalSystem start= $StartMode | Out-Null
 }
 if ($LASTEXITCODE -ne 0) { throw "Could not configure PocketDeskHelper" }
+& sc.exe failure PocketDeskHelper reset= 86400 actions= restart/5000/restart/15000/none/0 | Out-Null
 & sc.exe start PocketDeskHelper
 if ($LASTEXITCODE -ne 0) { throw "Could not start PocketDeskHelper" }
 

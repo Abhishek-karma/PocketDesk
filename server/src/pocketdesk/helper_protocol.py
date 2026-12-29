@@ -72,37 +72,44 @@ class ZoomReq(_StrictModel):
     steps: int = Field(ge=-50, le=50)
 
 
+def _validate_rect_bounds(value: list[int]) -> list[int]:
+    if len(value) != 4 or value[2] <= 0 or value[3] <= 0:
+        raise ValueError("rect must be [left, top, width, height] with w,h > 0")
+    if (
+        abs(value[0]) > 65536
+        or abs(value[1]) > 65536
+        or value[2] > 32768
+        or value[3] > 32768
+    ):
+        raise ValueError("rect out of bounds")
+    return value
+
+
 class TapAbsReq(_StrictModel):
     op: Literal["tap_abs"]
-    x: float = Field(ge=0.0, le=1.0)
-    y: float = Field(ge=0.0, le=1.0)
+    x: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
+    y: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
     button: Literal["left", "right", "middle"] = "left"
     rect: list[int] | None = None
 
     @field_validator("rect")
     @classmethod
     def _validate_rect(cls, value: list[int] | None) -> list[int] | None:
-        if value is not None and len(value) != 4:
-            raise ValueError("rect must have 4 ints")
-        if value is not None and (value[2] <= 0 or value[3] <= 0):
-            raise ValueError("rect width and height must be positive")
-        return value
+        return _validate_rect_bounds(value) if value is not None else None
 
 
 class PointerAbsReq(_StrictModel):
     op: Literal["pointer_abs"]
     action: Literal["down", "move", "up"]
-    x: float = Field(ge=0.0, le=1.0)
-    y: float = Field(ge=0.0, le=1.0)
+    x: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
+    y: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
     button: Literal["left", "right", "middle"] = "left"
     rect: list[int]
 
     @field_validator("rect")
     @classmethod
     def _validate_rect(cls, value: list[int]) -> list[int]:
-        if len(value) != 4 or value[2] <= 0 or value[3] <= 0:
-            raise ValueError("rect must be [left, top, width, height] with w,h > 0")
-        return value
+        return _validate_rect_bounds(value)
 
 
 class KeyReq(_StrictModel):
@@ -132,9 +139,10 @@ class HotkeyReq(_StrictModel):
             lower = item.lower()
             if lower not in ALLOWED_KEYS:
                 raise ValueError("unsupported key")
-            if lower in seen:
+            canonical = "win" if lower == "cmd" else lower
+            if canonical in seen:
                 raise ValueError("duplicate key in hotkey")
-            seen.add(lower)
+            seen.add(canonical)
             result.append(lower)
         return result
 
@@ -142,6 +150,13 @@ class HotkeyReq(_StrictModel):
 class TextReq(_StrictModel):
     op: Literal["text"]
     text: str = Field(min_length=1, max_length=MAX_TEXT_CHARS)
+
+    @field_validator("text")
+    @classmethod
+    def _reject_surrogates(cls, value: str) -> str:
+        if any(0xD800 <= ord(ch) <= 0xDFFF for ch in value):
+            raise ValueError("lone surrogate in text")
+        return value
 
 
 class ReleaseAllReq(_StrictModel):
@@ -186,6 +201,10 @@ class HelperResponse(_StrictModel):
     monitors: int = 0
 
 
+def _reject_json_constant(value: str) -> None:
+    raise IpcError(f"invalid JSON constant: {value}")
+
+
 def encode_ipc_frame(payload: BaseModel | dict[str, object]) -> bytes:
     """Serialize a message with a 4-byte big-endian length prefix."""
     data = (
@@ -193,7 +212,12 @@ def encode_ipc_frame(payload: BaseModel | dict[str, object]) -> bytes:
         if isinstance(payload, BaseModel)
         else payload
     )
-    raw = json.dumps(data, separators=(",", ":"), ensure_ascii=True).encode("ascii")
+    try:
+        raw = json.dumps(
+            data, separators=(",", ":"), ensure_ascii=True, allow_nan=False
+        ).encode("ascii")
+    except (TypeError, ValueError) as exc:
+        raise IpcError("invalid IPC payload") from exc
     if len(raw) > MAX_IPC_MESSAGE_BYTES:
         raise IpcError(f"IPC frame exceeds {MAX_IPC_MESSAGE_BYTES} bytes")
     return LENGTH_HEADER.pack(len(raw)) + raw
@@ -204,8 +228,8 @@ def decode_ipc_request(raw: bytes) -> HelperRequest:
     if len(raw) > MAX_IPC_MESSAGE_BYTES:
         raise IpcError("IPC request exceeds limit")
     try:
-        parsed = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        parsed = json.loads(raw.decode("utf-8"), parse_constant=_reject_json_constant)
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
         raise IpcError("invalid IPC JSON") from exc
     try:
         return _REQUEST_ADAPTER.validate_python(parsed)
@@ -218,8 +242,8 @@ def decode_ipc_response(raw: bytes) -> HelperResponse:
     if len(raw) > MAX_IPC_MESSAGE_BYTES:
         raise IpcError("IPC response exceeds limit")
     try:
-        parsed = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        parsed = json.loads(raw.decode("utf-8"), parse_constant=_reject_json_constant)
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
         raise IpcError("invalid IPC JSON") from exc
     try:
         return HelperResponse.model_validate(parsed)

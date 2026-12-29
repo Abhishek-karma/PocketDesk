@@ -25,10 +25,13 @@ from pocketdesk.helper_protocol import (
 LOGGER = logging.getLogger("pocketdesk.helper_pipe")
 
 _PIPE_ACCESS_DUPLEX = 0x00000003
+_FILE_FLAG_FIRST_PIPE_INSTANCE = 0x00080000
 _PIPE_TYPE_BYTE = 0x00000000
 _PIPE_READMODE_BYTE = 0x00000000
 _PIPE_WAIT = 0x00000000
 _PIPE_REJECT_REMOTE_CLIENTS = 0x00000008
+_SECURITY_SQOS_PRESENT = 0x00100000
+_SECURITY_IDENTIFICATION = 0x00010000
 _ERROR_PIPE_CONNECTED = 535
 _ERROR_BROKEN_PIPE = 109
 _ERROR_NO_DATA = 232
@@ -46,6 +49,8 @@ def build_pipe_sddl(console_user_sid: str | None) -> str:
     ]
     if console_user_sid and console_user_sid.startswith("S-1-"):
         parts.append(f"(A;;GRGW;;;{console_user_sid})")
+    # Allow Medium-integrity tray process while blocking Low-integrity callers.
+    parts.append("S:(ML;;NW;;;ME)")
     return "".join(parts)
 
 
@@ -228,7 +233,7 @@ def create_server_pipe(
     sa.bInheritHandle = False
     return win32pipe.CreateNamedPipe(
         pipe_name,
-        _PIPE_ACCESS_DUPLEX,
+        _PIPE_ACCESS_DUPLEX | _FILE_FLAG_FIRST_PIPE_INSTANCE,
         _PIPE_TYPE_BYTE
         | _PIPE_READMODE_BYTE
         | _PIPE_WAIT
@@ -239,6 +244,85 @@ def create_server_pipe(
         0,
         sa,
     )
+
+
+def verify_server_is_system(handle: Any) -> bool:
+    """Verify the connected named-pipe server PID runs as LocalSystem (S-1-5-18)."""
+    if sys.platform != "win32":
+        return True
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32.GetNamedPipeServerProcessId.argtypes = [
+        wintypes.HANDLE,
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    kernel32.GetNamedPipeServerProcessId.restype = wintypes.BOOL
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    advapi32.OpenProcessToken.argtypes = [
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.HANDLE),
+    ]
+    advapi32.OpenProcessToken.restype = wintypes.BOOL
+    advapi32.GetTokenInformation.argtypes = [
+        wintypes.HANDLE,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    advapi32.GetTokenInformation.restype = wintypes.BOOL
+    advapi32.ConvertSidToStringSidW.argtypes = [
+        ctypes.c_void_p,
+        ctypes.POINTER(wintypes.LPWSTR),
+    ]
+    advapi32.ConvertSidToStringSidW.restype = wintypes.BOOL
+
+    pid = wintypes.DWORD()
+    if not kernel32.GetNamedPipeServerProcessId(int(handle), ctypes.byref(pid)):
+        return False
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    TOKEN_QUERY = 0x0008
+    TokenUser = 1
+    proc = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not proc:
+        return False
+    try:
+        tok = wintypes.HANDLE()
+        if not advapi32.OpenProcessToken(proc, TOKEN_QUERY, ctypes.byref(tok)):
+            return False
+        try:
+            needed = wintypes.DWORD(0)
+            advapi32.GetTokenInformation(tok, TokenUser, None, 0, ctypes.byref(needed))
+            if needed.value == 0:
+                return False
+            buf = ctypes.create_string_buffer(needed.value)
+            if not advapi32.GetTokenInformation(
+                tok, TokenUser, buf, needed, ctypes.byref(needed)
+            ):
+                return False
+
+            class _SID_AND_ATTRIBUTES(ctypes.Structure):
+                _fields_ = [("Sid", ctypes.c_void_p), ("Attributes", wintypes.DWORD)]
+
+            sid_ptr = _SID_AND_ATTRIBUTES.from_buffer(buf).Sid
+            str_ptr = wintypes.LPWSTR()
+            if not advapi32.ConvertSidToStringSidW(sid_ptr, ctypes.byref(str_ptr)):
+                return False
+            try:
+                return str(str_ptr.value or "") == "S-1-5-18"
+            finally:
+                kernel32.LocalFree(ctypes.cast(str_ptr, ctypes.c_void_p))
+        finally:
+            kernel32.CloseHandle(tok)
+    finally:
+        kernel32.CloseHandle(proc)
 
 
 def wait_for_client(handle: Any) -> bool:
@@ -257,7 +341,7 @@ def wait_for_client(handle: Any) -> bool:
 
 
 def open_client_pipe(pipe_name: str = PIPE_NAME, timeout_ms: int = 500) -> Any:
-    """Open the local helper named pipe as a normal-user client."""
+    """Open the local helper named pipe and verify the server is LocalSystem."""
     import pywintypes
     import win32file
     import win32pipe
@@ -266,15 +350,19 @@ def open_client_pipe(pipe_name: str = PIPE_NAME, timeout_ms: int = 500) -> Any:
         win32pipe.WaitNamedPipe(pipe_name, timeout_ms)
     except pywintypes.error:
         pass
-    return win32file.CreateFile(
+    handle = win32file.CreateFile(
         pipe_name,
         win32file.GENERIC_READ | win32file.GENERIC_WRITE,
         0,
         None,
         win32file.OPEN_EXISTING,
-        0,
+        _SECURITY_SQOS_PRESENT | _SECURITY_IDENTIFICATION,
         None,
     )
+    if not verify_server_is_system(handle):
+        close_pipe(handle)
+        raise PermissionError("refusing helper pipe not owned by LocalSystem")
+    return handle
 
 
 def close_pipe(handle: Any, *, disconnect: bool = False) -> None:

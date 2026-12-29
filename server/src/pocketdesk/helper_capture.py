@@ -54,24 +54,32 @@ class HelperCaptureThread:
 
     def __init__(self) -> None:
         self._jobs: queue.Queue[_CaptureJob | None] = queue.Queue(maxsize=4)
-        self._thread = threading.Thread(
-            target=self._loop, name="helper-capture", daemon=True
-        )
+        self._lock = threading.Lock()
+        self._thread: threading.Thread | None = None
         self._started = False
 
     def start(self) -> None:
-        if not self._started:
-            self._started = True
-            self._thread.start()
+        with self._lock:
+            if not self._started:
+                self._thread = threading.Thread(
+                    target=self._loop, name="helper-capture", daemon=True
+                )
+                self._started = True
+                self._thread.start()
 
     def stop(self) -> None:
-        if self._started:
-            try:
-                self._jobs.put_nowait(None)
-            except queue.Full:
-                pass
-            self._thread.join(timeout=2.0)
+        with self._lock:
+            if not self._started:
+                return
+            thread = self._thread
+            self._thread = None
             self._started = False
+        try:
+            self._jobs.put_nowait(None)
+        except queue.Full:
+            pass
+        if thread is not None:
+            thread.join(timeout=2.0)
 
     def capture(
         self,
@@ -190,7 +198,7 @@ class HelperCaptureThread:
             out = io.BytesIO()
             quality = int(job.quality)
             jpeg = b""
-            for _ in range(4):
+            while True:
                 out.seek(0)
                 out.truncate(0)
                 image.save(
@@ -201,9 +209,22 @@ class HelperCaptureThread:
                     subsampling=2,
                 )
                 jpeg = out.getvalue()
-                if len(jpeg) <= MAX_SCREEN_JPEG_BYTES or quality <= 25:
+                if len(jpeg) <= MAX_SCREEN_JPEG_BYTES:
                     break
-                quality = max(25, quality - 15)
+                if quality > 25:
+                    quality = max(25, quality - 15)
+                    continue
+                if width <= 320 or height <= 180:
+                    return HelperCaptureResult(
+                        ok=False,
+                        code="too_large",
+                        error="capture exceeds IPC frame limit",
+                        desktop=desktop_kind,
+                        session_id=session_id,
+                    )
+                width = max(1, round(width * 0.75))
+                height = max(1, round(height * 0.75))
+                image = image.resize((width, height), Image.Resampling.BILINEAR)
             return HelperCaptureResult(
                 ok=True,
                 desktop=desktop_kind,

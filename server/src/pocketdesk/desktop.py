@@ -213,7 +213,8 @@ def _consent_running(session_id: int) -> bool:
     close.restype = wintypes.BOOL
 
     snapshot = create(_TH32CS_SNAPPROCESS, 0)
-    if not snapshot or int(snapshot) == -1:
+    invalid = ctypes.c_void_p(-1).value
+    if not snapshot or snapshot == invalid:
         return False
     try:
         entry = _ProcessEntry()

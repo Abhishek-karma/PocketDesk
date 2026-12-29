@@ -276,27 +276,43 @@ class HelperInputThread:
         self._jobs: queue.Queue[
             tuple[HelperRequest, queue.Queue[tuple[bool, str]]] | None
         ] = queue.Queue(maxsize=128)
-        self._thread = threading.Thread(
-            target=self._loop, name="helper-input", daemon=True
-        )
+        self._lock = threading.Lock()
+        self._thread: threading.Thread | None = None
         self._started = False
         self._held_buttons: set[str] = set()
         self._held_vks: set[int] = set()
 
     def start(self) -> None:
-        if not self._started:
-            self._started = True
-            self._thread.start()
+        with self._lock:
+            if not self._started:
+                self._thread = threading.Thread(
+                    target=self._loop, name="helper-input", daemon=True
+                )
+                self._started = True
+                self._thread.start()
 
     def stop(self) -> None:
-        if self._started:
-            self.release_all()
+        with self._lock:
+            if not self._started:
+                return
+            thread = self._thread
+            has_held = bool(self._held_buttons or self._held_vks)
+        if has_held:
+            reply: queue.Queue[tuple[bool, str]] = queue.Queue(maxsize=1)
             try:
-                self._jobs.put_nowait(None)
-            except queue.Full:
+                self._jobs.put((ReleaseAllReq(op="release_all"), reply), timeout=0.5)
+                reply.get(timeout=2.0)
+            except (queue.Full, queue.Empty):
                 pass
-            self._thread.join(timeout=2.0)
+        with self._lock:
+            self._thread = None
             self._started = False
+        try:
+            self._jobs.put_nowait(None)
+        except queue.Full:
+            pass
+        if thread is not None:
+            thread.join(timeout=2.0)
 
     def dispatch(
         self, req: HelperRequest, *, timeout_s: float = 2.0
@@ -313,7 +329,9 @@ class HelperInputThread:
             return False, "input timed out"
 
     def release_all(self) -> None:
-        if self._held_buttons or self._held_vks:
+        with self._lock:
+            has_held = bool(self._held_buttons or self._held_vks)
+        if has_held:
             self.dispatch(ReleaseAllReq(op="release_all"))
 
     def _loop(self) -> None:
@@ -334,8 +352,14 @@ class HelperInputThread:
             if state.is_secure:
                 attachment.__enter__()
                 attached = True
-            events = build_input_events(req, self._held_buttons, self._held_vks)
+            with self._lock:
+                next_buttons = set(self._held_buttons)
+                next_vks = set(self._held_vks)
+            events = build_input_events(req, next_buttons, next_vks)
             self._send(events)
+            with self._lock:
+                self._held_buttons = next_buttons
+                self._held_vks = next_vks
             return True, ""
         except Exception as exc:  # noqa: BLE001
             return False, type(exc).__name__

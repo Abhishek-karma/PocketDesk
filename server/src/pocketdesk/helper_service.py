@@ -109,6 +109,7 @@ if _HAS_PYWIN32:  # pragma: no cover - Windows-only
                     {wait_task, sup_task}, return_when=asyncio.FIRST_COMPLETED
                 )
                 stop.set()
+                win32event.SetEvent(self._stop_event)
                 await asyncio.gather(wait_task, sup_task, return_exceptions=True)
 
             try:
@@ -116,6 +117,11 @@ if _HAS_PYWIN32:  # pragma: no cover - Windows-only
             except Exception:
                 LOGGER.exception("helper service failed")
             finally:
+                try:
+                    win32file = __import__("win32file")
+                    win32file.CloseHandle(self._stop_event)
+                except Exception:
+                    LOGGER.debug("could not close stop event", exc_info=True)
                 LOGGER.info("helper service stopped")
                 loop.close()
 

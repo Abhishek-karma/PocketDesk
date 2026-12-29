@@ -36,8 +36,9 @@ def is_reparse_point(path: Path) -> bool:
 
 
 def _check_no_links_in_path(path: Path) -> None:
-    if is_reparse_point(path):
-        raise SecureDirError(f"refusing symlink/junction at {path}")
+    for candidate in (path, *path.parents):
+        if is_reparse_point(candidate):
+            raise SecureDirError(f"refusing symlink/junction at {candidate}")
 
 
 def _windows_owner_sid(path: Path) -> str:
@@ -50,10 +51,16 @@ def _windows_owner_sid(path: Path) -> str:
     return str(win32security.ConvertSidToStringSid(owner))
 
 
+def _icacls_executable() -> str:
+    system_root = os.environ.get("SystemRoot") or r"C:\Windows"
+    candidate = os.path.join(system_root, "System32", "icacls.exe")
+    return candidate if os.path.isfile(candidate) else "icacls"
+
+
 def _apply_windows_protected_acl(path: Path) -> None:
     result = subprocess.run(
         [
-            "icacls",
+            _icacls_executable(),
             str(path),
             "/inheritance:r",
             "/grant:r",

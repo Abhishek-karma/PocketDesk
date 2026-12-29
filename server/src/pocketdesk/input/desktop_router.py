@@ -84,12 +84,13 @@ class DesktopAwareMouse:
 
     def _check_transition(self) -> bool:
         secure = _needs_helper(self._detector)
-        if self._was_secure and not secure:
+        if self._was_secure != secure:
             self._helper.request(ReleaseAllReq(op="release_all"))
             self._logged_unavailable = False
-            from pocketdesk.input.mouse import restore_hidden_cursor_windows
+            if not secure:
+                from pocketdesk.input.mouse import restore_hidden_cursor_windows
 
-            restore_hidden_cursor_windows()
+                restore_hidden_cursor_windows()
         self._was_secure = secure
         return secure
 
@@ -162,6 +163,12 @@ class DesktopAwareMouse:
             return
         self._local.pointer_abs(action, x, y, button, rect)
 
+    def release_all(self) -> None:
+        """Release any held mouse/key state on the helper if it was used."""
+        if self._was_secure or _needs_helper(self._detector):
+            self._helper.request(ReleaseAllReq(op="release_all"))
+            self._was_secure = False
+
 
 class DesktopAwareKeyboard:
     """Use ``HelperClient`` on secure desktops and ``local`` on ``Default``."""
@@ -181,12 +188,13 @@ class DesktopAwareKeyboard:
 
     def _check_transition(self) -> bool:
         secure = _needs_helper(self._detector)
-        if self._was_secure and not secure:
+        if self._was_secure != secure:
             self._helper.request(ReleaseAllReq(op="release_all"))
             self._logged_unavailable = False
-            from pocketdesk.input.mouse import restore_hidden_cursor_windows
+            if not secure:
+                from pocketdesk.input.mouse import restore_hidden_cursor_windows
 
-            restore_hidden_cursor_windows()
+                restore_hidden_cursor_windows()
         self._was_secure = secure
         return secure
 
@@ -268,7 +276,12 @@ class DesktopAwareScreen:
             if response.code == "bad_message":
                 raise MonitorError(response.error or "monitor out of range")
             raise ScreenError(response.error or "secure desktop capture unavailable")
-        jpeg = base64.b64decode(response.jpeg_b64)
+        import binascii
+
+        try:
+            jpeg = base64.b64decode(response.jpeg_b64, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise ScreenError("invalid JPEG from helper") from exc
         frame = CapturedFrame(
             jpeg=jpeg,
             width=response.width,
@@ -297,25 +310,36 @@ class DesktopAwareScreen:
         )
 
     def encode(self, raw: RawCapture, scale: float, quality: int) -> CapturedFrame:
-        self._last_scale = max(0.06, min(1.0, float(scale)))
-        self._last_quality = max(10, min(95, int(quality)))
+        import math
+
+        raw_scale = float(scale)
+        clamped_scale = (
+            max(0.06, min(1.0, raw_scale)) if math.isfinite(raw_scale) else 0.5
+        )
+        clamped_quality = max(10, min(95, int(quality)))
+        self._last_scale = clamped_scale
+        self._last_quality = clamped_quality
         cached = self._last_jpeg.get(raw.bgra)
         if cached is not None:
             if (
-                round(cached.monitor_width * scale) == cached.width
+                round(cached.monitor_width * clamped_scale) == cached.width
                 and cached.jpeg[:2] == b"\xff\xd8"
             ):
                 return cached
             from PIL import Image
 
             image: Any = Image.open(io.BytesIO(cached.jpeg))
-            width = max(1, round(cached.monitor_width * scale))
-            height = max(1, round(cached.monitor_height * scale))
+            width = max(1, round(cached.monitor_width * clamped_scale))
+            height = max(1, round(cached.monitor_height * clamped_scale))
             if (width, height) != image.size:
                 image = image.resize((width, height), Image.Resampling.BILINEAR)
             buf = io.BytesIO()
             image.save(
-                buf, format="JPEG", quality=int(quality), optimize=False, subsampling=2
+                buf,
+                format="JPEG",
+                quality=clamped_quality,
+                optimize=False,
+                subsampling=2,
             )
             return CapturedFrame(
                 jpeg=buf.getvalue(),
@@ -329,7 +353,7 @@ class DesktopAwareScreen:
                 desktop_height=cached.desktop_height,
                 monitors=cached.monitors,
             )
-        return self._local.encode(raw, scale, quality)  # type: ignore[no-any-return]
+        return self._local.encode(raw, clamped_scale, clamped_quality)  # type: ignore[no-any-return]
 
     def close(self) -> None:
         self._last_jpeg.clear()

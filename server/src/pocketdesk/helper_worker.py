@@ -15,7 +15,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any
 
-from pocketdesk.desktop import detect_desktop_state
+from pocketdesk.desktop import DesktopKind, DesktopState, detect_desktop_state
 from pocketdesk.helper_capture import HelperCaptureThread
 from pocketdesk.helper_input import HelperInputThread
 from pocketdesk.helper_pipe import (
@@ -39,6 +39,7 @@ from pocketdesk.helper_protocol import (
     encode_ipc_frame,
 )
 from pocketdesk.secure_desktop import has_secure_desktop_access
+from pocketdesk.secure_dir import SecureDirError, verify_secure_dir, verify_secure_file
 
 LOGGER = logging.getLogger("pocketdesk.helper_worker")
 
@@ -47,6 +48,9 @@ def handle_request(
     raw: bytes,
     capture: HelperCaptureThread,
     injector: HelperInputThread,
+    *,
+    detector: Any = detect_desktop_state,
+    require_secure_desktop: bool | None = None,
 ) -> HelperResponse:
     """Validate and execute one IPC request without logging sensitive data."""
     try:
@@ -54,10 +58,28 @@ def handle_request(
     except IpcError as exc:
         return HelperResponse(ok=False, code="bad_message", error=str(exc))
 
+    state: DesktopState = detector()
     if isinstance(req, PingReq):
-        state = detect_desktop_state()
         return HelperResponse(
             ok=True, desktop=state.kind.value, session_id=state.session_id
+        )
+
+    if isinstance(req, ReleaseAllReq):
+        injector.release_all()
+        return HelperResponse(ok=True)
+
+    enforce = (
+        sys.platform == "win32"
+        if require_secure_desktop is None
+        else require_secure_desktop
+    )
+    if enforce and state.kind is DesktopKind.ACTIVE:
+        return HelperResponse(
+            ok=False,
+            code="forbidden",
+            error="helper only serves secure desktops",
+            desktop=state.kind.value,
+            session_id=state.session_id,
         )
 
     if isinstance(req, CaptureReq):
@@ -79,10 +101,6 @@ def handle_request(
             desktop_height=result.desktop_height,
             monitors=result.monitors,
         )
-
-    if isinstance(req, ReleaseAllReq):
-        injector.release_all()
-        return HelperResponse(ok=True)
 
     ok, err = injector.dispatch(req)
     return HelperResponse(ok=ok, code="" if ok else "not_available", error=err)
@@ -154,7 +172,19 @@ def _serve_connection(
 
         response = handle_request(raw, capture, injector)
         try:
-            write_pipe_frame(pipe, encode_ipc_frame(response))
+            frame = encode_ipc_frame(response)
+        except IpcError:
+            frame = encode_ipc_frame(
+                HelperResponse(
+                    ok=False,
+                    code="too_large",
+                    error="response exceeds IPC frame limit",
+                    desktop=response.desktop,
+                    session_id=response.session_id,
+                )
+            )
+        try:
+            write_pipe_frame(pipe, frame)
         except Exception as exc:  # noqa: BLE001
             if is_pipe_closed_error(exc) or isinstance(exc, OSError):
                 return
@@ -183,15 +213,19 @@ def main() -> int:
     )
     if log_dir.is_dir():
         try:
+            verify_secure_dir(log_dir)
+            log_file = log_dir / "helper_worker.log"
+            if log_file.exists():
+                verify_secure_file(log_file)
             handlers.append(
                 RotatingFileHandler(
-                    log_dir / "helper_worker.log",
+                    log_file,
                     maxBytes=1_048_576,
                     backupCount=2,
                     encoding="utf-8",
                 )
             )
-        except OSError:
+        except (OSError, SecureDirError):
             pass
     if not handlers:
         handlers.append(logging.StreamHandler())

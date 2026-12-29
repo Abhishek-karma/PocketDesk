@@ -303,7 +303,9 @@ def test_desktop_routers_switch_and_release_on_unlock() -> None:
     cap = screen.grab(1)
     encoded = screen.encode(cap, 0.5, 60)
     assert encoded.jpeg == b"\xff\xd8test\xff\xd9"
-    assert len(helper_calls) == 3
+    assert [
+        getattr(c, "op", "") for c in helper_calls if not isinstance(c, ReleaseAllReq)
+    ] == ["move", "text", "capture"]
 
     state[0] = DesktopState(DesktopKind.ACTIVE, "Default", 1)
     mouse.move(7, 8)
@@ -357,7 +359,10 @@ def test_desktop_none_routes_to_helper_for_winlogon_and_uac() -> None:
     kb.type_text("1234")
     cap = screen.grab(1)
     assert cap.width == 50
-    assert [getattr(c, "op", "") for c in helper_calls] == ["move", "text", "capture"]
+    assert [
+        getattr(c, "op", "") for c in helper_calls if not isinstance(c, ReleaseAllReq)
+    ] == ["move", "text", "capture"]
+    assert any(isinstance(c, ReleaseAllReq) for c in helper_calls)
 
 
 def test_pynput_mouse_move_ignores_none_position() -> None:

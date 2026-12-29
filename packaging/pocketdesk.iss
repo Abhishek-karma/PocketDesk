@@ -57,5 +57,4 @@ Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChang
 
 [UninstallRun]
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""{#FirewallRuleName}"""; Flags: runhidden; RunOnceId: "RemovePocketDeskFirewallRule"
-Filename: "{sys}\sc.exe"; Parameters: "stop PocketDeskHelper"; Flags: runhidden; RunOnceId: "StopPocketDeskHelper"
-Filename: "{sys}\sc.exe"; Parameters: "delete PocketDeskHelper"; Flags: runhidden; RunOnceId: "DeletePocketDeskHelper"
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""sc.exe stop PocketDeskHelper 2>$null | Out-Null; $d=(Get-Date).AddSeconds(10); while((Get-Date)-lt $d){{$s=(sc.exe query PocketDeskHelper 2>$null)-join ''; if(-not $s -or $s -match 'STOPPED'){{break}}; Start-Sleep -Milliseconds 300}}; sc.exe delete PocketDeskHelper 2>$null | Out-Null; $p=Join-Path $env:ProgramData 'PocketDesk-Helper'; if(Test-Path $p){{$i=Get-Item -LiteralPath $p -Force; if(-not ($i.Attributes -band [IO.FileAttributes]::ReparsePoint)){{Remove-Item -LiteralPath $p -Recurse -Force}}}}"""; Flags: runhidden; RunOnceId: "RemovePocketDeskHelper"
