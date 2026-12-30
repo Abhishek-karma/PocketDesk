@@ -142,6 +142,7 @@ class _CustomShortcutDialogState extends State<_CustomShortcutDialog> {
             const SizedBox(height: 12),
             DropdownButtonFormField<String?>(
               initialValue: _key,
+              isExpanded: true,
               decoration: const InputDecoration(
                 labelText: 'Key (optional)',
                 border: OutlineInputBorder(),
@@ -149,12 +150,18 @@ class _CustomShortcutDialogState extends State<_CustomShortcutDialog> {
               items: [
                 const DropdownMenuItem<String?>(
                   value: null,
-                  child: Text('None (modifiers only)'),
+                  child: Text(
+                    'None (modifiers only)',
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
                 for (final key in nonModifierShortcutKeys)
                   DropdownMenuItem<String?>(
                     value: key,
-                    child: Text(formatShortcutKeyLabel(key)),
+                    child: Text(
+                      formatShortcutKeyLabel(key),
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
               ],
               onChanged: (value) => setState(() {

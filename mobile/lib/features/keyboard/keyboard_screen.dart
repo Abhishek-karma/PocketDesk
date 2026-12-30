@@ -447,27 +447,34 @@ class _KeyboardScreenState extends State<KeyboardScreen>
             child: ListView(
               padding: const EdgeInsets.all(16),
               children: [
-                Row(
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  runSpacing: 8,
                   children: [
-                    Text('Keyboard', style: Theme.of(context).textTheme.titleMedium),
-                    const Spacer(),
+                    Text(
+                      'Keyboard',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
                     if (_queue.length > 1)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: Text(
-                          'Sending ${_queue.length}…',
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
+                      Text(
+                        'Sending ${_queue.length}…',
+                        style: Theme.of(context).textTheme.bodySmall,
                       ),
                     FilterChip(
                       avatar: Icon(
-                        _privateMode ? Icons.visibility_off : Icons.visibility_outlined,
+                        _privateMode
+                            ? Icons.visibility_off
+                            : Icons.visibility_outlined,
                         size: 16,
                       ),
                       label: const Text('Private'),
                       selected: _privateMode,
-                      onSelected: (value) => setState(() => _privateMode = value),
-                      tooltip: 'Hide text and disable keyboard suggestions/learning',
+                      onSelected: (value) =>
+                          setState(() => _privateMode = value),
+                      tooltip:
+                          'Hide text and disable keyboard suggestions/learning',
                     ),
                   ],
                 ),

@@ -61,8 +61,11 @@ class _GestureGuideSheetState extends State<GestureGuideSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: PocketDeskSpacing.s8,
+              runSpacing: PocketDeskSpacing.s4,
               children: [
                 Text(
                   'Quick gesture guide',
@@ -78,14 +81,18 @@ class _GestureGuideSheetState extends State<GestureGuideSheet> {
               ],
             ),
             const SizedBox(height: PocketDeskSpacing.s8),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: PocketDeskSpacing.s8,
+              runSpacing: PocketDeskSpacing.s4,
               children: [
                 Text(
                   'Step ${_step + 1} of ${_steps.length}',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
                 Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
                     for (var i = 0; i < _steps.length; i += 1) ...[
                       if (i > 0) const SizedBox(width: PocketDeskSpacing.s8),
@@ -126,7 +133,11 @@ class _GestureGuideSheetState extends State<GestureGuideSheet> {
             const SizedBox(height: PocketDeskSpacing.s8),
             Text(body, style: Theme.of(context).textTheme.bodyMedium),
             const SizedBox(height: PocketDeskSpacing.s24),
-            Row(
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: PocketDeskSpacing.s8,
+              runSpacing: PocketDeskSpacing.s8,
               children: [
                 if (_step > 0)
                   OutlinedButton(
@@ -136,7 +147,6 @@ class _GestureGuideSheetState extends State<GestureGuideSheet> {
                     onPressed: () => setState(() => _step -= 1),
                     child: const Text('Back'),
                   ),
-                const Spacer(),
                 FilledButton(
                   style: FilledButton.styleFrom(
                     minimumSize: const Size(96, PocketDeskTargets.standard),

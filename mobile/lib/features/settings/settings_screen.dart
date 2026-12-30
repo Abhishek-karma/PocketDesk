@@ -120,18 +120,21 @@ class SettingsScreen extends ConsumerWidget {
           Text('Screen view', style: Theme.of(context).textTheme.titleMedium),
           ListTile(
             title: const Text('Quality preset'),
-            subtitle: SegmentedButton<String>(
-              showSelectedIcon: false,
-              segments: const [
-                ButtonSegment(value: 'smooth', label: Text('Smooth')),
-                ButtonSegment(value: 'balanced', label: Text('Balanced')),
-                ButtonSegment(value: 'sharp', label: Text('Sharp')),
-                ButtonSegment(value: 'custom', label: Text('Custom')),
-              ],
-              selected: {settings.screenPreset},
-              onSelectionChanged: (selection) {
-                controller.replace(settings.applyPreset(selection.first));
-              },
+            subtitle: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: SegmentedButton<String>(
+                showSelectedIcon: false,
+                segments: const [
+                  ButtonSegment(value: 'smooth', label: Text('Smooth')),
+                  ButtonSegment(value: 'balanced', label: Text('Balanced')),
+                  ButtonSegment(value: 'sharp', label: Text('Sharp')),
+                  ButtonSegment(value: 'custom', label: Text('Custom')),
+                ],
+                selected: {settings.screenPreset},
+                onSelectionChanged: (selection) {
+                  controller.replace(settings.applyPreset(selection.first));
+                },
+              ),
             ),
           ),
           ListTile(
@@ -204,28 +207,31 @@ class SettingsScreen extends ConsumerWidget {
           Text('Appearance', style: Theme.of(context).textTheme.titleMedium),
           ListTile(
             title: const Text('Theme'),
-            subtitle: SegmentedButton<AppThemeMode>(
-              showSelectedIcon: false,
-              segments: const [
-                ButtonSegment(
-                  value: AppThemeMode.system,
-                  label: Text('System'),
-                ),
-                ButtonSegment(
-                  value: AppThemeMode.light,
-                  label: Text('Light'),
-                ),
-                ButtonSegment(
-                  value: AppThemeMode.dark,
-                  label: Text('Dark'),
-                ),
-              ],
-              selected: {settings.theme},
-              onSelectionChanged: (selection) {
-                controller.replace(
-                  settings.copyWith(theme: selection.first),
-                );
-              },
+            subtitle: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: SegmentedButton<AppThemeMode>(
+                showSelectedIcon: false,
+                segments: const [
+                  ButtonSegment(
+                    value: AppThemeMode.system,
+                    label: Text('System'),
+                  ),
+                  ButtonSegment(
+                    value: AppThemeMode.light,
+                    label: Text('Light'),
+                  ),
+                  ButtonSegment(
+                    value: AppThemeMode.dark,
+                    label: Text('Dark'),
+                  ),
+                ],
+                selected: {settings.theme},
+                onSelectionChanged: (selection) {
+                  controller.replace(
+                    settings.copyWith(theme: selection.first),
+                  );
+                },
+              ),
             ),
           ),
           const Divider(height: 32),
