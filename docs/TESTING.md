@@ -38,6 +38,7 @@ Parsers also have deterministic mutation fuzz checks in
 - Injectors (`mouse`, `keyboard`, `media`) sit behind interfaces in `input/base.py`; tests use fakes — **tests must never move the real mouse or type into a real app**.
 - Time-dependent logic (hello 5 s, ping 15 s, code TTL, lockout, backoff, adaptive-quality 3 s window) takes an injectable clock. Never `sleep()` in tests.
 - Network tests bind to an ephemeral loopback port and use a freshly generated throwaway cert; never a real user config dir.
+- `server/tests/conftest.py` mocks private LAN interface discovery (`192.168.1.10`) for every test, so the suite also passes on CI/hosts with no private adapter; the refusal tests override it to `()` explicitly.
 - Coverage target **≥ 80 %** on `auth/`, `protocol/`, `transport/`, and `files/` (sanitizer and hashing paths).
 - Every protocol change requires updating `PROTOCOL.md` / `PROTOCOL-V2.md` first and adding a matching test in the same commit.
 - Tests never weaken a security assertion to pass; tests are removed only when their feature is removed.

@@ -43,3 +43,11 @@ def test_lan_address_rejects_public_and_benchmark_ranges() -> None:
     assert not is_lan_address("8.8.8.8")
     assert not is_lan_address("198.18.0.1")
     assert not is_lan_address("192.0.0.1")
+
+
+def test_conftest_supplies_private_lan_interface(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    # The autouse conftest fixture makes server tests independent of whether
+    # the host exposes a private LAN adapter.
+    from pocketdesk.app import private_addresses
+
+    assert private_addresses() == ("192.168.1.10",)
