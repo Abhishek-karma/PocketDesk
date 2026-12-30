@@ -170,6 +170,7 @@ class WindowApi:
                 "cert_fp_short": "",
                 "connected": [],
                 "devices": [],
+                "pending_pairings": [],
             }
 
         info = self._safe_info()
@@ -218,6 +219,15 @@ class WindowApi:
             )
         ]
 
+        pending_pairings = [
+            {
+                "id": request.request_id,
+                "device": request.device,
+                "peer": request.peer,
+            }
+            for request in getattr(snap, "pending_pairings", ())
+        ]
+
         qr_uri = ""
         if info.qr_url and not snap.paused:
             try:
@@ -241,6 +251,7 @@ class WindowApi:
             "cert_fp_short": info.cert_fp_short,
             "connected": connected_list,
             "devices": devices,
+            "pending_pairings": pending_pairings,
         }
 
     def get_settings(self) -> list[dict[str, str]]:
@@ -249,6 +260,18 @@ class WindowApi:
     def new_pairing_code(self) -> bool:
         self._actions.show_pair_code()
         return True
+
+    def allow_pairing(self, request_id: str) -> bool:
+        handler = getattr(self._actions, "allow_pairing", None)
+        if not callable(handler):
+            return False
+        return bool(handler(str(request_id)))
+
+    def deny_pairing(self, request_id: str) -> bool:
+        handler = getattr(self._actions, "deny_pairing", None)
+        if not callable(handler):
+            return False
+        return bool(handler(str(request_id)))
 
     def disconnect(self, digest: str) -> bool:
         self._actions.disconnect(str(digest))

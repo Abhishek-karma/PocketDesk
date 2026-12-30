@@ -33,8 +33,9 @@ licence has been selected yet; the project owner must choose one.
 - LAN connection over one TLS port (default 8765) with certificate and server
   identity fingerprint pinning in the Flutter app.
 - Pairing by QR code or manual address/port/code/fingerprint, with a one-time
-  6-digit code that expires after 120 seconds; reconnects automatically without
-  re-pairing.
+  6-digit code that expires after 120 seconds; new v2 pairings require
+  Allow/Deny on the PC (timeout denies) and show a notification; reconnects
+  automatically without re-pairing.
 - Redesigned Android app with four tabs (**Control**, **Screen**, **Media**,
   **Files**), light and dark themes, flat high-contrast surfaces, large touch
   targets, and a **Connect** flow with **Scan QR code** as the primary action

@@ -25,6 +25,13 @@ FriendlyError friendlyErrorFor(String raw, {String code = ''}) {
       actionLabel: 'Pair again',
     );
   }
+  if (lowerCode == 'pairing_denied' ||
+      lower.contains('pairing denied')) {
+    return const FriendlyError(
+      'Pairing was denied on your PC. Tap Allow on the PC when the request appears, then try again.',
+      actionLabel: 'Try again',
+    );
+  }
   if (lowerCode == 'clock_skew' || lower.contains('clock skew')) {
     return const FriendlyError(
       "Your phone's clock is out of sync with your PC. Turn on automatic date and time on your phone, then try again.",

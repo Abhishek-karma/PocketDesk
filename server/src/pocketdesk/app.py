@@ -14,6 +14,7 @@ from typing import Final, cast
 
 from aiohttp import web
 
+from pocketdesk.auth.approval import PairingApprovals, PendingPairing
 from pocketdesk.auth.audit import AuditLog
 from pocketdesk.auth.pairing import PairingManager
 from pocketdesk.auth.tls import (
@@ -48,6 +49,7 @@ class ServerSnapshot:
     paired: tuple[TokenRecord, ...]
     connected: tuple[ClientInfo, ...]
     pairing_code: str = ""
+    pending_pairings: tuple[PendingPairing, ...] = ()
 
 
 from .app_runtime import PocketDeskServerRuntime
@@ -88,6 +90,7 @@ class PocketDeskServer(PocketDeskServerRuntime):
         self.tls: TLSMaterial | None = None
         self.tokens = TokenStore(settings.config_dir / "tokens.json", self.clock)
         self.pairing = PairingManager(settings, self.clock)
+        self.approvals = PairingApprovals(clock=self.clock.now)
         self.audit = AuditLog(settings.config_dir / "audit.log", self.clock)
         self._pair_flow_id = ""
         self._qr_image: Path | None = None
@@ -123,6 +126,7 @@ class PocketDeskServer(PocketDeskServerRuntime):
             server_identity=self.server_identity,
             pairing=self.pairing,
             audit=self.audit,
+            approvals=self.approvals,
         )
         self.app = create_app(
             HttpContext(
@@ -132,6 +136,7 @@ class PocketDeskServer(PocketDeskServerRuntime):
                 is_paused=lambda: self.paused,
                 server_identity=self.server_identity,
                 audit=self.audit,
+                approvals=self.approvals,
             )
         )
         # Access logs would contain the QR landing URL with the pairing code.
@@ -221,4 +226,5 @@ class PocketDeskServer(PocketDeskServerRuntime):
             paired=self.tokens.all(),
             connected=self.ws_server.client_snapshot(),
             pairing_code=code,
+            pending_pairings=self.approvals.snapshot(),
         )

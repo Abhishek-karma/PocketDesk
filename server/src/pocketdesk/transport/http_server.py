@@ -18,6 +18,7 @@ from pocketdesk.protocol.messages import clean_device_name, error
 from pocketdesk.transport.ws_server import WebSocketServer, is_private_ip
 
 if TYPE_CHECKING:
+    from pocketdesk.auth.approval import PairingApprovals
     from pocketdesk.auth.audit import AuditLog
 
 LOGGER = logging.getLogger("pocketdesk.transport.http")
@@ -33,6 +34,7 @@ class HttpContext:
     is_paused: Callable[[], bool]
     server_identity: ServerIdentity
     audit: AuditLog | None = None
+    approvals: PairingApprovals | None = None
 
 
 def _error_response(status: int, code: str, msg: str) -> web.Response:
@@ -99,6 +101,18 @@ def create_app(ctx: HttpContext) -> web.Application:
         except PairingError as exc:
             status = 429 if exc.code == "rate_limited" else 401
             return _error_response(status, exc.code, exc.msg)
+
+        # A v2 device record (public_key present) needs explicit PC Allow.
+        if public_key is not None and ctx.approvals is not None:
+            approved = await ctx.approvals.request(device, peer)
+            if not approved:
+                if ctx.audit is not None:
+                    ctx.audit.record(
+                        "pairing_denied",
+                        device=device,
+                        transport="lan",
+                    )
+                return _error_response(403, "pairing_denied", "pairing denied on PC")
 
         token = await asyncio.to_thread(ctx.tokens.issue, device, public_key)
         record = await asyncio.to_thread(ctx.tokens.lookup, token)

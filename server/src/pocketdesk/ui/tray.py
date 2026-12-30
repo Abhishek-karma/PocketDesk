@@ -70,6 +70,8 @@ class TrayActions:
     quit: Callable[[], None]
     show_window: Callable[[], None] | None = None
     rename_device: Callable[[str, str], bool] | None = None
+    allow_pairing: Callable[[str], object] | None = None
+    deny_pairing: Callable[[str], object] | None = None
 
 
 def _format_size(size: int) -> str:
@@ -173,6 +175,18 @@ class Tray(TrayMixin):
             self._icon.notify(f"Saved {name} ({_format_size(size)})", "PocketDesk")
         except Exception:
             LOGGER.debug("file notification failed", exc_info=True)
+
+    def notify_pairing(self, device: str) -> None:
+        """Notify the PC that a v2 pairing request needs Allow or Deny."""
+        if self._icon is None:
+            return
+        try:
+            self._icon.notify(
+                f"Pairing request from {device} — open PocketDesk to allow or deny",
+                "PocketDesk",
+            )
+        except Exception:
+            LOGGER.debug("pairing notification failed", exc_info=True)
 
     def _run(self) -> None:
         try:

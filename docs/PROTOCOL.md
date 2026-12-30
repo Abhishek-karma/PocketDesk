@@ -84,6 +84,7 @@ HTTP errors use the same envelope as WS errors:
 |---|---|---|
 | 400 | `bad_message` | Malformed JSON, wrong field types, invalid device name |
 | 401 | `auth_failed` | Wrong, expired, already-used code, or bad `code` length |
+| 403 | `pairing_denied` | v2 device-key pairing was denied on the PC (or approval timed out) |
 | 429 | `rate_limited` | IP lockout or global rate limit exceeded |
 | 500 | `internal` | Unexpected server error |
 | 503 | `not_available` | Server is paused (panic or tray pause) |

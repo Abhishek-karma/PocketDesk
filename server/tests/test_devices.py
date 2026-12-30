@@ -238,6 +238,9 @@ async def test_rename_device_persists_and_two_devices_reconnect(
         pairing_global_rate_per_min=1000,
     )
     server = PocketDeskServer(settings, injectors=Injectors(), screen_source=None)
+    server.approvals.on_request = lambda pending: server.approvals.respond(
+        pending.request_id, True
+    )
     await server.start()
     fp = server.server_identity.fingerprint
 

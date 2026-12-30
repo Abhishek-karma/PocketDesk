@@ -14,6 +14,7 @@
   const hotkeyLabel = $("hotkey-label");
   const stopAllBtn = $("stop-all-btn");
   const errorBanner = $("error-banner");
+  const pairingRequests = $("pairing-requests");
   const qrImg = $("qr-img");
   const qrEmpty = $("qr-empty");
   const manualCode = $("manual-code");
@@ -73,6 +74,42 @@
     if (kind === "streaming" || kind === "presenting" || kind === "paused") return "status-badge warn";
     if (kind === "unavailable") return "status-badge danger";
     return "status-badge";
+  }
+
+  function renderPairingRequests(pending) {
+    pairingRequests.textContent = "";
+    if (!pending || pending.length === 0) {
+      pairingRequests.classList.add("hidden");
+      return;
+    }
+    pairingRequests.classList.remove("hidden");
+    pending.forEach((request) => {
+      const row = document.createElement("div");
+      row.className = "pairing-request";
+      const copy = document.createElement("div");
+      const title = document.createElement("div");
+      title.className = "device-name";
+      title.textContent = "Pairing request from " + request.device;
+      const sub = document.createElement("div");
+      sub.className = "hint";
+      sub.textContent = "Allow this phone to pair with this PC?";
+      copy.append(title, sub);
+      const actions = document.createElement("div");
+      actions.className = "action-row";
+      const allow = document.createElement("button");
+      allow.type = "button";
+      allow.className = "btn btn-primary";
+      allow.textContent = "Allow";
+      allow.addEventListener("click", () => callAction("allow_pairing", request.id));
+      const deny = document.createElement("button");
+      deny.type = "button";
+      deny.className = "btn btn-danger-outline";
+      deny.textContent = "Deny";
+      deny.addEventListener("click", () => callAction("deny_pairing", request.id));
+      actions.append(allow, deny);
+      row.append(copy, actions);
+      pairingRequests.appendChild(row);
+    });
   }
 
   function renderConnected(connected, paused) {
@@ -264,6 +301,7 @@
         state.start_with_windows_note ||
         "Starts PocketDesk in the system tray after you sign in.";
     }
+    renderPairingRequests(state.pending_pairings || []);
     renderConnected(connected, Boolean(state.paused));
     if (!editingDigest) renderDevices(state.devices || []);
   }

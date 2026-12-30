@@ -228,7 +228,15 @@ Server response:
 ```json
 {"t":"pair_ok","device_id":"d_...","server_identity":"<fingerprint>","trust":"trusted_attended","permissions":[...]}
 ```
-Errors: `auth_failed`, `rate_limited`, `not_available` (paused), `bad_message`.
+Errors: `auth_failed`, `rate_limited`, `not_available` (paused), `bad_message`,
+`pairing_denied`.
+
+Pairing approval: a valid code is consumed first, then the PC must explicitly
+**Allow** the new v2 pairing (the same applies to `POST /pair` when
+`public_key` is present). The phone waits while the PC shows Allow/Deny (and a
+notification); no response within 30 s is a denial (`pairing_denied`), and a
+denied/timed-out request never creates a device record. The code stays
+single-use either way.
 
 Code rules:
 
@@ -327,6 +335,7 @@ v2 adds:
 |---|---|
 | `controller_busy` | Another v2 session owns input (single-controller mode) |
 | `clock_skew` | `hello_v2` timestamp is more than 300 s from server time; credentials stay paired |
+| `pairing_denied` | PC user denied a v2 pairing request (or approval timed out) |
 
 Error `id` is included for `file_*` failures as in v1. Never put tokens, codes
 or typed text in `msg`.

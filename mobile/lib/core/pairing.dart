@@ -42,7 +42,8 @@ typedef PairingCall = Future<PairingResult> Function({
 
 class PairingService {
   static const Duration _connectLimit = Duration(seconds: 8);
-  static const Duration _replyLimit = Duration(seconds: 8);
+  // The PC may wait up to 30 s for the user to Allow/Deny a v2 pairing.
+  static const Duration _replyLimit = Duration(seconds: 45);
 
   /// Errors that mean the PC does not speak v2 `pair_request`, so the client
   /// should fall back to the universal v1/v2 `POST /pair` route.

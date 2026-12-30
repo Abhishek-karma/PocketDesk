@@ -47,6 +47,18 @@ class WebSocketServerAuth(WebSocketServerProtocol):
             if exc.close:
                 await self._close(ws, 4413)
             return
+        # Never issue a v2 device record without an explicit PC Allow.
+        approved = await self.approvals.request(message.device, session.peer)
+        if not approved:
+            await ws.send_str(
+                encode_message(error("pairing_denied", "pairing denied on PC"))
+            )
+            self._audit(
+                "pairing_denied",
+                device=message.device,
+                transport="lan",
+            )
+            return
         record = await asyncio.to_thread(
             self.tokens.devices.issue_device,
             message.device,

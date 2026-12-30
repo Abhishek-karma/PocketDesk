@@ -10,6 +10,7 @@ from pocketdesk.transport.session import SessionRegistry
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from pocketdesk.auth.approval import PairingApprovals
     from pocketdesk.auth.audit import AuditLog
     from pocketdesk.auth.pairing import PairingManager
     from pocketdesk.auth.tokens import TokenStore
@@ -36,6 +37,7 @@ class WebSocketServerProtocol(Protocol):
     _recent_drops: Any
     server_identity: Any
     pairing: Any
+    approvals: Any
     audit: Any
     paused: Any
     on_first_connection: Any
@@ -90,6 +92,7 @@ class WebSocketServerCore(WebSocketServerProtocol):
         server_identity: ServerIdentity | None = None,
         pairing: PairingManager | None = None,
         audit: AuditLog | None = None,
+        approvals: PairingApprovals | None = None,
     ) -> None:
         self.settings = settings
         self.tokens = tokens
@@ -106,6 +109,11 @@ class WebSocketServerCore(WebSocketServerProtocol):
         self._recent_drops: dict[str, tuple[str, float]] = {}
         self.server_identity = server_identity
         self.pairing = pairing
+        if approvals is None:
+            from pocketdesk.auth.approval import PairingApprovals
+
+            approvals = PairingApprovals(clock=clock.now)
+        self.approvals = approvals
         self.audit = audit
         self.paused = False
         self.on_first_connection: Callable[[str], None] | None = None

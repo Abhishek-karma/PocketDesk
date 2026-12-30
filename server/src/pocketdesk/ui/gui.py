@@ -236,6 +236,9 @@ class Gui:
     def notify_file(self, name: str, size: int) -> None:
         """No-op: the tray already shows the notification toast."""
 
+    def notify_pairing(self, device: str) -> None:
+        """No-op: the tray already shows the pairing notification toast."""
+
 
 Window = Gui
 MainWindow = Gui

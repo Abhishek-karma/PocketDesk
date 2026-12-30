@@ -45,12 +45,16 @@ def _make_server(
         pairing_global_rate_per_min=1000,
     )
     injectors = Injectors(clipboard=clipboard)  # type: ignore[arg-type]
-    return PocketDeskServer(
+    server = PocketDeskServer(
         settings,
         injectors=injectors,
         screen_source=None,
         idle_timeout=idle_timeout,
     )
+    server.approvals.on_request = lambda pending: server.approvals.respond(
+        pending.request_id, True
+    )
+    return server
 
 
 async def test_hello_v2_rejects_non_challenge_nonce(

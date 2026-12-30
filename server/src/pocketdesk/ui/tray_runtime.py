@@ -67,6 +67,25 @@ class TrayMixin(TrayProtocol):
                 )
             )
 
+        pending = getattr(snapshot, "pending_pairings", ())
+        allow_pairing = getattr(self._actions, "allow_pairing", None)
+        deny_pairing = getattr(self._actions, "deny_pairing", None)
+        if allow_pairing is not None and deny_pairing is not None:
+            for request in pending:
+                items.append(
+                    pystray.MenuItem(
+                        f"Pairing request: {request.device}",
+                        pystray.Menu(
+                            pystray.MenuItem(
+                                "Allow", self._wrap(allow_pairing, request.request_id)
+                            ),
+                            pystray.MenuItem(
+                                "Deny", self._wrap(deny_pairing, request.request_id)
+                            ),
+                        ),
+                    )
+                )
+
         connected_by_digest = {client.digest: client for client in connected}
         paired_digests = {record.hash for record in snapshot.paired}
         device_items: list[Any] = []

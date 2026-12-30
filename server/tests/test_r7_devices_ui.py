@@ -42,12 +42,16 @@ def _make_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> PocketDeskS
         server_name="TEST-PC",
         pairing_global_rate_per_min=1000,
     )
-    return PocketDeskServer(
+    server = PocketDeskServer(
         settings,
         injectors=Injectors(),
         screen_source=None,
         received_dir=tmp_path / "received",
     )
+    server.approvals.on_request = lambda pending: server.approvals.respond(
+        pending.request_id, True
+    )
+    return server
 
 
 def _public_b64(key: Ed25519PrivateKey) -> str:

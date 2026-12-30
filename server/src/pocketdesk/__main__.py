@@ -80,6 +80,8 @@ async def run(
         quit=server.request_stop,
         show_window=active_gui.show,
         rename_device=server.rename_device,
+        allow_pairing=server.allow_pairing,
+        deny_pairing=server.deny_pairing,
     )
     active_gui.bind(server.snapshot, actions, lambda: _window_info(server))
     tray = Tray(server.snapshot, actions, settings.panic_hotkey)
@@ -92,8 +94,13 @@ async def run(
         tray.notify_file(name, size)
         active_gui.notify_file(name, size)
 
+    def _notify_pairing(device: str) -> None:
+        tray.notify_pairing(device)
+        active_gui.notify_pairing(device)
+
     server.set_notifier(_notify)
     server.set_file_notifier(_notify_file)
+    server.set_pairing_notifier(_notify_pairing)
     tray.start()
     hotkey = None
     try:

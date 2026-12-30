@@ -35,11 +35,13 @@ class ServerSnapshot:
     paired: tuple[TokenRecord, ...]
     connected: tuple[ClientInfo, ...]
     pairing_code: str = ""
+    pending_pairings: tuple[object, ...] = ()
 
 
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from pocketdesk.auth.approval import PairingApprovals
     from pocketdesk.auth.audit import AuditLog
     from pocketdesk.auth.pairing import PairingManager
     from pocketdesk.auth.tls import TLSMaterial
@@ -65,6 +67,7 @@ class PocketDeskServerBase:
     tls: TLSMaterial | None
     tokens: TokenStore
     pairing: PairingManager
+    approvals: PairingApprovals
     audit: AuditLog
     _pair_flow_id: str
     _qr_image: Path | None
@@ -161,6 +164,20 @@ class PocketDeskServerRuntime(PocketDeskServerBase):
 
     def set_file_notifier(self, callback: Callable[[str, int], None]) -> None:
         self.ws_server.on_file_received = callback
+
+    def set_pairing_notifier(self, callback: Callable[[str], None]) -> None:
+        """Notify the PC when a new v2 pairing request needs Allow/Deny."""
+
+        def notify(pending: object) -> None:
+            callback(str(getattr(pending, "device", "")))
+
+        self.approvals.on_request = notify
+
+    def allow_pairing(self, request_id: str) -> bool:
+        return self.approvals.respond(str(request_id), True)
+
+    def deny_pairing(self, request_id: str) -> bool:
+        return self.approvals.respond(str(request_id), False)
 
     async def pause(self) -> None:
         if self.paused:

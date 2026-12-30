@@ -141,11 +141,15 @@ def _make_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> PocketDeskS
         server_name="TEST-PC",
         pairing_global_rate_per_min=1000,
     )
-    return PocketDeskServer(
+    server = PocketDeskServer(
         settings,
         injectors=Injectors(),
         screen_source=None,
     )
+    server.approvals.on_request = lambda pending: server.approvals.respond(
+        pending.request_id, True
+    )
+    return server
 
 
 async def _hello_v2(

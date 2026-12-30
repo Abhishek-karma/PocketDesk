@@ -234,6 +234,25 @@ h2 {
   font-weight: 500;
 }
 
+.pairing-requests {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s8);
+}
+
+.pairing-request {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s16);
+  flex-wrap: wrap;
+  padding: var(--s16);
+  border-radius: var(--radius);
+  border: 1px solid var(--primary);
+  background: var(--primary-soft);
+  color: var(--primary-soft-text);
+}
+
 .hidden {
   display: none !important;
 }
