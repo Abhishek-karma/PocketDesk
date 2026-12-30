@@ -1,9 +1,9 @@
 # PocketDesk
 
 PocketDesk lets an Android phone control a Windows PC on the same local
-network: touchpad, keyboard, screen view, media and presentation keys, and
-phone-to-PC file upload. It is a **LAN-only** remote for your own PC — no
-internet relay, no unattended access and no cloud account.
+network: touchpad, keyboard, screen view, media and presentation keys, system
+audio streaming, and phone-to-PC file upload. It is a **LAN-only** remote for
+your own PC — no internet relay, no unattended access and no cloud account.
 
 The app pairs once (QR or manual code) and reconnects automatically. The PC
 shows connected devices and can disconnect or revoke them; a panic hotkey stops
@@ -52,7 +52,11 @@ licence has been selected yet; the project owner must choose one.
   background pause and reconnect auto-resume.
 - **Media:** one-handed playback control with large **Play / Pause**,
   **Previous**/**Next**, direct **Volume −** / **Mute** / **Volume +**, slide
-  controls with a **Presenting** badge, and opt-in lock/sleep actions.
+  controls with a **Presenting** badge, opt-in lock/sleep actions, and optional
+  **System audio** streaming from the PC (WASAPI loopback + Opus, off by
+  default, Start/Stop and local mute on the phone; `audio.listen` permission —
+  existing devices need it enabled on the PC; new key-paired devices get it by
+  default; no microphone capture).
 - **Files:** one large **Send files** button, Android **Share** target support
   to queue files for explicit upload, and transfers to
   `%USERPROFILE%\PocketDesk\Received\` with SHA-256 verification, quotas and a
@@ -70,8 +74,8 @@ licence has been selected yet; the project owner must choose one.
 
 Internet relay, unattended access, UAC/lock-screen/sign-in-screen control,
 automatic background clipboard sync (only manual one-tap send/fetch is
-included), audio streaming, iOS, browser client, gamepad emulation and
-PC-to-phone file transfer.
+included), iOS, browser client, gamepad emulation and PC-to-phone file
+transfer.
 
 ## Install
 
@@ -207,7 +211,10 @@ reset/uninstall, and configuration. Quick checks:
 - UAC prompts, the lock screen and the sign-in screen are not controlled.
 - Internet relay and unattended access are not included.
 - No automatic background clipboard sync (only manual one-tap send/fetch),
-  audio streaming, gamepad or PC-to-phone transfer.
+  gamepad or PC-to-phone transfer.
+- System audio streaming requires the Opus runtime (`libopus`) alongside the
+  Windows WASAPI loopback backend; when unavailable the server hides the audio
+  feature and the Media tab shows no System audio section.
 
 ## Security vulnerability reporting
 

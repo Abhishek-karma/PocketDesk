@@ -102,9 +102,16 @@ summarised in [`REQUIREMENTS.md`](REQUIREMENTS.md).
 - Persisted per device across restarts and re-validated on load; tapping sends `{"t":"hotkey","keys":[...]}` and clears sticky modifiers.
 - **Accept:** add a shortcut, restart the app, verify it persists and fires; invalid keys are rejected.
 
+## F14. System audio streaming (Windows loopback + Opus)
+- Off by default. The phone **Media** tab shows a **System audio** section with **Start audio** / **Stop audio** and **Mute audio** when the server advertises the `audio` cap; v2 sessions also require the `audio.listen` permission (new key-paired devices get it by default; existing records and legacy tokens do not).
+- Capture is Windows WASAPI **loopback** of the default playback device only — never microphone capture. 20 ms frames are encoded as Opus (48 kHz stereo) and sent as `0x03` binary frames with a sequence number.
+- Buffers are bounded on both ends: the server keeps at most 3 queued frames (~60 ms) and drops the oldest; the Android decoder queue is similarly bounded and drops old packets. Input stays responsive and the latency target is under 200 ms.
+- Stops on phone Stop, disconnect, revoke, losing `audio.listen`, server pause, panic/Stop all, server stop, or capture/playback error.
+- **Accept:** start audio while a video plays on the PC, confirm sound on the phone with reasonable latency, mute locally without stopping capture, and confirm capture stops on Stop, disconnect, revoke and pause.
+
 ## Out of scope for v1 / v1.1
 Internet relay, unattended access, UAC/lock/sign-in screen control, browser
-client, gamepad emulation, audio streaming, remote file browser, automatic
+client, gamepad emulation, remote file browser, automatic
 background clipboard sync, iOS, multi-user accounts, Wayland, voice input,
 PC→phone file transfer.
 

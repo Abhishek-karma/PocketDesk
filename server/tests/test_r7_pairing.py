@@ -13,7 +13,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from pocketdesk.app import PocketDeskServer
 from pocketdesk.auth.devices import (
-    LEGACY_PERMISSIONS,
+    DEFAULT_DEVICE_PERMISSIONS,
     TRUST_TRUSTED_ATTENDED,
 )
 from pocketdesk.auth.pairing import PairingError, PairingManager
@@ -325,7 +325,7 @@ async def test_pair_request_creates_key_only_device_and_is_single_use(
             assert pair_ok["t"] == "pair_ok"
             assert pair_ok["trust"] == TRUST_TRUSTED_ATTENDED
             assert pair_ok["server_identity"] == server.server_identity.fingerprint
-            assert set(pair_ok["permissions"]) == set(LEGACY_PERMISSIONS)
+            assert set(pair_ok["permissions"]) == set(DEFAULT_DEVICE_PERMISSIONS)
             device_id = pair_ok["device_id"]
             record = server.tokens.devices.get(device_id)
             assert record is not None
@@ -354,7 +354,7 @@ async def test_pair_request_creates_key_only_device_and_is_single_use(
             challenge = await ws2.receive_json()
             reply = await _hello_v2(ws2, server, device_id, key, challenge["nonce"])
             assert reply["t"] == "hello_ok"
-            assert reply.get("permissions") == list(LEGACY_PERMISSIONS)
+            assert reply.get("permissions") == list(DEFAULT_DEVICE_PERMISSIONS)
             await ws2.send_str(json.dumps({"t": "ping", "n": 7}))
             assert await ws2.receive_json() == {"t": "pong", "n": 7}
             await ws2.send_str(json.dumps({"t": "move", "dx": 5, "dy": 0}))

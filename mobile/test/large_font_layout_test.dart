@@ -137,7 +137,11 @@ void main() {
         size: size,
         textScale: scale,
         theme: PocketDeskTheme.dark(),
-        child: MediaScreen(client: client, caps: const ['media', 'system']),
+        child: MediaScreen(
+          client: client,
+          caps: const ['media', 'system', 'audio'],
+          permissions: const ['audio.listen'],
+        ),
       );
       expect(tester.takeException(), isNull);
     });

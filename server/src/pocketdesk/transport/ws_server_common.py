@@ -26,6 +26,7 @@ from pocketdesk.input.coalesce import MoveAccumulator
 from pocketdesk.network import is_lan_address
 from pocketdesk.protocol.client_messages import HelloV2, PairRequest
 from pocketdesk.protocol.codec import (
+    AUDIO_FRAME,
     FILE_CHUNK,
     MAX_BINARY_FRAME,
     MAX_CREDIT_BINARY_FRAME,
@@ -109,6 +110,8 @@ _IDLE_ACTIVITY = frozenset(
         "screen_start",
         "screen_update",
         "screen_stop",
+        "audio_start",
+        "audio_stop",
         "file_begin",
         "file_end",
         "file_cancel",
@@ -141,6 +144,7 @@ def current_os() -> Literal["windows", "macos", "linux"]:
 
 
 __all__ = [
+    "AUDIO_FRAME",
     "FILE_CHUNK",
     "LEGACY_PERMISSIONS",
     "LOGGER",

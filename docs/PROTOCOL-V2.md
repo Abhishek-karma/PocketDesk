@@ -24,7 +24,9 @@ addresses only (`SECURITY.md` §6). No relay, no internet profile.
 
 - Text frames: UTF-8 JSON, one message per frame, ≤ 64 KiB (close **4409**).
 - Binary frames: `0x01` screen frame (≤ 512 KiB JPEG), `0x02` file chunk
-  (17-byte header + ≤ 65,536 B payload); 1 MiB transport guard (close **1009**).
+  (17-byte header + ≤ 65,536 B payload), `0x03` system-audio Opus packet
+  (5-byte header + ≤ 4,096 B packet, server → client); 1 MiB transport guard
+  (close **1009**).
   Credit-mode clients may use chunks up to 256 KiB and wait for `file_credit`
   before each send; legacy clients keep the 65,536 B chunk behaviour.
 - Keepalive: `ping`/`pong` every 5 s; `n` is the client epoch-millisecond
@@ -82,7 +84,8 @@ addresses only (`SECURITY.md` §6). No relay, no internet profile.
    ```json
    {"t":"hello_ok","v":2,"server":"MY-PC","os":"windows","caps":["mouse","keyboard","screen","media","files","system"],"server_key":"<base64url>","fingerprint":"<server identity fingerprint>","permissions":["input.pointer","input.keyboard","input.media","screen.view","files.upload"]}
    ```
-   `caps` remains the server's usable capabilities; `permissions` is the
+   `caps` remains the server's usable capabilities (`audio` is added only when
+   the Windows WASAPI/Opus backend is available); `permissions` is the
    subset granted to this device. The phone closes **4426** if `fingerprint`
    does not match its pinned server identity fingerprint.
 - `v` mismatch → `error: unsupported`, close **4402**.
@@ -140,6 +143,7 @@ authentication, permission and controller checks).
 |---|---|
 | `move`, `click`, `down`, `up`, `scroll`, `zoom`, `tap_abs`, `pointer_abs` | `ping`, `pong` |
 | `text`, `key`, `key_batch`, `hotkey` | `screen_ack` (automatic flow control) |
+| `audio_start`, `audio_stop` | `audio_started`, `audio_stopped` (server replies/pushes) |
 | `media`, `present`, `system` | `file_progress`, `file_credit`, `file_ok` (server replies) |
 | `clipboard_set`, `clipboard_get` | `clipboard_ok`, `clipboard_data`, `clipboard_changed` (server replies/pushes), `clipboard_watch` (foreground lifecycle) |
 | `screen_start`, `screen_update`, `screen_stop` | `hello_ok`, `caps`, `permissions`, `screen_info` and screen frames (server pushes) |
@@ -157,6 +161,7 @@ authentication, permission and controller checks).
 | `clipboard.text` | `clipboard_set`, `clipboard_get`, `clipboard_watch`, `clipboard_changed` (and only when the server `clipboard` cap is present; not auto-granted to pre-v1.1 records) |
 | `screen.view` | `screen_start`, `screen_update`, `screen_ack`, screen frames |
 | `files.upload` | `file_begin`, `file_credit_request`, server `file_credit`, `file_end`, `file_cancel`, `0x02` chunks |
+| `audio.listen` | `audio_start`, `audio_stop`, `audio_started`, `audio_stopped`, `0x03` system-audio packets (only when the `audio` cap is present; new key-paired devices get it by default, existing records and legacy tokens do not) |
 
 `files.download` (PC → phone) is reserved and not implemented.
 
@@ -166,8 +171,9 @@ Server push message:
 ```
 Sent at handshake and whenever the PC changes the device's permissions.
 Removing a permission takes effect immediately: the next message for that
-feature gets `error: forbidden`; an active screen stream or file transfer for
-that feature is stopped and its partial file deleted. Removing any input
+feature gets `error: forbidden`; an active screen stream, file transfer or
+system-audio stream for that feature is stopped (audio sends `audio_stopped`
+with `reason: "permission"`) and a partial file is deleted. Removing any input
 permission releases held buttons and keys. `input.system` is checked only for
 v2 sessions; v1 keeps the server capability rule.
 
@@ -259,8 +265,11 @@ Code rules:
 
 The tray action **Show pairing code** creates a flow and shows the code until
 it expires or is used; the code is never logged. On success the PC records a
-key-only device record (`trusted_attended`); `pair_request` never creates an
-`attended_only` or unattended device.
+key-only device record (`trusted_attended`) with the least-privilege set plus
+`audio.listen`; `pair_request` never creates an `attended_only` or unattended
+device. Existing device records keep their stored permissions and are **not**
+auto-upgraded with `audio.listen`; legacy bearer-token records never receive
+it automatically.
 
 LAN client compatibility (Flutter): a code from the PC QR code is first sent
 to `POST /pair` with the optional `public_key` field. The current server keeps
@@ -325,6 +334,40 @@ All v1 feature messages keep their v1 shape and rules unless listed here.
   before dispatch (§4).
 - `system` still requires both the `input.system` permission and the server
   `system` capability for v2; v1 keeps the server-capability rule.
+
+### 6.4 System audio streaming (additive, Windows)
+
+- Only available when the server advertises the `audio` cap (Windows WASAPI
+  loopback of the default playback device + Opus encoder). No microphone
+  device is ever opened.
+- Client messages:
+  ```json
+  {"t":"audio_start"}
+  {"t":"audio_stop"}
+  ```
+  `audio_start` requires `audio.listen`; `audio_stop` is always accepted for
+  the same session and is not rate-limited.
+- Server replies:
+  ```json
+  {"t":"audio_started","codec":"opus","sample_rate":48000,"channels":2,"frame_ms":20}
+  {"t":"audio_stopped","reason":"stopped|permission|paused|error"}
+  ```
+  `audio_stopped` is sent on server-initiated stops (permission removal,
+  pause/panic, capture error); a client-requested `audio_stop` needs no ack.
+  One stream is active per PC; a second session's `audio_start` gets
+  `error: not_available`.
+- Binary `0x03` frames:
+  ```
+  byte 0      : 0x03
+  bytes 1-4   : uint32 big-endian Opus packet sequence (starts at 1)
+  bytes 5..   : raw Opus packet (20 ms, ≤ 4,096 bytes)
+  ```
+- Bounded buffers: the server keeps at most 3 queued frames (~60 ms) and
+  drops the oldest when full; the phone decoder queue is similarly bounded
+  and drops old packets to stay close to live (< 200 ms target). Input/screen
+  handling is never blocked by audio capture or sends.
+- The stream is off by default and stops on `audio_stop`, disconnect, revoke,
+  losing `audio.listen`, server pause, panic/Stop all and server stop.
 
 ## 7. Error codes
 

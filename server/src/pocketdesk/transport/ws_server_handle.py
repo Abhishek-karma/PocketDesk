@@ -117,7 +117,7 @@ class WebSocketServerHandle(WebSocketServerProtocol):
 
                     message_type = str(getattr(parsed, "t", ""))
                     action = getattr(parsed, "a", None)
-                    is_release = message_type == "up" or (
+                    is_release = message_type in {"up", "audio_stop"} or (
                         message_type in {"key", "pointer_abs"} and action == "up"
                     )
                     decision = (
@@ -176,6 +176,15 @@ class WebSocketServerHandle(WebSocketServerProtocol):
                                 )
                             )
                         )
+                    elif frame_type == AUDIO_FRAME:
+                        await ws.send_str(
+                            encode_message(
+                                error(
+                                    "bad_message",
+                                    "audio frames are server-to-client",
+                                )
+                            )
+                        )
                     elif frame_type == FILE_CHUNK:
                         if "files.upload" not in self._session_permissions(session):
                             await ws.send_str(
@@ -207,6 +216,7 @@ class WebSocketServerHandle(WebSocketServerProtocol):
                 self._recent_drops[session.session_id] = (session.device_id, now)
             self._registry.remove(session)
             await self._screen.cleanup(session)
+            await self._audio.cleanup(session)
             await self._files.cleanup(session)
             await self._input.cleanup(session)
             if session.authenticated:

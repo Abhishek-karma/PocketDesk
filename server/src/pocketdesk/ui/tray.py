@@ -48,6 +48,7 @@ DEVICE_PERMISSIONS = (
     "clipboard.text",
     "screen.view",
     "files.upload",
+    "audio.listen",
     "files.download",
 )
 TRUST_LABELS = {

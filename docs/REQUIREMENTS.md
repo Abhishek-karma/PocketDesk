@@ -235,6 +235,29 @@ drop or real Windows input stays a **manual** check in
       duplicates and `Ctrl+Alt+Del` are rejected with a readable error.
 - [ ] Tapping a saved shortcut sends `{"t":"hotkey","keys":[...]}`.
 
+### R10. PC system audio streaming (Windows loopback + Opus)
+
+**Behaviour**
+- Off by default. The Media tab exposes **Start audio** / **Stop audio** and a
+  local **Mute audio** toggle when the server advertises the `audio` cap.
+- Capture uses Windows WASAPI loopback of the default playback device only
+  (no microphone) and encodes 20 ms Opus frames (48 kHz stereo) as `0x03`
+  binary frames.
+- Adds the `audio.listen` permission, not granted automatically to existing
+  records or legacy tokens; new key-paired devices receive it by default.
+- Buffers are bounded and drop old audio to target < 200 ms latency without
+  blocking input; the stream stops on Stop, disconnect, revoke, permission
+  removal, server pause and panic/Stop all.
+
+**Acceptance criteria**
+- [ ] Existing devices without `audio.listen` get `forbidden` and see the
+      permission hint; enabling the permission lets Start work.
+- [ ] Start produces ordered `0x03` Opus frames; Stop, disconnect, revoke,
+      permission removal, pause and panic all stop the capture stream.
+- [ ] Queue overflow drops oldest frames and demo frames remain ordered.
+- [ ] Physical Windows WASAPI loopback + Android Opus playback latency and
+      audio quality are verified on real devices. *(manual)*
+
 ## Security invariants (apply to all requirements)
 
 - **TLS only:** one self-signed TLS listener on port 8765; TLS 1.2 minimum,
@@ -273,6 +296,7 @@ Every feature uses exactly one of the six status categories:
 | Media & presentation keys, opt-in Lock/Sleep (R4) | Implemented and merged | `MediaScreen` `connected` prop gap fixed in audit remediation; physical app test open. |
 | Phone → PC file upload + SHA-256 + quotas + Share target (R5, R7) | Implemented and merged | Picker reconnect fix in `v0.1.2`; 500 MB real transfer & async share copy open. |
 | Clipboard text (**Paste on PC**, **Copy from PC**, opt-in foreground auto-sync) (R8) | Implemented and merged | Atomic Windows sensitivity check & manual `clipboard_get` sensitivity gap fixed in audit remediation; real password-manager check open. |
+| System audio streaming (`audio.listen`, WASAPI loopback + Opus) (R10) | Implemented and merged | Fake-backend server + Flutter widget tests green; real Windows WASAPI/Opus + Android playback verification open. |
 | PC desktop window (`pywebview`/WebView2) & tray control (R6) | Implemented and merged | Bundled & CI-built; real Windows 10/11 WebView2 & missing-runtime dialog unverified. |
 | User-triggered updater (GitHub Releases + SHA-256) | Partially implemented | Opt-in check/download/verify on Windows & check/link on Android; Windows EXEs are not yet Authenticode-signed. |
 | Secure-desktop helper (`PocketDeskHelper`, lock/UAC) (R3) | Partially implemented | Merged on `main` (`v0.1.2`) as dev-script opt-in; missing bundled signed EXE, pre-sign-in support, per-device `desktop.secure` file, and security hardening (ADR-0010). |
@@ -283,8 +307,8 @@ Every feature uses exactly one of the six status categories:
 
 ## Out of scope (non-goals)
 
-Audio streaming, iOS client, browser client, gamepad emulation, unnecessary
-cloud accounts, AI features.
+iOS client, browser client, gamepad emulation, unnecessary cloud accounts,
+AI features.
 
 *(Long-term intentional requirements — NOT permanently deferred: internet
 connectivity, NAT traversal, encrypted relay fallback, unattended access,

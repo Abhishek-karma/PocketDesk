@@ -26,6 +26,11 @@ hiddenimports = [
     "clr",
     # qrcode resolves the Pillow image factory dynamically.
     "qrcode.image.pil",
+    # Optional Windows system-audio backend (WASAPI loopback + Opus).
+    "soundcard",
+    "soundcard.mediafoundation",
+    "opuslib",
+    "opuslib.api",
     # Local named-pipe client for optional PocketDeskHelper service.
     "pywintypes",
     "win32file",

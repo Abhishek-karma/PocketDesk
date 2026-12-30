@@ -119,5 +119,18 @@ class ClipboardChanged(_Model):
     truncated: bool = False
 
 
+class AudioStarted(_Model):
+    t: Literal["audio_started"] = "audio_started"
+    codec: Literal["opus"] = "opus"
+    sample_rate: int = 48_000
+    channels: int = 2
+    frame_ms: int = 20
+
+
+class AudioStopped(_Model):
+    t: Literal["audio_stopped"] = "audio_stopped"
+    reason: str = "stopped"
+
+
 def error(code: str, msg: str, transfer_id: str | None = None) -> Error:
     return Error(code=code, msg=msg, id=transfer_id)

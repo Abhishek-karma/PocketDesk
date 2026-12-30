@@ -222,6 +222,14 @@ class ScreenAck(_Model):
     seq: int = Field(ge=0, le=2**32 - 1)
 
 
+class AudioStart(_Model):
+    t: Literal["audio_start"]
+
+
+class AudioStop(_Model):
+    t: Literal["audio_stop"]
+
+
 class FileBegin(_Model):
     t: Literal["file_begin"]
     id: str = Field(min_length=1, max_length=16, pattern=r"^[A-Za-z0-9_-]+$")
@@ -290,6 +298,8 @@ CLIENT_MODELS = (
     ScreenUpdate,
     ScreenStop,
     ScreenAck,
+    AudioStart,
+    AudioStop,
     FileBegin,
     FileCreditRequest,
     FileEnd,
@@ -324,6 +334,8 @@ MESSAGE_TYPES: frozenset[str] = frozenset(
         "screen_update",
         "screen_stop",
         "screen_ack",
+        "audio_start",
+        "audio_stop",
         "file_begin",
         "file_credit_request",
         "file_end",
@@ -359,6 +371,8 @@ ClientMessage = Annotated[
     | ScreenUpdate
     | ScreenStop
     | ScreenAck
+    | AudioStart
+    | AudioStop
     | FileBegin
     | FileCreditRequest
     | FileEnd

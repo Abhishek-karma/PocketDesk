@@ -1,7 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/audio_stream.dart';
 import '../../core/client.dart';
 import '../../core/theme.dart';
+import 'audio_controls.dart';
 
 class MediaScreen extends StatefulWidget {
   const MediaScreen({
@@ -9,11 +11,15 @@ class MediaScreen extends StatefulWidget {
     required this.client,
     required this.caps,
     this.connected = true,
+    this.permissions = const [],
+    this.audioPlayback,
   });
 
   final DeskClient? client;
   final List<String> caps;
   final bool connected;
+  final List<String> permissions;
+  final AudioPlayback? audioPlayback;
 
   @override
   State<MediaScreen> createState() => _MediaScreenState();
@@ -80,7 +86,8 @@ class _MediaScreenState extends State<MediaScreen> {
   Widget build(BuildContext context) {
     final hasMedia = widget.caps.contains('media');
     final hasSystem = widget.caps.contains('system');
-    if (!hasMedia && !hasSystem) {
+    final hasAudio = widget.caps.contains('audio');
+    if (!hasMedia && !hasSystem && !hasAudio) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(PocketDeskSpacing.s24),
@@ -125,6 +132,17 @@ class _MediaScreenState extends State<MediaScreen> {
                 mainAxisAlignment: MainAxisAlignment.end,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (hasAudio) ...[
+                    AudioControls(
+                      client: widget.client,
+                      connected: widget.connected,
+                      available: hasAudio,
+                      permissions: widget.permissions,
+                      playback: widget.audioPlayback,
+                    ),
+                    if (hasSystem || hasMedia)
+                      const SizedBox(height: PocketDeskSpacing.s16),
+                  ],
                   if (hasSystem) ...[
                     Text(
                       'System',

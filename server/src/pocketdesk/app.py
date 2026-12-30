@@ -14,6 +14,8 @@ from typing import Final, cast
 
 from aiohttp import web
 
+from pocketdesk.audio.base import AudioBackend
+from pocketdesk.audio.factory import build_audio_backend
 from pocketdesk.auth.approval import PairingApprovals, PendingPairing
 from pocketdesk.auth.audit import AuditLog
 from pocketdesk.auth.pairing import PairingManager
@@ -67,6 +69,7 @@ class PocketDeskServer(PocketDeskServerRuntime):
         idle_timeout: float = 15.0,
         screen_source: ScreenSource | None | object = _UNSET,
         received_dir: Path | None = None,
+        audio_backend: AudioBackend | None | object = _UNSET,
     ) -> None:
         self.settings = settings
         self.allow_system_actions = settings.allow_system_actions
@@ -84,6 +87,10 @@ class PocketDeskServer(PocketDeskServerRuntime):
         else:
             self.screen_source = cast(ScreenSource | None, screen_source)
         self.received_dir = received_dir or default_received_dir()
+        if audio_backend is _UNSET:
+            self.audio_backend: AudioBackend | None = build_audio_backend()
+        else:
+            self.audio_backend = cast(AudioBackend | None, audio_backend)
         self.addresses = private_addresses()
         # TLS material is created in start() only after the network
         # precondition passes, so a refused start leaves no stray key/cert.
@@ -103,6 +110,8 @@ class PocketDeskServer(PocketDeskServerRuntime):
             caps.append("clipboard")
         if self.allow_system_actions:
             caps.append("system")
+        if self.audio_backend is not None:
+            caps.append("audio")
         caps.append("files")
         # De-duplicate while preserving order.
         seen: set[str] = set()
@@ -127,6 +136,7 @@ class PocketDeskServer(PocketDeskServerRuntime):
             pairing=self.pairing,
             audit=self.audit,
             approvals=self.approvals,
+            audio_backend=self.audio_backend,
         )
         self.app = create_app(
             HttpContext(

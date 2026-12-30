@@ -19,6 +19,8 @@ from pocketdesk.protocol.codec import (
 )
 from pocketdesk.protocol.messages import (
     ALLOWED_KEYS,
+    AudioStart,
+    AudioStop,
     Hello,
     KeyBatch,
     Ping,
@@ -110,6 +112,11 @@ def test_key_batch_parses_in_order() -> None:
     )
     assert isinstance(message, KeyBatch)
     assert message.keys == ["backspace", "left", "a"]
+
+
+def test_audio_start_stop_parse() -> None:
+    assert isinstance(parse_client_message('{"t": "audio_start"}'), AudioStart)
+    assert isinstance(parse_client_message('{"t": "audio_stop"}'), AudioStop)
 
 
 def test_hotkey_and_multiline_text_are_valid() -> None:

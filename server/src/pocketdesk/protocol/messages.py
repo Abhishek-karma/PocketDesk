@@ -18,6 +18,8 @@ from pocketdesk.protocol.base import (
 from pocketdesk.protocol.client_messages import (
     CLIENT_MODELS,
     MESSAGE_TYPES,
+    AudioStart,
+    AudioStop,
     Click,
     ClientMessage,
     ClipboardGet,
@@ -52,6 +54,8 @@ from pocketdesk.protocol.client_messages import (
     parse_client_message,
 )
 from pocketdesk.protocol.server_messages import (
+    AudioStarted,
+    AudioStopped,
     Caps,
     ClipboardChanged,
     ClipboardData,
@@ -76,6 +80,10 @@ __all__ = [
     "MESSAGE_TYPES",
     "MODIFIER_KEYS",
     "PROTOCOL_VERSION",
+    "AudioStart",
+    "AudioStarted",
+    "AudioStop",
+    "AudioStopped",
     "Caps",
     "Click",
     "ClientMessage",

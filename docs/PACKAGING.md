@@ -21,6 +21,15 @@ verified. End-user steps are in `USER_GUIDE.md`; measured performance is in
 - PocketDesk runs as a normal-user tray app; no Windows service or LocalSystem
   agent is installed.
 
+### Optional system-audio runtime
+
+The Windows build installs `soundcard`, `opuslib` and `numpy` for WASAPI
+loopback capture and Opus encoding. `opuslib` also needs the native
+`libopus-0.dll` (place it next to `PocketDesk.exe` or on `PATH`). If either
+binding/library is absent, the server still starts normally and omits the
+`audio` capability; the System audio UI stays hidden. No microphone permission
+or device is used.
+
 ## Non-goals (v1)
 
 - macOS/Linux packaging, MSIX, auto-update, telemetry, internet relay,

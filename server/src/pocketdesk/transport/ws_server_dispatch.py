@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pocketdesk.protocol.messages import AudioStart, AudioStop
+
 from .ws_server_common import *
 from .ws_server_common import (
     _IDLE_ACTIVITY,
@@ -50,6 +52,17 @@ class WebSocketServerDispatch(WebSocketServerProtocol):
             await self._screen.stop(session)
         elif isinstance(message, ScreenAck):
             self._screen.ack(session, message.seq)
+        elif isinstance(message, AudioStart):
+            if "audio" not in self.capabilities:
+                await session.ws.send_str(
+                    encode_message(
+                        error("not_available", "audio streaming is unavailable")
+                    )
+                )
+            else:
+                await self._audio.start(session, message)
+        elif isinstance(message, AudioStop):
+            await self._audio.stop(session)
         elif isinstance(message, FileBegin):
             await self._files.begin(session, message)
         elif isinstance(message, FileCreditRequest):
@@ -136,6 +149,7 @@ class WebSocketServerDispatch(WebSocketServerProtocol):
     @staticmethod
     def _required_permission(message: BaseModel, v2: bool = False) -> str | None:
         from pocketdesk.protocol.messages import (
+            AudioStart,
             Click,
             ClipboardGet,
             ClipboardSet,
@@ -180,6 +194,8 @@ class WebSocketServerDispatch(WebSocketServerProtocol):
             # v1 keeps the server-capability rule; v2 adds the per-device
             # ``input.system`` permission.
             return "input.system" if v2 else None
+        if isinstance(message, AudioStart):
+            return "audio.listen"
         if isinstance(message, (ScreenStart, ScreenUpdate, ScreenStop, ScreenAck)):
             return "screen.view"
         if isinstance(message, (FileBegin, FileCreditRequest, FileEnd, FileCancel)):

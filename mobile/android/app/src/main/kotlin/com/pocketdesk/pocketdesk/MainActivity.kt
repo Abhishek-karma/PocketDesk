@@ -21,6 +21,7 @@ class MainActivity : FlutterActivity() {
         private const val SHARE_CHANNEL = "com.pocketdesk.pocketdesk/share"
         private const val CLIPBOARD_CHANNEL = "com.pocketdesk.pocketdesk/clipboard"
         private const val DEVICE_CHANNEL = "com.pocketdesk.pocketdesk/device"
+        private const val AUDIO_CHANNEL = "com.pocketdesk.pocketdesk/audio"
         private const val ALLOWED_RELEASE_PREFIX =
             "https://github.com/Abhishek-karma/PocketDesk/releases"
         private const val EXTRA_IS_SENSITIVE_LEGACY = "android.content.extra.IS_SENSITIVE"
@@ -32,6 +33,8 @@ class MainActivity : FlutterActivity() {
     private var shareChannel: MethodChannel? = null
     private var clipboardChannel: MethodChannel? = null
     private var deviceChannel: MethodChannel? = null
+    private var audioChannel: MethodChannel? = null
+    private var audioPlayer: AudioStreamPlayer? = null
     private var notificationChannel: MethodChannel? = null
     private var notifications: PocketDeskNotifications? = null
     private var pendingPermissionResult: MethodChannel.Result? = null
@@ -86,6 +89,39 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+        val audioHelper = AudioStreamPlayer()
+        audioPlayer = audioHelper
+        val aChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            AUDIO_CHANNEL,
+        )
+        audioChannel = aChannel
+        aChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "start" -> {
+                    val sampleRate = call.argument<Int>("sampleRate") ?: 48000
+                    val channels = call.argument<Int>("channels") ?: 2
+                    result.success(runCatching {
+                        audioHelper.start(sampleRate, channels)
+                        true
+                    }.getOrDefault(false))
+                }
+                "feed" -> {
+                    val packet = call.argument<ByteArray>("packet")
+                    if (packet != null) audioHelper.feed(packet)
+                    result.success(true)
+                }
+                "setMuted" -> {
+                    audioHelper.setMuted(call.argument<Boolean>("muted") ?: false)
+                    result.success(true)
+                }
+                "stop" -> {
+                    audioHelper.stop()
+                    result.success(true)
+                }
+                else -> result.notImplemented()
+            }
+        }
         val notifHelper = PocketDeskNotifications(this)
         notifications = notifHelper
         val notifChannel = MethodChannel(
@@ -135,8 +171,7 @@ class MainActivity : FlutterActivity() {
         requestCode: Int,
         permissions: Array<out String>,
         grantResults: IntArray,
-    ) {
-        if (requestCode == PocketDeskNotifications.REQUEST_CODE_NOTIFICATIONS) {
+    ) {        if (requestCode == PocketDeskNotifications.REQUEST_CODE_NOTIFICATIONS) {
             val granted = grantResults.isNotEmpty() &&
                 grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED
             pendingPermissionResult?.success(granted)
@@ -144,6 +179,14 @@ class MainActivity : FlutterActivity() {
             return
         }
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    }
+
+    override fun onDestroy() {
+        audioPlayer?.stop()
+        audioPlayer = null
+        audioChannel?.setMethodCallHandler(null)
+        audioChannel = null
+        super.onDestroy()
     }
 
     private fun resolveDeviceName(): String {

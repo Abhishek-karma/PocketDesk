@@ -310,7 +310,12 @@ class _HomeShellState extends ConsumerState<HomeShell>
           });
         },
       ),
-      MediaScreen(client: client, caps: state.caps, connected: connected),
+      MediaScreen(
+        client: client,
+        caps: state.caps,
+        connected: connected,
+        permissions: state.permissions,
+      ),
       FilesScreen(
         client: client,
         available: state.caps.contains('files'),

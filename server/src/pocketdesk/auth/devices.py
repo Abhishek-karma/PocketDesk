@@ -32,6 +32,10 @@ LEGACY_PERMISSIONS: tuple[str, ...] = (
     "screen.view",
     "files.upload",
 )
+AUDIO_PERMISSION = "audio.listen"
+# New key-paired devices get system-audio capture; existing records persist
+# their stored permissions and are never upgraded automatically.
+DEFAULT_DEVICE_PERMISSIONS: tuple[str, ...] = (*LEGACY_PERMISSIONS, AUDIO_PERMISSION)
 
 
 def token_hash(token: str) -> str:
@@ -251,7 +255,11 @@ class DeviceStore(DeviceStoreMixin):
                 name=name,
                 token_hash=token_hash(token),
                 public_key=public_key,
-                permissions=LEGACY_PERMISSIONS,
+                permissions=(
+                    DEFAULT_DEVICE_PERMISSIONS
+                    if public_key is not None
+                    else LEGACY_PERMISSIONS
+                ),
                 trust=TRUST_TRUSTED_ATTENDED,
                 created=now,
                 last_seen=now,
@@ -265,7 +273,7 @@ class DeviceStore(DeviceStoreMixin):
         name: str,
         public_key: str,
         *,
-        permissions: tuple[str, ...] = LEGACY_PERMISSIONS,
+        permissions: tuple[str, ...] = DEFAULT_DEVICE_PERMISSIONS,
     ) -> DeviceRecord:
         """Create a key-only v2 device record and return it."""
         with self._lock:

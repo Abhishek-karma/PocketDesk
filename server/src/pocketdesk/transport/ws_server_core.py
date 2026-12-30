@@ -10,6 +10,7 @@ from pocketdesk.transport.session import SessionRegistry
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from pocketdesk.audio.base import AudioBackend
     from pocketdesk.auth.approval import PairingApprovals
     from pocketdesk.auth.audit import AuditLog
     from pocketdesk.auth.pairing import PairingManager
@@ -45,6 +46,7 @@ class WebSocketServerProtocol(Protocol):
     _arbiter: Any
     _loop: asyncio.AbstractEventLoop | None
     _screen: Any
+    _audio: Any
     _transfer_service: Any
     _transfer_reaper: Any
     _files: Any
@@ -93,6 +95,7 @@ class WebSocketServerCore(WebSocketServerProtocol):
         pairing: PairingManager | None = None,
         audit: AuditLog | None = None,
         approvals: PairingApprovals | None = None,
+        audio_backend: AudioBackend | None = None,
     ) -> None:
         self.settings = settings
         self.tokens = tokens
@@ -125,6 +128,9 @@ class WebSocketServerCore(WebSocketServerProtocol):
         self._screen = ScreenHandler(
             settings, screen_source, injectors.mouse, self._set_streaming
         )
+        from pocketdesk.audio.streamer import AudioStreamHandler
+
+        self._audio = AudioStreamHandler(settings, audio_backend)
         self._transfer_service = FileTransferService(
             settings, self.received_dir, device_saved=tokens.devices
         )
@@ -186,6 +192,7 @@ class WebSocketServerCore(WebSocketServerProtocol):
         reaper = self._transfer_reaper
         self._transfer_reaper = None
         try:
+            await self._audio.stop_all(notify=False)
             await self._clipboard_watcher.stop()
             if reaper is not None:
                 reaper.cancel()
@@ -217,6 +224,10 @@ class WebSocketServerCore(WebSocketServerProtocol):
                 await ws.send_str(payload)
             except Exception:
                 LOGGER.debug("caps broadcast failed", exc_info=True)
+
+    async def stop_audio(self, *, reason: str = "stopped", notify: bool = True) -> None:
+        """Stop the active system-audio stream (pause/panic/stop-all)."""
+        await self._audio.stop_all(notify=notify, reason=reason)
 
     async def disconnect_all(self, code: int = 1001) -> None:
         sockets = self._registry.sockets()
@@ -302,6 +313,8 @@ class WebSocketServerCore(WebSocketServerProtocol):
                     LOGGER.debug("policy push failed", exc_info=True)
             if "screen.view" not in permissions:
                 await self._screen.stop(session)
+            if "audio.listen" not in permissions:
+                await self._audio.stop(session, notify=True, reason="permission")
             if "files.upload" not in permissions:
                 await self._files.cancel_all(session)
             if "clipboard.text" not in permissions:

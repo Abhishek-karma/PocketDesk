@@ -47,7 +47,7 @@ trust by itself.
 - Touchpad gestures: move, tap, hold-drag, two-finger scroll/tap, pinch.
 - Native-keyboard text input, special keys, sticky modifiers, shortcuts.
 - Screen view with monitor selection, tap/long-press, and local pinch zoom.
-- Media, presentation, and opt-in system controls (caps pushed by the server).
+- Media, presentation, opt-in system controls, and optional **System audio** streaming (Start/Stop + local mute; requires the `audio` cap and v2 `audio.listen` permission; never captures the microphone).
 - Phone → PC file upload with progress and incremental SHA-256.
 - Settings: sensitivity, scroll speed, natural scrolling, haptics, theme.
 - Connection status, RTT, automatic reconnect with jittered backoff.

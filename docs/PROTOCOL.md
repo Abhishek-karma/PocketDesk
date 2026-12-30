@@ -22,11 +22,13 @@
 - **Binary frames:** registered types below.
   - `0x01` screen frames: 9-byte header + JPEG payload, **≤ 512 KiB** JPEG (the server lowers quality to fit).
   - `0x02` file chunks: 17-byte header + payload **≤ 65,536 B** for legacy clients; optional credit mode permits up to 256 KiB. Larger → close `4409`.
+  - `0x03` system-audio frames: 5-byte header + raw Opus packet **≤ 4,096 B**, server → client (§6.3).
 
   | Type byte | Direction | Meaning |
   |---|---|---|
   | `0x01` | server → client | JPEG screen frame (§6.1) |
   | `0x02` | client → server | File chunk (§6.2) |
+  | `0x03` | server → client | Opus system-audio packet (§6.3) |
 
   Unknown binary type → `error: bad_message`; ignore the frame, keep the socket open.
 - **Transport guard:** frames above 1 MiB are closed by the transport with `1009` before application parsing to bound memory per connection.
@@ -101,7 +103,7 @@ Server → client:
 {"t": "hello_ok", "v": 1, "server": "MY-PC", "os": "windows", "caps": ["mouse", "keyboard", "screen", "media", "files", "system"]}
 ```
 - `os` ∈ `windows | macos | linux`.
-- `caps` reflects **what is actually usable right now**: omit `screen` when capture is unavailable, `clipboard` when no clipboard backend is available, and `system` unless `allow_system_actions` is enabled on the PC. `mouse`, `keyboard`, `key_batch`, `media`, `files` are always present when the server is healthy.
+- `caps` reflects **what is actually usable right now**: omit `screen` when capture is unavailable, `clipboard` when no clipboard backend is available, `audio` when Windows WASAPI loopback/Opus is unavailable, and `system` unless `allow_system_actions` is enabled on the PC. `mouse`, `keyboard`, `key_batch`, `media`, `files` are always present when the server is healthy.
 - The server may push `{"t":"caps","caps":[...]}` when the usable feature set changes while connected (for example after enabling system actions in the tray). Clients must update their UI from it. This message is additive to v1.
 - `device`: 1–64 characters after trimming. It is used for display and logging; the authoritative stored name is the one from `/pair`. A mismatch is not an auth failure.
 - Before a valid `hello`, the server sends **nothing** to the socket and processes no other message.
@@ -229,6 +231,19 @@ Backpressure and adaptation:
 - Requires the `clipboard` capability (`not_available` if no clipboard backend exists) and, on v2 sessions, the `clipboard.text` permission (`forbidden` otherwise).
 - Clipboard contents are **never** logged, recorded in the audit log, stored on disk, or echoed in error messages.
 
+### 4.7 System audio streaming (additive; Windows loopback + Opus)
+```json
+{"t":"audio_start"}
+{"t":"audio_stop"}
+{"t":"audio_started","codec":"opus","sample_rate":48000,"channels":2,"frame_ms":20}
+{"t":"audio_stopped","reason":"stopped|permission|paused|error"}
+```
+- Requires the `audio` cap (advertised only when the Windows WASAPI loopback/Opus backend is available). No microphone is captured.
+- On v2 sessions `audio_start` requires `audio.listen`; v1 legacy tokens do not get it automatically. `audio_stop` is always accepted and is not rate-limited.
+- Off by default. One active stream per PC; a second session's `audio_start` gets `not_available`. The server queues at most 3 frames (~60 ms) and drops the oldest when full.
+- Server stops capture on `audio_stop`, disconnect, revoke, permission removal, pause, panic/Stop all and server shutdown; server-initiated stops send `audio_stopped` when the socket is still open.
+- Binary `0x03` frame format is in §6.3.
+
 ## 5. Error messages
 ```json
 {"t":"error","code":"<code>","msg":"<human readable, never a token/code/typed text>","id":"u1"}
@@ -259,6 +274,16 @@ bytes 17..  : raw file chunk, ≤ 65,536 bytes
 ```
 The id must already be ≤ 16 ASCII chars; unpadded trailing NULs are stripped by the server.
 
+### 6.3 `0x03` — system audio frame (server → client)
+```
+byte 0      : 0x03
+bytes 1-4   : uint32 big-endian Opus packet sequence (starts at 1)
+bytes 5..   : raw Opus packet (20 ms, ≤ 4,096 bytes)
+```
+The client feeds the packet to its Opus decoder (`48 kHz`, stereo unless
+`audio_started` says otherwise) and drops old packets when playback falls
+behind.
+
 ## 7. Platform behaviour (implementation notes)
 
 v1 ships **Windows only**. The macOS/Linux behaviours below are specified now for the post-v1 milestone; the `os` enum already reserves `macos` and `linux`.
@@ -276,7 +301,7 @@ v1 ships **Windows only**. The macOS/Linux behaviours below are specified now fo
 | clipboard | `clipboard_set`, `clipboard_get`, `clipboard_watch` | 10 msg/s |
 | screen | `screen_start`, `screen_update`, `screen_stop`, `screen_ack` | 60 msg/s |
 | file credit | `file_credit_request` | 1,024 msg/s (one per 256 KiB window) |
-| other | `ping`, `file_begin`, `file_end`, remaining text types | 20 msg/s |
+| other | `ping`, `audio_start`, `audio_stop`, `file_begin`, `file_end`, remaining text types | 20 msg/s |
 
 Token-bucket, 1 s window. Exceeding a bucket drops the message and emits one `rate_limited` per window; after 3 violations in 10 s close **4413**. `0x02` file chunks are not text messages: legacy chunks use the 65,536 B frame cap; credit chunks use the 256 KiB cap and granted allowance. Transfers also use `max_concurrent_transfers` and the storage quotas. Release messages (`up`, `key` with `a:"up"`, `pointer_abs` with `a:"up"`) are never dropped by rate limits and do not consume a bucket, so a held button or key can always be released. Clients coalesce touchpad `move` deltas to 60–120 messages/s.
 

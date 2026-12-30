@@ -7,8 +7,12 @@ from dataclasses import dataclass
 
 SCREEN_FRAME = 0x01
 FILE_CHUNK = 0x02
+AUDIO_FRAME = 0x03
 SCREEN_HEADER_SIZE = 9
 FILE_HEADER_SIZE = 17
+AUDIO_HEADER_SIZE = 5
+MAX_AUDIO_PACKET_BYTES = 4096
+MAX_AUDIO_FRAME = AUDIO_HEADER_SIZE + MAX_AUDIO_PACKET_BYTES
 MAX_CHUNK_BYTES = 65_536
 # R10 credit mode permits larger writes; legacy chunks keep the v1 limit.
 MAX_CREDIT_CHUNK_BYTES = 256 * 1024
@@ -74,3 +78,20 @@ def decode_file_chunk(frame: bytes) -> FileChunkFrame:
     if not 1 <= len(transfer_id) <= 16:
         raise CodecError("invalid transfer id")
     return FileChunkFrame(transfer_id, frame[FILE_HEADER_SIZE:])
+
+
+def encode_audio_frame(seq: int, packet: bytes) -> bytes:
+    """Build a ``0x03`` server-to-client Opus audio frame."""
+    if not 0 <= seq <= 2**32 - 1:
+        raise CodecError("audio sequence out of range")
+    if len(packet) > MAX_AUDIO_PACKET_BYTES:
+        raise CodecError("audio packet too large")
+    return struct.pack(">BI", AUDIO_FRAME, seq) + packet
+
+
+def decode_audio_frame(frame: bytes) -> tuple[int, bytes] | None:
+    """Decode a ``0x03`` frame; return ``(seq, opus_packet)`` or ``None``."""
+    if len(frame) < AUDIO_HEADER_SIZE or frame[0] != AUDIO_FRAME:
+        return None
+    _marker, seq = struct.unpack(">BI", frame[:AUDIO_HEADER_SIZE])
+    return seq, frame[AUDIO_HEADER_SIZE:]

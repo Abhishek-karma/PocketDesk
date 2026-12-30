@@ -98,6 +98,7 @@ _VALID_PERMISSIONS = frozenset(
         "clipboard.text",
         "screen.view",
         "files.upload",
+        "audio.listen",
     }
 )
 
@@ -189,6 +190,7 @@ class PocketDeskServerRuntime(PocketDeskServerBase):
             self._pair_flow_id = ""
         self._clear_qr_image()
         LOGGER.info("server paused")
+        await self.ws_server.stop_audio(reason="paused", notify=True)
         await self.ws_server.disconnect_all(1001)
 
     async def resume(self) -> None:

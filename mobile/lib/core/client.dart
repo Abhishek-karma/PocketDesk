@@ -64,6 +64,10 @@ class DeskClient {
       StreamController<Map<String, dynamic>>.broadcast();
   final StreamController<Map<String, dynamic>> _serverErrors =
       StreamController<Map<String, dynamic>>.broadcast();
+  final StreamController<Map<String, dynamic>> _audioEvents =
+      StreamController<Map<String, dynamic>>.broadcast();
+  final StreamController<Uint8List> _audioFrames =
+      StreamController<Uint8List>.broadcast();
 
   Stream<ScreenInfo> get screenInfos => _screenInfos.stream;
   Stream<Uint8List> get screenFrames => _screenFrames.stream;
@@ -71,6 +75,8 @@ class DeskClient {
   Stream<Map<String, dynamic>> get clipboardEvents => _clipboardEvents.stream;
   Stream<Map<String, dynamic>> get clipboardChanges => _clipboardChanges.stream;
   Stream<Map<String, dynamic>> get serverErrors => _serverErrors.stream;
+  Stream<Map<String, dynamic>> get audioEvents => _audioEvents.stream;
+  Stream<Uint8List> get audioFrames => _audioFrames.stream;
 
   WebSocket? _socket;
   IOWebSocketChannel? _channel;
@@ -286,6 +292,7 @@ class DeskClient {
     if (data is List<int>) {
       final bytes = data is Uint8List ? data : Uint8List.fromList(data);
       if (bytes.isNotEmpty && bytes[0] == 0x01) _screenFrames.add(bytes);
+      if (bytes.isNotEmpty && bytes[0] == 0x03) _audioFrames.add(bytes);
     }
   }
 
@@ -371,6 +378,8 @@ class DeskClient {
       _clipboardEvents.add(message);
     } else if (type == 'clipboard_changed') {
       _clipboardChanges.add(message);
+    } else if (type == 'audio_started' || type == 'audio_stopped') {
+      _audioEvents.add(message);
     } else if (type == 'error') {
       final code = message['code'] is String ? message['code'] as String : '';
       if (message['id'] is String) {
@@ -460,5 +469,7 @@ class DeskClient {
     await _clipboardEvents.close();
     await _clipboardChanges.close();
     await _serverErrors.close();
+    await _audioEvents.close();
+    await _audioFrames.close();
   }
 }

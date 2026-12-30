@@ -133,6 +133,14 @@ slideshow.
 System actions (lock/sleep) appear only after **Allow system actions** is
 enabled from the tray. It is off by default.
 
+**System audio** (when the PC advertises `audio`): tap **Start audio** to hear
+the PC's playback on the phone; use **Mute audio** to silence the phone without
+stopping the stream, and **Stop audio** to end it. Streaming is off by default.
+New key-paired phones receive the `audio.listen` permission by default; for
+existing phones enable `audio.listen` under **Devices** on the PC (the phone
+shows a permission hint otherwise). Only PC playback is captured — never the
+microphone.
+
 ### Files
 
 ![Files](screenshots/files.png)
@@ -258,6 +266,9 @@ changed port.
 - Internet relay and unattended access are not part of v1.
 - UAC prompts, the lock screen and the sign-in screen are not controlled.
 - Uploaded files are not virus-scanned and are never auto-opened.
-- No clipboard sync, audio streaming, PC-to-phone transfer, gamepad or
-  resumable file transfers.
+- No clipboard sync, PC-to-phone transfer, gamepad or resumable file
+  transfers.
+- System audio requires the Opus runtime and a Windows WASAPI playback device;
+  when unavailable the System audio section is hidden and the feature is
+  disabled. (No microphone capture is supported.)
 - The project licence has not been selected by the owner.
