@@ -34,6 +34,12 @@ FriendlyError friendlyErrorFor(String raw, {String code = ''}) {
       actionLabel: 'Pair again',
     );
   }
+  if (lower.contains('device key required')) {
+    return const FriendlyError(
+      'This PC requires key-based pairing for this phone. Pair again by scanning the QR code on your PC.',
+      actionLabel: 'Pair again',
+    );
+  }
   if (lowerCode == 'unsupported' ||
       lower.contains('does not support v2') ||
       lower.contains('protocol version')) {

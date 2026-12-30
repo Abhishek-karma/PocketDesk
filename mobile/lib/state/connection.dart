@@ -208,7 +208,7 @@ class ConnectionController extends Notifier<ConnectionState> {
       },
       onFatal: (message) {
         if (_disposed || !identical(_client, client)) return;
-        final friendly = friendlyErrorFor(message, code: 'unsupported');
+        final friendly = friendlyErrorFor(message);
         state = state.copyWith(
           status: LinkStatus.error,
           error: friendly.message,

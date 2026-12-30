@@ -7,17 +7,22 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
+import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.FileOutputStream
+import java.util.Locale
 import java.util.UUID
 
 class MainActivity : FlutterActivity() {
     companion object {
         private const val SHARE_CHANNEL = "com.pocketdesk.pocketdesk/share"
         private const val CLIPBOARD_CHANNEL = "com.pocketdesk.pocketdesk/clipboard"
+        private const val DEVICE_CHANNEL = "com.pocketdesk.pocketdesk/device"
+        private const val ALLOWED_RELEASE_PREFIX =
+            "https://github.com/Abhishek-karma/PocketDesk/releases"
         private const val EXTRA_IS_SENSITIVE_LEGACY = "android.content.extra.IS_SENSITIVE"
         private const val MAX_SHARED_FILE_BYTES = 2L * 1024L * 1024L * 1024L
         private const val COPY_BUFFER_BYTES = 64 * 1024
@@ -26,6 +31,10 @@ class MainActivity : FlutterActivity() {
 
     private var shareChannel: MethodChannel? = null
     private var clipboardChannel: MethodChannel? = null
+    private var deviceChannel: MethodChannel? = null
+    private var notificationChannel: MethodChannel? = null
+    private var notifications: PocketDeskNotifications? = null
+    private var pendingPermissionResult: MethodChannel.Result? = null
     private var shareHandlerReady = false
     private val pendingFiles = mutableListOf<Map<String, Any>>()
 
@@ -62,8 +71,131 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+        val devChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            DEVICE_CHANNEL,
+        )
+        deviceChannel = devChannel
+        devChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "getDeviceName" -> result.success(resolveDeviceName())
+                "openReleaseUrl" -> {
+                    val url = call.argument<String>("url")
+                    result.success(openReleaseUrl(url))
+                }
+                else -> result.notImplemented()
+            }
+        }
+        val notifHelper = PocketDeskNotifications(this)
+        notifications = notifHelper
+        val notifChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            PocketDeskNotifications.CHANNEL_NAME,
+        )
+        notificationChannel = notifChannel
+        notifChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "requestPermission" -> {
+                    val immediate = notifHelper.requestPermissionIfNeeded()
+                    if (immediate != null) {
+                        result.success(immediate)
+                    } else {
+                        pendingPermissionResult?.success(false)
+                        pendingPermissionResult = result
+                    }
+                }
+                "showConnection" -> {
+                    val title = call.argument<String>("title").orEmpty()
+                    val body = call.argument<String>("body").orEmpty()
+                    val ongoing = call.argument<Boolean>("ongoing") ?: false
+                    result.success(notifHelper.showConnection(title, body, ongoing))
+                }
+                "clearConnection" -> {
+                    notifHelper.clearConnection()
+                    result.success(true)
+                }
+                "showUpdate" -> {
+                    val title = call.argument<String>("title").orEmpty()
+                    val body = call.argument<String>("body").orEmpty()
+                    val url = call.argument<String>("url")
+                    result.success(notifHelper.showUpdate(title, body, url))
+                }
+                "clearAll" -> {
+                    notifHelper.clearAll()
+                    result.success(true)
+                }
+                else -> result.notImplemented()
+            }
+        }
         Thread { sweepStaleSharedFiles() }.start()
         handleShareIntent(intent, notify = false)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        if (requestCode == PocketDeskNotifications.REQUEST_CODE_NOTIFICATIONS) {
+            val granted = grantResults.isNotEmpty() &&
+                grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED
+            pendingPermissionResult?.success(granted)
+            pendingPermissionResult = null
+            return
+        }
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    }
+
+    private fun resolveDeviceName(): String {
+        val raw = try {
+            Settings.Global.getString(contentResolver, "device_name")
+        } catch (_: Exception) {
+            null
+        }
+        val cleanedSetting = cleanDeviceLabel(raw)
+        if (cleanedSetting.isNotEmpty()) return cleanedSetting
+
+        val manufacturer = Build.MANUFACTURER.orEmpty().trim()
+        val model = Build.MODEL.orEmpty().trim()
+        val combined = if (model.isEmpty()) {
+            manufacturer
+        } else if (manufacturer.isEmpty() ||
+            model.lowercase(Locale.ROOT).startsWith(manufacturer.lowercase(Locale.ROOT))
+        ) {
+            model
+        } else {
+            val titled = manufacturer.replaceFirstChar { ch ->
+                if (ch.isLowerCase()) ch.titlecase(Locale.ROOT) else ch.toString()
+            }
+            "$titled $model"
+        }
+        val cleaned = cleanDeviceLabel(combined)
+        return cleaned.ifEmpty { "Android phone" }
+    }
+
+    private fun cleanDeviceLabel(value: String?): String {
+        if (value.isNullOrBlank()) return ""
+        return value
+            .filter { ch -> ch.code >= 0x20 && ch.code != 0x7F }
+            .trim()
+            .take(64)
+    }
+
+    private fun openReleaseUrl(url: String?): Boolean {
+        if (url.isNullOrBlank() || !url.startsWith(ALLOWED_RELEASE_PREFIX)) {
+            return false
+        }
+        return try {
+            val uri = Uri.parse(url)
+            if (uri.scheme != "https" || uri.host != "github.com") return false
+            val viewIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(viewIntent)
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun sweepStaleSharedFiles() {

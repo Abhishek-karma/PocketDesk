@@ -10,6 +10,7 @@ import '../../core/models.dart';
 import '../../core/share_target.dart';
 import '../../core/theme.dart';
 import '../../state/connection.dart' as app_conn;
+import '../../state/providers.dart';
 import '../../state/settings.dart';
 import '../../state/share_inbox.dart';
 import '../files/files_screen.dart';
@@ -35,6 +36,7 @@ class _HomeShellState extends ConsumerState<HomeShell>
   bool _screenFullscreen = false;
   bool _foreground = true;
   bool _guidePrompted = false;
+  bool _notificationPermissionRequested = false;
   DeskClient? _watchedClient;
   StreamSubscription<Map<String, dynamic>>? _clipChangeSub;
   final ClipboardSyncController _clipboardSync = ClipboardSyncController();
@@ -48,6 +50,7 @@ class _HomeShellState extends ConsumerState<HomeShell>
       final state = ref.read(app_conn.connectionProvider);
       final settings = ref.read(settingsProvider);
       _syncClipboardBindings(state, settings);
+      _syncNotification(state, settings, requestPermission: true);
       _maybeShowGestureGuide(settings);
       if (ref.read(shareInboxProvider).isNotEmpty && _index != _filesTabIndex) {
         setState(() => _index = _filesTabIndex);
@@ -55,11 +58,45 @@ class _HomeShellState extends ConsumerState<HomeShell>
     });
   }
 
+  void _syncNotification(
+    app_conn.ConnectionState state,
+    AppSettings settings, {
+    bool requestPermission = false,
+  }) {
+    final notifier = ref.read(notificationServiceProvider);
+    if (requestPermission &&
+        settings.notificationsEnabled &&
+        !_notificationPermissionRequested) {
+      _notificationPermissionRequested = true;
+      unawaited(
+        notifier.requestPermission().then((_) {
+          if (!mounted) return;
+          unawaited(
+            notifier.syncConnection(
+              enabled: ref.read(settingsProvider).notificationsEnabled,
+              status: ref.read(app_conn.connectionProvider).status,
+              pcName: _pcTitle(ref.read(app_conn.connectionProvider)),
+            ),
+          );
+        }),
+      );
+      return;
+    }
+    unawaited(
+      notifier.syncConnection(
+        enabled: settings.notificationsEnabled,
+        status: state.status,
+        pcName: _pcTitle(state),
+      ),
+    );
+  }
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_clipChangeSub?.cancel());
     _clipboardSync.clear(send: _watchedClient?.send);
+    unawaited(ref.read(notificationServiceProvider).clearConnection());
     super.dispose();
   }
 
@@ -228,10 +265,14 @@ class _HomeShellState extends ConsumerState<HomeShell>
       _,
       next,
     ) {
-      _syncClipboardBindings(next, ref.read(settingsProvider));
+      final currentSettings = ref.read(settingsProvider);
+      _syncClipboardBindings(next, currentSettings);
+      _syncNotification(next, currentSettings);
     });
     ref.listen<AppSettings>(settingsProvider, (_, next) {
-      _syncClipboardBindings(ref.read(app_conn.connectionProvider), next);
+      final currentConnection = ref.read(app_conn.connectionProvider);
+      _syncClipboardBindings(currentConnection, next);
+      _syncNotification(currentConnection, next);
       _maybeShowGestureGuide(next);
     });
     ref.listen<List<SharedFileItem>>(shareInboxProvider, (_, next) {

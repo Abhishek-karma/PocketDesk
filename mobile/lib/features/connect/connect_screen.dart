@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
+import '../../core/device_name.dart';
 import '../../core/discovery.dart';
 import '../../core/models.dart';
 import '../../core/theme.dart';
@@ -23,24 +24,62 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
   final _port = TextEditingController(text: '8765');
   final _code = TextEditingController();
   final _fingerprint = TextEditingController();
-  final _deviceScan = TextEditingController(text: 'PocketDesk phone');
-  final _deviceManual = TextEditingController(text: 'PocketDesk phone');
+  final _deviceScan = TextEditingController(text: DeviceNameService.fallbackName);
+  final _deviceManual = TextEditingController(
+    text: DeviceNameService.fallbackName,
+  );
   final MdnsDiscovery _discovery = MdnsDiscovery();
 
   MobileScannerController? _scanner;
   _ConnectMode _mode = _ConnectMode.home;
   QrPayload? _pending;
   bool _scanHandled = false;
+  bool _scanNameTouched = false;
+  bool _manualNameTouched = false;
+  String _defaultDeviceName = DeviceNameService.fallbackName;
 
   @override
   void initState() {
     super.initState();
+    _deviceScan.addListener(_onScanNameChanged);
+    _deviceManual.addListener(_onManualNameChanged);
     _discovery.addListener(_onDiscoveryChanged);
     unawaited(_discovery.start());
+    unawaited(_loadDeviceName());
+  }
+
+  void _onScanNameChanged() {
+    if (_deviceScan.text != _defaultDeviceName) {
+      _scanNameTouched = true;
+    }
+  }
+
+  void _onManualNameChanged() {
+    if (_deviceManual.text != _defaultDeviceName) {
+      _manualNameTouched = true;
+    }
+  }
+
+  Future<void> _loadDeviceName() async {
+    final name = await DeviceNameService.getDeviceName();
+    if (!mounted || name == _defaultDeviceName) return;
+    _defaultDeviceName = name;
+    if (!_scanNameTouched &&
+        _deviceScan.text == DeviceNameService.fallbackName) {
+      _deviceScan.text = name;
+      _scanNameTouched = false;
+    }
+    if (!_manualNameTouched &&
+        _deviceManual.text == DeviceNameService.fallbackName) {
+      _deviceManual.text = name;
+      _manualNameTouched = false;
+    }
   }
 
   @override
   void dispose() {
+    _deviceScan.removeListener(_onScanNameChanged);
+    _deviceManual.removeListener(_onManualNameChanged);
     _discovery.removeListener(_onDiscoveryChanged);
     _discovery.dispose();
     final scanner = _scanner;
@@ -155,10 +194,10 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
   }) async {
     final device = _pending == null
         ? (_deviceManual.text.trim().isEmpty
-              ? 'PocketDesk phone'
+              ? _defaultDeviceName
               : _deviceManual.text.trim())
         : (_deviceScan.text.trim().isEmpty
-              ? 'PocketDesk phone'
+              ? _defaultDeviceName
               : _deviceScan.text.trim());
     await ref
         .read(app_conn.connectionProvider.notifier)

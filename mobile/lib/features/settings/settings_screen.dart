@@ -2,9 +2,12 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/device_name.dart';
 import '../../core/models.dart';
 import '../../core/theme.dart';
+import '../../core/updater.dart';
 import '../../state/connection.dart';
+import '../../state/providers.dart';
 import '../../state/settings.dart';
 import '../touchpad/gesture_guide_sheet.dart';
 
@@ -231,6 +234,26 @@ class SettingsScreen extends ConsumerWidget {
             onTap: () => showGestureGuideSheet(context),
           ),
           const Divider(height: 32),
+          Text('Notifications', style: Theme.of(context).textTheme.titleMedium),
+          SwitchListTile(
+            title: const Text('Show notifications'),
+            subtitle: const Text(
+              'Connection status and update alerts when you check for updates',
+            ),
+            value: settings.notificationsEnabled,
+            onChanged: (value) async {
+              controller.replace(settings.copyWith(notificationsEnabled: value));
+              final notifier = ref.read(notificationServiceProvider);
+              if (value) {
+                await notifier.requestPermission();
+              } else {
+                await notifier.clearAll();
+              }
+            },
+          ),
+          const Divider(height: 32),
+          const _UpdateSection(),
+          const Divider(height: 32),
           Text('Connection', style: Theme.of(context).textTheme.titleMedium),
           if (credentials != null) ...[
             ListTile(
@@ -334,6 +357,113 @@ class SettingsScreen extends ConsumerWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _UpdateSection extends ConsumerStatefulWidget {
+  const _UpdateSection();
+
+  @override
+  ConsumerState<_UpdateSection> createState() => _UpdateSectionState();
+}
+
+class _UpdateSectionState extends ConsumerState<_UpdateSection> {
+  bool _checking = false;
+  UpdateInfo? _result;
+
+  Future<void> _check() async {
+    if (_checking) return;
+    setState(() => _checking = true);
+    final result = await AppUpdater.checkForUpdate();
+    if (!mounted) return;
+    setState(() {
+      _checking = false;
+      _result = result;
+    });
+    if (result.hasUpdate && ref.read(settingsProvider).notificationsEnabled) {
+      await ref
+          .read(notificationServiceProvider)
+          .showUpdate(
+            version: result.latestVersion,
+            releaseUrl: result.releaseUrl,
+          );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final result = _result;
+    final subtitle = _checking
+        ? 'Checking GitHub Releases…'
+        : result?.message ??
+              'PocketDesk $appVersion · Checks GitHub only when you tap.';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('Updates', style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: PocketDeskSpacing.s8),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.system_update_outlined),
+          title: const Text('Check for updates'),
+          subtitle: Text(subtitle),
+          trailing: _checking
+              ? const SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(Icons.refresh),
+          onTap: _checking ? null : _check,
+        ),
+        if (result != null && result.hasUpdate) ...[
+          const SizedBox(height: PocketDeskSpacing.s8),
+          Wrap(
+            spacing: PocketDeskSpacing.s8,
+            runSpacing: PocketDeskSpacing.s8,
+            children: [
+              FilledButton.icon(
+                onPressed: () async {
+                  final opened = await DeviceNameService.openReleaseUrl(
+                    result.releaseUrl,
+                  );
+                  if (!opened && context.mounted) {
+                    await Clipboard.setData(
+                      ClipboardData(text: result.releaseUrl),
+                    );
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Release link copied'),
+                        duration: Duration(seconds: 2),
+                      ),
+                    );
+                  }
+                },
+                icon: const Icon(Icons.open_in_new),
+                label: Text('Open ${result.latestVersion} release'),
+              ),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  await Clipboard.setData(
+                    ClipboardData(text: result.releaseUrl),
+                  );
+                  if (!context.mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Release link copied'),
+                      duration: Duration(seconds: 2),
+                    ),
+                  );
+                },
+                icon: const Icon(Icons.content_copy),
+                label: const Text('Copy link'),
+              ),
+            ],
+          ),
+        ],
+      ],
     );
   }
 }

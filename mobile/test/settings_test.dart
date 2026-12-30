@@ -27,5 +27,10 @@ void main() {
     expect(clamped.sensitivity, 3.0);
     expect(clamped.scrollSpeed, 0.5);
     expect(clamped.theme, AppThemeMode.system);
+    expect(clamped.notificationsEnabled, isTrue);
+
+    final disabled = AppSettings.fromJsonString('{"notificationsEnabled":false}');
+    expect(disabled.notificationsEnabled, isFalse);
+    expect(disabled.toJson()['notificationsEnabled'], isFalse);
   });
 }

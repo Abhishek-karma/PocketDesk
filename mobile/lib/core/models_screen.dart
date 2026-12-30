@@ -91,6 +91,7 @@ class AppSettings {
     this.customShortcuts = const [],
     this.gestureGuideCompleted = false,
     this.clipboardAutoSync = false,
+    this.notificationsEnabled = true,
   });
 
   final double sensitivity;
@@ -110,6 +111,7 @@ class AppSettings {
   final List<CustomShortcut> customShortcuts;
   final bool gestureGuideCompleted;
   final bool clipboardAutoSync;
+  final bool notificationsEnabled;
 
   AppSettings copyWith({
     double? sensitivity,
@@ -129,6 +131,7 @@ class AppSettings {
     List<CustomShortcut>? customShortcuts,
     bool? gestureGuideCompleted,
     bool? clipboardAutoSync,
+    bool? notificationsEnabled,
   }) => AppSettings(
     sensitivity: sensitivity ?? this.sensitivity,
     scrollSpeed: scrollSpeed ?? this.scrollSpeed,
@@ -147,6 +150,7 @@ class AppSettings {
     customShortcuts: customShortcuts ?? this.customShortcuts,
     gestureGuideCompleted: gestureGuideCompleted ?? this.gestureGuideCompleted,
     clipboardAutoSync: clipboardAutoSync ?? this.clipboardAutoSync,
+    notificationsEnabled: notificationsEnabled ?? this.notificationsEnabled,
   );
 
   AppSettings applyPreset(String preset) {
@@ -178,6 +182,7 @@ class AppSettings {
     'customShortcuts': [for (final item in customShortcuts) item.toJson()],
     'gestureGuideCompleted': gestureGuideCompleted,
     'clipboardAutoSync': clipboardAutoSync,
+    'notificationsEnabled': notificationsEnabled,
   };
 
   static const _screenPresetNames = {'smooth', 'balanced', 'sharp', 'custom'};
@@ -239,6 +244,7 @@ class AppSettings {
         customShortcuts: parseCustomShortcuts(map['customShortcuts']),
         gestureGuideCompleted: map['gestureGuideCompleted'] as bool? ?? false,
         clipboardAutoSync: map['clipboardAutoSync'] as bool? ?? false,
+        notificationsEnabled: map['notificationsEnabled'] as bool? ?? true,
       );
     } on FormatException {
       return const AppSettings();
