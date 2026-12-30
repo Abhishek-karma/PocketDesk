@@ -289,13 +289,17 @@ class DeskClient {
       }
       _serverErrors.add(message);
       final text = message['msg'] is String ? message['msg'] as String : code;
-      if (code == 'auth_failed' || code == 'unsupported') {
+      if (code == 'auth_failed' ||
+          code == 'unsupported' ||
+          code == 'clock_skew') {
         _manualClose = true;
         final reason = message['msg'] is String
             ? message['msg'] as String
             : 'Connection rejected';
         if (code == 'auth_failed') {
           onAuthFailed(reason);
+        } else if (code == 'clock_skew') {
+          onFatal('Phone clock is out of sync with the PC.');
         } else {
           onFatal(reason);
         }

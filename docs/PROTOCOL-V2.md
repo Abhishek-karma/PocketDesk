@@ -75,8 +75,9 @@ addresses only (`SECURITY.md` §6). No relay, no internet profile.
      (no downgrade). Legacy clients that send the v1 `hello` still use the v1
      handshake on LAN and keep v1 behaviour.
 4. Server verifies the device record, signature, nonce freshness and revocation
-   state. On failure: `error: auth_failed` + close **4401** (auth) or
-   `error: forbidden` + close **4403**. On success:
+   state. On failure: `error: auth_failed` + close **4401** (auth),
+   `error: forbidden` + close **4403**, or `error: clock_skew` + close **4407**
+   when the optional timestamp is outside 300 s. On success:
    ```json
    {"t":"hello_ok","v":2,"server":"MY-PC","os":"windows","caps":["mouse","keyboard","screen","media","files","system"],"server_key":"<base64url>","fingerprint":"<server identity fingerprint>","permissions":["input.pointer","input.keyboard","input.media","screen.view","files.upload"]}
    ```
@@ -124,7 +125,9 @@ carries `permissions`).
   (120 s) after an unclean drop and only for the same device id. The old
   session is closed; held input is released. The idle timer starts fresh at
   the new `hello_ok`.
-- `timestamp`, when sent, must be within 300 s of server time.
+- `timestamp`, when sent, must be within 300 s of server time. On a clock
+  skew the server sends `error: clock_skew` and closes **4407**; the client
+  keeps its paired credentials (a clock error never unpairs the phone).
 
 ### 4.1.1 Idle activity list
 
@@ -322,6 +325,7 @@ v2 adds:
 | Code | Meaning |
 |---|---|
 | `controller_busy` | Another v2 session owns input (single-controller mode) |
+| `clock_skew` | `hello_v2` timestamp is more than 300 s from server time; credentials stay paired |
 
 Error `id` is included for `file_*` failures as in v1. Never put tokens, codes
 or typed text in `msg`.
@@ -336,6 +340,7 @@ Add:
 | Code | Meaning |
 |---|---|
 | 4403 | Forbidden: a legacy token was used for a device that requires its device key, or the device lacks permission at handshake |
+| 4407 | Clock skew: `hello_v2` timestamp outside 300 s (not an auth/revocation failure; keep credentials) |
 | 4426 | Client-side: server identity key changed unexpectedly; re-pair required |
 
 ## 9. Versioning and compatibility

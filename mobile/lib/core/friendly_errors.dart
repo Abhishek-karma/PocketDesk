@@ -25,6 +25,12 @@ FriendlyError friendlyErrorFor(String raw, {String code = ''}) {
       actionLabel: 'Pair again',
     );
   }
+  if (lowerCode == 'clock_skew' || lower.contains('clock skew')) {
+    return const FriendlyError(
+      "Your phone's clock is out of sync with your PC. Turn on automatic date and time on your phone, then try again.",
+      actionLabel: 'Retry',
+    );
+  }
   if (lowerCode == 'auth_failed' ||
       lower.contains('revoked') ||
       lower.contains('invalid token') ||

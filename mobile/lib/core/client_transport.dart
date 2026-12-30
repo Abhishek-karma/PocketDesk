@@ -21,6 +21,11 @@ extension DeskClientTransport on DeskClient {
       onAuthFailed('Device revoked or token expired');
       return;
     }
+    if (closeCode == 4407) {
+      _manualClose = true;
+      onFatal('Phone clock is out of sync with the PC.');
+      return;
+    }
     if (closeCode == 4402 || closeCode == 4403) {
       _manualClose = true;
       onFatal(

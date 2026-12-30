@@ -104,10 +104,10 @@ class WebSocketServerAuth(WebSocketServerProtocol):
             import time
 
             if abs(time.time() - float(hello.timestamp)) > 300:
-                await ws.send_str(
-                    encode_message(error("auth_failed", "timestamp skew"))
-                )
-                await self._close(ws, 4401)
+                # A clock error is not a revoked/unknown device. Use its own
+                # error and close code so the client keeps its credentials.
+                await ws.send_str(encode_message(error("clock_skew", "clock skew")))
+                await self._close(ws, 4407)
                 return None
 
         record = None

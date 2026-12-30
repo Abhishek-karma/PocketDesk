@@ -444,3 +444,59 @@ async def test_rejected_message_does_not_reset_idle(
             assert message.data == 4000
     finally:
         await server.stop()
+
+
+async def test_clock_skew_keeps_credentials_and_nonce_replay_protection(
+    client: ClientSession, server: PocketDeskServer
+) -> None:
+    store = server.tokens.devices
+    private_key = Ed25519PrivateKey.generate()
+    public_b64 = base64.b64encode(private_key.public_key().public_bytes_raw()).decode()
+    store.issue_token("SkewPhone", public_key=public_b64)
+    record = next(iter(store._devices.values()))
+
+    def payload(nonce: str, timestamp: int) -> dict[str, object]:
+        data = (
+            f"{record.device_id}:{nonce}:{server.server_identity.fingerprint}".encode()
+        )
+        return {
+            "t": "hello_v2",
+            "v": 2,
+            "device_id": record.device_id,
+            "nonce": nonce,
+            "signature": base64.b64encode(private_key.sign(data)).decode(),
+            "timestamp": timestamp,
+        }
+
+    skew_ws = await client.ws_connect(url(server, "/ws"), ssl=False)
+    challenge = await skew_ws.receive_json()
+    await skew_ws.send_str(
+        json.dumps(payload(challenge["nonce"], int(time.time()) - 1000))
+    )
+    reply = await skew_ws.receive_json()
+    assert reply["t"] == "error"
+    assert reply["code"] == "clock_skew"
+    close = await asyncio.wait_for(skew_ws.receive(), timeout=5.0)
+    assert close.type is WSMsgType.CLOSE
+    assert close.data == 4407
+    # The device record is untouched; a corrected clock connects with a new nonce.
+    assert store.get(record.device_id) is not None
+
+    good_ws = await client.ws_connect(url(server, "/ws"), ssl=False)
+    good_challenge = await good_ws.receive_json()
+    await good_ws.send_str(
+        json.dumps(payload(good_challenge["nonce"], int(time.time())))
+    )
+    hello = await good_ws.receive_json()
+    assert hello["t"] == "hello_ok"
+    await good_ws.close()
+
+    # Replaying the successful nonce still fails.
+    replay_ws = await client.ws_connect(url(server, "/ws"), ssl=False)
+    await replay_ws.receive_json()
+    await replay_ws.send_str(
+        json.dumps(payload(good_challenge["nonce"], int(time.time())))
+    )
+    replay = await replay_ws.receive_json()
+    assert replay["code"] == "auth_failed"
+    await replay_ws.close()
