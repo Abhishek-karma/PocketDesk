@@ -118,23 +118,33 @@ class SettingsScreen extends ConsumerWidget {
           ),
           const Divider(height: 32),
           Text('Screen view', style: Theme.of(context).textTheme.titleMedium),
-          ListTile(
-            title: const Text('Quality preset'),
-            subtitle: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: SegmentedButton<String>(
-                showSelectedIcon: false,
-                segments: const [
-                  ButtonSegment(value: 'smooth', label: Text('Smooth')),
-                  ButtonSegment(value: 'balanced', label: Text('Balanced')),
-                  ButtonSegment(value: 'sharp', label: Text('Sharp')),
-                  ButtonSegment(value: 'custom', label: Text('Custom')),
-                ],
-                selected: {settings.screenPreset},
-                onSelectionChanged: (selection) {
-                  controller.replace(settings.applyPreset(selection.first));
-                },
-              ),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: PocketDeskSpacing.s8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Quality preset'),
+                const SizedBox(height: PocketDeskSpacing.s8),
+                Wrap(
+                  spacing: PocketDeskSpacing.s8,
+                  runSpacing: PocketDeskSpacing.s8,
+                  children: [
+                    for (final (value, label) in const [
+                      ('smooth', 'Smooth'),
+                      ('balanced', 'Balanced'),
+                      ('sharp', 'Sharp'),
+                      ('custom', 'Custom'),
+                    ])
+                      ChoiceChip(
+                        label: Text(label),
+                        selected: settings.screenPreset == value,
+                        onSelected: (_) => controller.replace(
+                          settings.applyPreset(value),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
             ),
           ),
           ListTile(
@@ -205,33 +215,32 @@ class SettingsScreen extends ConsumerWidget {
           ),
           const Divider(height: 32),
           Text('Appearance', style: Theme.of(context).textTheme.titleMedium),
-          ListTile(
-            title: const Text('Theme'),
-            subtitle: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: SegmentedButton<AppThemeMode>(
-                showSelectedIcon: false,
-                segments: const [
-                  ButtonSegment(
-                    value: AppThemeMode.system,
-                    label: Text('System'),
-                  ),
-                  ButtonSegment(
-                    value: AppThemeMode.light,
-                    label: Text('Light'),
-                  ),
-                  ButtonSegment(
-                    value: AppThemeMode.dark,
-                    label: Text('Dark'),
-                  ),
-                ],
-                selected: {settings.theme},
-                onSelectionChanged: (selection) {
-                  controller.replace(
-                    settings.copyWith(theme: selection.first),
-                  );
-                },
-              ),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: PocketDeskSpacing.s8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Theme'),
+                const SizedBox(height: PocketDeskSpacing.s8),
+                Wrap(
+                  spacing: PocketDeskSpacing.s8,
+                  runSpacing: PocketDeskSpacing.s8,
+                  children: [
+                    for (final (value, label) in const [
+                      (AppThemeMode.system, 'System'),
+                      (AppThemeMode.light, 'Light'),
+                      (AppThemeMode.dark, 'Dark'),
+                    ])
+                      ChoiceChip(
+                        label: Text(label),
+                        selected: settings.theme == value,
+                        onSelected: (_) => controller.replace(
+                          settings.copyWith(theme: value),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
             ),
           ),
           const Divider(height: 32),
