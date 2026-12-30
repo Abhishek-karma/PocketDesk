@@ -73,9 +73,9 @@ PocketDesk can type, click, and read the screen of a PC. Treat it as remote-acce
   |---|---|---|
   | Idle, no clients | grey | `PocketDesk running (no device)` |
   | Paired, no live client | green | `Waiting for device` |
-  | Client connected | orange | `Controlled by <most recently active device>` |
-  | Presenting | orange | `Presenting: <device>` |
-  | Screen streaming | blue | `Screen shared with <device>` |
+  | Client connected | orange | `Controlled by <most recently active device>` (` (+N)` if more connected) |
+  | Presenting | orange | `Presenting: <device>` (` (+N)` if more connected) |
+  | Screen streaming | blue | `Screen shared with <device>` (` (+N)` if more connected) |
   | Paused | grey | `PocketDesk paused` |
 - Revocation takes effect immediately: live sockets are closed and permission lookup fails closed (`frozenset()`) when the device record is absent.
 
@@ -86,7 +86,7 @@ PocketDesk can type, click, and read the screen of a PC. Treat it as remote-acce
   - Loopback `127.0.0.0/8` and `::1` are allowed for local tests.
 - Connections from any other source → refused before HTTP/WS handling and logged as `refused_foreign_ip` (IP only, no other payload).
 - Pairing is refused if no private interface is available. Never bind to a public IP.
-- No telemetry, STUN/TURN, auto-update phone-home, relay or other outbound calls. LAN/mDNS is the only path.
+- No telemetry, STUN/TURN, background auto-update phone-home, relay or other outbound calls. LAN/mDNS is the only runtime path. The only outbound HTTPS exception is an **explicit user-initiated** "Check for updates" request to GitHub Releases (`Abhishek-karma/PocketDesk`) with host allowlisting and mandatory `SHA256SUMS.txt` verification before launching any downloaded file.
 
 ## 7. Input safety
 - Key allowlist only (`PROTOCOL.md` §4.2); anything else → `bad_key`. `text` ≤ 256 characters; `hotkey` 2–4 keys.
@@ -129,7 +129,7 @@ PocketDesk can type, click, and read the screen of a PC. Treat it as remote-acce
 - Pin all dependency versions in `server/pyproject.toml` (upper and lower bounds where practical), commit the lockfile, and run `pip-audit` in CI. Never add a paid dependency without asking the human.
 
 ## 11. Telemetry
-- None. No analytics, crash phone-home, update checks, or DNS lookups beyond normal mDNS/SD. The only outbound traffic is LAN responses to paired clients.
+- None. No analytics, crash phone-home, or background update checks. The only outbound traffic during normal operation is LAN responses to paired clients (plus normal mDNS/SD). A user may explicitly click **Check for updates** in Settings to fetch release metadata (and, if confirmed on Windows, the installer + `SHA256SUMS.txt` over HTTPS with strict host allowlisting and SHA-256 verification) from `Abhishek-karma/PocketDesk` on GitHub.
 
 ## 11a. Release signing and dependency audit
 

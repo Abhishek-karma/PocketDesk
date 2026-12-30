@@ -64,10 +64,14 @@ powershell -ExecutionPolicy Bypass -File packaging\helper_remove.ps1
 
 ## Upgrade & uninstall
 
-- **Upgrade:** run the newer `PocketDesk-<version>-Setup.exe`. It preserves
-  `%APPDATA%\PocketDesk\` and `%USERPROFILE%\PocketDesk\Received\`. If you
-  installed `PocketDeskHelper` from source, stop/reinstall it with the matching
-  release version.
+- **Upgrade:** open **Settings → Updates → Check for updates** in the
+  PocketDesk window (or download the newer `PocketDesk-<version>-Setup.exe` from
+  GitHub Releases). The updater only checks when you click the button, verifies
+  the download against `SHA256SUMS.txt` over HTTPS, and launches the installer
+  interactively (Windows EXEs are not yet Authenticode-signed). Upgrading
+  preserves `%APPDATA%\PocketDesk\` and `%USERPROFILE%\PocketDesk\Received\`. If
+  you installed `PocketDeskHelper` from source, stop/reinstall it with the
+  matching release version.
 - **Uninstall:** remove PocketDesk from Windows Settings → Apps. The
   uninstaller removes program files, shortcuts, the firewall rule, and attempts
   to stop and delete `PocketDeskHelper` and `%ProgramData%\PocketDesk-Helper`.

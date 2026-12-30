@@ -251,9 +251,12 @@ drop or real Windows input stays a **manual** check in
   files and messages (`SECURITY.md` §7, §9); repeated abuse closes 4413.
 - **No secrets in logs:** tokens, pairing codes, private keys, clipboard
   contents and typed text are never logged.
-- **No outbound calls:** no telemetry, STUN/TURN, update check or relay.
+- **No background outbound calls:** no telemetry, STUN/TURN, relay or background
+  phone-home. The only outbound exception is an explicit user-initiated
+  "Check for updates" request to GitHub Releases with HTTPS host allowlisting
+  and SHA-256 verification.
 
-## Feature status matrix (verified against `main` at `499860c`)
+## Feature status matrix (verified against `main` at `a484c7d`)
 
 Every feature uses exactly one of the six status categories:
 `Implemented and merged`, `Implemented but unmerged`, `Partially implemented`,
@@ -261,7 +264,7 @@ Every feature uses exactly one of the six status categories:
 
 | Feature | Status | Evidence / Remaining gap |
 |---|---|---|
-| LAN TLS + cert/identity pinning + pairing (R1) | Implemented and merged | Automated tests green; physical phone/clean Windows checks still open. `hello_v2` nonce binding & v1 downgrade gaps tracked in ADR-0010. |
+| LAN TLS + cert/identity pinning + pairing (R1) | Implemented and merged | Automated tests green; physical phone/clean Windows checks still open. |
 | Touchpad, scroll rail, Scroll toggle, quick actions, 3-step guide (R2) | Implemented and merged | Automated Flutter tests green (`360 dp @ 200%` + landscape); physical latency/feel unverified. |
 | Keyboard Unicode, sticky modifiers, custom shortcuts (R2, R9) | Implemented and merged | `SendInput` cursor-visibility fix merged in `v0.1.2`; physical Unicode/IME test open. |
 | Screen view & control (R3) | Implemented and merged | JPEG streaming, loupe, presets, multi-monitor; physical 30-min soak & multi-monitor QA open. |
@@ -269,10 +272,11 @@ Every feature uses exactly one of the six status categories:
 | Phone → PC file upload + SHA-256 + quotas + Share target (R5, R7) | Implemented and merged | Picker reconnect fix in `v0.1.2`; 500 MB real transfer & async share copy open. |
 | Clipboard text (**Paste on PC**, **Copy from PC**, opt-in foreground auto-sync) (R8) | Implemented and merged | Atomic Windows sensitivity check & manual `clipboard_get` sensitivity gap fixed in audit remediation; real password-manager check open. |
 | PC desktop window (`pywebview`/WebView2) & tray control (R6) | Implemented and merged | Bundled & CI-built; real Windows 10/11 WebView2 & missing-runtime dialog unverified. |
+| User-triggered updater (GitHub Releases + SHA-256) | Partially implemented | Opt-in check/download/verify on Windows & check/link on Android; Windows EXEs are not yet Authenticode-signed. |
 | Secure-desktop helper (`PocketDeskHelper`, lock/UAC) (R3) | Partially implemented | Merged on `main` (`v0.1.2`) as dev-script opt-in; missing bundled signed EXE, pre-sign-in support, per-device `desktop.secure` file, and security hardening (ADR-0010). |
 | Pre-sign-in / reboot-before-logon & unattended access | Designed but not implemented | Requires low-privilege `PocketDeskNet` service + `%ProgramData%\PocketDesk\` migration. |
 | Internet connectivity, NAT traversal & encrypted relay | Designed but not implemented | Long-term product requirement; no relay/E2E transport exists on `main`. |
-| Windows Authenticode signing & auto-update | Blocked or deferred | Requires code-signing certificate and update-hosting decision. |
+| Windows Authenticode signing | Blocked or deferred | Requires code-signing certificate. |
 | PC-to-phone file transfer (`files.download`) | Designed but not implemented | Reserved permission name only; not implemented. |
 
 ## Out of scope (non-goals)
