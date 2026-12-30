@@ -92,6 +92,8 @@ class AppSettings {
     this.gestureGuideCompleted = false,
     this.clipboardAutoSync = false,
     this.notificationsEnabled = true,
+    this.pointerAcceleration = true,
+    this.scrollRailOnLeft = false,
   });
 
   final double sensitivity;
@@ -112,6 +114,8 @@ class AppSettings {
   final bool gestureGuideCompleted;
   final bool clipboardAutoSync;
   final bool notificationsEnabled;
+  final bool pointerAcceleration;
+  final bool scrollRailOnLeft;
 
   AppSettings copyWith({
     double? sensitivity,
@@ -132,6 +136,8 @@ class AppSettings {
     bool? gestureGuideCompleted,
     bool? clipboardAutoSync,
     bool? notificationsEnabled,
+    bool? pointerAcceleration,
+    bool? scrollRailOnLeft,
   }) => AppSettings(
     sensitivity: sensitivity ?? this.sensitivity,
     scrollSpeed: scrollSpeed ?? this.scrollSpeed,
@@ -151,6 +157,8 @@ class AppSettings {
     gestureGuideCompleted: gestureGuideCompleted ?? this.gestureGuideCompleted,
     clipboardAutoSync: clipboardAutoSync ?? this.clipboardAutoSync,
     notificationsEnabled: notificationsEnabled ?? this.notificationsEnabled,
+    pointerAcceleration: pointerAcceleration ?? this.pointerAcceleration,
+    scrollRailOnLeft: scrollRailOnLeft ?? this.scrollRailOnLeft,
   );
 
   AppSettings applyPreset(String preset) {
@@ -183,6 +191,8 @@ class AppSettings {
     'gestureGuideCompleted': gestureGuideCompleted,
     'clipboardAutoSync': clipboardAutoSync,
     'notificationsEnabled': notificationsEnabled,
+    'pointerAcceleration': pointerAcceleration,
+    'scrollRailOnLeft': scrollRailOnLeft,
   };
 
   static const _screenPresetNames = {'smooth', 'balanced', 'sharp', 'custom'};
@@ -245,6 +255,8 @@ class AppSettings {
         gestureGuideCompleted: map['gestureGuideCompleted'] as bool? ?? false,
         clipboardAutoSync: map['clipboardAutoSync'] as bool? ?? false,
         notificationsEnabled: map['notificationsEnabled'] as bool? ?? true,
+        pointerAcceleration: map['pointerAcceleration'] as bool? ?? true,
+        scrollRailOnLeft: map['scrollRailOnLeft'] as bool? ?? false,
       );
     } on FormatException {
       return const AppSettings();

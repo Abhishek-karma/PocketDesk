@@ -28,9 +28,17 @@ void main() {
     expect(clamped.scrollSpeed, 0.5);
     expect(clamped.theme, AppThemeMode.system);
     expect(clamped.notificationsEnabled, isTrue);
+    expect(clamped.pointerAcceleration, isTrue);
+    expect(clamped.scrollRailOnLeft, isFalse);
 
-    final disabled = AppSettings.fromJsonString('{"notificationsEnabled":false}');
+    final disabled = AppSettings.fromJsonString(
+      '{"notificationsEnabled":false,"pointerAcceleration":false,"scrollRailOnLeft":true}',
+    );
     expect(disabled.notificationsEnabled, isFalse);
     expect(disabled.toJson()['notificationsEnabled'], isFalse);
+    expect(disabled.pointerAcceleration, isFalse);
+    expect(disabled.scrollRailOnLeft, isTrue);
+    expect(disabled.toJson()['pointerAcceleration'], isFalse);
+    expect(disabled.toJson()['scrollRailOnLeft'], isTrue);
   });
 }

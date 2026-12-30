@@ -57,6 +57,14 @@ class SettingsScreen extends ConsumerWidget {
             trailing: Text('${settings.scrollSpeed.toStringAsFixed(1)}×'),
           ),
           SwitchListTile(
+            title: const Text('Pointer acceleration'),
+            subtitle: const Text('Slow moves stay precise; fast flicks cross wide screens'),
+            value: settings.pointerAcceleration,
+            onChanged: (value) => controller.replace(
+              settings.copyWith(pointerAcceleration: value),
+            ),
+          ),
+          SwitchListTile(
             title: const Text('Natural scrolling'),
             value: settings.naturalScrolling,
             onChanged: (value) => controller.replace(
@@ -98,6 +106,14 @@ class SettingsScreen extends ConsumerWidget {
             value: settings.scrollRailVisible,
             onChanged: (value) => controller.replace(
               settings.copyWith(scrollRailVisible: value),
+            ),
+          ),
+          SwitchListTile(
+            title: const Text('Scroll rail on left'),
+            subtitle: const Text('Move the vertical scroll bar to the left edge'),
+            value: settings.scrollRailOnLeft,
+            onChanged: (value) => controller.replace(
+              settings.copyWith(scrollRailOnLeft: value),
             ),
           ),
           const Divider(height: 32),
