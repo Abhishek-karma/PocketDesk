@@ -146,13 +146,15 @@ class DeviceCredentials {
   }
 
   DeviceCredentials copyWith({
+    String? host,
+    int? port,
     String? serverName,
     String? deviceId,
     String? serverIdentityFingerprint,
     String? trust,
   }) => DeviceCredentials(
-    host: host,
-    port: port,
+    host: host ?? this.host,
+    port: port ?? this.port,
     fingerprint: fingerprint,
     token: token,
     deviceName: deviceName,

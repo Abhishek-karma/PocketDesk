@@ -24,7 +24,9 @@ drop or real Windows input stays a **manual** check in
   reusable bearer token for new pairings.
 - After pairing, the app reconnects automatically without re-pairing:
   exponential backoff `1, 2, 4, 8, 10, 10 … s` (cap 10 s, ±20 % jitter). The
-  app must receive `hello_ok` again before input resumes.
+  app must receive `hello_ok` again before input resumes. If the PC IP changed,
+  the app rediscovers it over mDNS (`_pocketdesk._tcp`) and retries candidates
+  only if the pinned certificate and server identity fingerprints match.
 - Pairing is rate-limited: 5 wrong codes burn the code; 5 failures from one
   source within 5 minutes lock that source for 5 minutes; global limit 20
   pairing requests per minute per PC.

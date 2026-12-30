@@ -35,7 +35,8 @@ licence has been selected yet; the project owner must choose one.
 - Pairing by QR code or manual address/port/code/fingerprint, with a one-time
   6-digit code that expires after 120 seconds; new v2 pairings require
   Allow/Deny on the PC (timeout denies) and show a notification; reconnects
-  automatically without re-pairing.
+  automatically without re-pairing (mDNS rediscovers a changed PC IP while
+  keeping certificate and identity pinning).
 - Redesigned Android app with four tabs (**Control**, **Screen**, **Media**,
   **Files**), light and dark themes, flat high-contrast surfaces, large touch
   targets, and a **Connect** flow with **Scan QR code** as the primary action

@@ -16,8 +16,7 @@ class DiscoveredServer {
   final int port;
 }
 
-class MdnsDiscovery extends ChangeNotifier {
-  nsd.Discovery? _discovery;
+class MdnsDiscovery extends ChangeNotifier {  nsd.Discovery? _discovery;
   bool _running = false;
   bool _disposed = false;
   String? _error;
@@ -107,5 +106,50 @@ class MdnsDiscovery extends ChangeNotifier {
     _disposed = true;
     unawaited(stop());
     super.dispose();
+  }
+}
+
+typedef DiscoverySearch = Future<List<DiscoveredServer>> Function();
+
+/// One-shot mDNS browse used to find the PC again after a DHCP/IP change.
+///
+/// Discovery only supplies candidate host/port pairs; the caller still has to
+/// pass the pinned TLS certificate and server identity checks before trusting
+/// a candidate.
+Future<List<DiscoveredServer>> discoverPocketDeskServers({
+  Duration timeout = const Duration(seconds: 2),
+}) async {
+  final discovery = MdnsDiscovery();
+  try {
+    await discovery.start();
+    if (discovery.error != null) return const [];
+    if (discovery.servers.isEmpty) {
+      final found = Completer<void>();
+      void listener() {
+        if (discovery.servers.isNotEmpty && !found.isCompleted) {
+          found.complete();
+        }
+      }
+
+      discovery.addListener(listener);
+      try {
+        await found.future.timeout(timeout);
+      } on TimeoutException {
+        // No PocketDesk server advertised within the timeout.
+      } finally {
+        discovery.removeListener(listener);
+      }
+    }
+    if (discovery.servers.isNotEmpty) {
+      // Let other advertisements arrive briefly so a wrong-PC match can be
+      // skipped by the caller and the pinned server still be tried.
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+    return List<DiscoveredServer>.of(discovery.servers);
+  } catch (_) {
+    return const [];
+  } finally {
+    await discovery.stop();
+    discovery.dispose();
   }
 }

@@ -11,6 +11,7 @@ summarised in [`REQUIREMENTS.md`](REQUIREMENTS.md).
   then pairs in **< 3 s** via `POST /pair` + v2 `hello_v2` (or the v2
   `pair_request` manual flow).
 - Client remembers the device key / server identity pin and reconnects automatically after Wi-Fi drop with exponential backoff: **1, 2, 4, 8, 10, 10, … s** (cap 10 s, ±20% jitter). Parsing `hello_ok` again is required before input resumes.
+- If the PC address changes (DHCP/new Wi-Fi), reconnect browses `_pocketdesk._tcp` via mDNS and retries the discovered address while still enforcing the pinned TLS certificate and server identity fingerprints; the new address is saved after a verified handshake.
 - mDNS lists nearby servers via `_pocketdesk._tcp` (TXT: name, version `v=1`, port — no codes or tokens).
 - First connection from a newly paired device shows a non-blocking PC notification naming the device; Disconnect/Revoke are in the tray **Devices** menu.
 - **Accept:** pair, kill Wi-Fi 10 s, restore → reconnects without re-pairing; revoked device cannot reconnect.

@@ -162,16 +162,45 @@ class ConnectionController extends Notifier<ConnectionState> {
     if (_disposed) return;
 
     late final DeskClient client;
+    var current = credentials;
+    final searchDiscovery = ref.read(discoverySearchProvider);
     client = DeskClient(
       credentials: credentials,
       deviceKey: ref.read(deviceKeyProvider),
+      rediscover: (saved) async {
+        try {
+          final servers = await searchDiscovery();
+          return [
+            for (final server in servers)
+              if (server.port > 0 && server.port <= 65535)
+                ServerEndpoint(
+                  host: server.host,
+                  port: server.port,
+                  fingerprint: saved.fingerprint,
+                ),
+          ];
+        } catch (_) {
+          return const <ServerEndpoint>[];
+        }
+      },
+      onEndpointChanged: (endpoint) {
+        if (_disposed || !identical(_client, client)) return;
+        final updated = current.copyWith(
+          host: endpoint.host,
+          port: endpoint.port,
+        );
+        current = updated;
+        state = state.copyWith(credentials: updated);
+        unawaited(ref.read(secureStoreProvider).saveCredentials(updated));
+      },
       onStatus: (status) {
         if (_disposed || !identical(_client, client)) return;
         state = state.copyWith(status: status);
       },
       onHello: (server, caps) {
         if (_disposed || !identical(_client, client)) return;
-        final updated = credentials.copyWith(serverName: server);
+        final updated = current.copyWith(serverName: server);
+        current = updated;
         state = state.copyWith(
           status: LinkStatus.connected,
           caps: caps,

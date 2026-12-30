@@ -13,6 +13,8 @@ import 'protocol.dart';
 
 part 'client_transport.dart';
 
+enum _TryConnectResult { connected, failed, pinFailed, aborted }
+
 class DeskClient {
   DeskClient({
     required this.credentials,
@@ -25,9 +27,13 @@ class DeskClient {
     required this.onAuthFailed,
     required this.onFatal,
     this.onPermissions,
+    this.rediscover,
+    this.onEndpointChanged,
     this.pingInterval = const Duration(seconds: 5),
     this.pongTimeout = const Duration(seconds: 15),
-  });
+  }) {
+    _activeEndpoint = credentials.endpoint;
+  }
 
   final DeviceCredentials credentials;
   final DeviceKeyService? deviceKey;
@@ -39,8 +45,12 @@ class DeskClient {
   final void Function(String message) onAuthFailed;
   final void Function(String message) onFatal;
   final void Function(List<String> permissions)? onPermissions;
+  final Future<List<ServerEndpoint>> Function(DeviceCredentials credentials)?
+  rediscover;
+  final void Function(ServerEndpoint endpoint)? onEndpointChanged;
   final Duration pingInterval;
   final Duration pongTimeout;
+  late ServerEndpoint _activeEndpoint;
 
   final StreamController<ScreenInfo> _screenInfos =
       StreamController<ScreenInfo>.broadcast();
@@ -111,34 +121,105 @@ class DeskClient {
     await _closeTransport();
     _ready = false;
     onStatus(_attempt == 0 ? LinkStatus.connecting : LinkStatus.reconnecting);
+    final candidates = <ServerEndpoint>[_activeEndpoint];
+    var rediscovered = false;
+    var pinFailure = false;
+    try {
+      while (candidates.isNotEmpty) {
+        if (_disposed || _manualClose) return;
+        final endpoint = candidates.removeAt(0);
+        final result = await _tryConnect(endpoint);
+        if (result == _TryConnectResult.aborted) return;
+        if (result == _TryConnectResult.connected) {
+          if (endpoint.host != _activeEndpoint.host ||
+              endpoint.port != _activeEndpoint.port) {
+            _activeEndpoint = endpoint;
+            onEndpointChanged?.call(endpoint);
+          }
+          return;
+        }
+        if (endpoint.host == _activeEndpoint.host &&
+            endpoint.port == _activeEndpoint.port &&
+            result == _TryConnectResult.pinFailed) {
+          pinFailure = true;
+        }
+        if (!rediscovered) {
+          rediscovered = true;
+          final found = await _rediscoverCandidates();
+          if (_disposed || _manualClose) return;
+          for (final candidate in found) {
+            if (candidate.host == _activeEndpoint.host &&
+                candidate.port == _activeEndpoint.port) {
+              continue;
+            }
+            if (!candidates.any(
+              (item) =>
+                  item.host == candidate.host && item.port == candidate.port,
+            )) {
+              candidates.add(candidate);
+            }
+          }
+        }
+      }
+      if (pinFailure) {
+        _failPin();
+      } else {
+        _scheduleReconnect();
+      }
+    } finally {
+      _opening = false;
+    }
+  }
+
+  Future<List<ServerEndpoint>> _rediscoverCandidates() async {
+    final callback = rediscover;
+    if (callback == null) return const [];
+    try {
+      final endpoints = await callback(credentials);
+      return endpoints
+          .where(
+            (endpoint) =>
+                endpoint.host.isNotEmpty &&
+                endpoint.port > 0 &&
+                endpoint.port <= 65535,
+          )
+          .toList(growable: false);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<_TryConnectResult> _tryConnect(ServerEndpoint endpoint) async {
     final baseUri = Uri(
       scheme: 'https',
-      host: credentials.endpoint.host,
-      port: credentials.endpoint.port,
+      host: endpoint.host,
+      port: endpoint.port,
     );
     final wsUri = Uri(
       scheme: 'wss',
-      host: credentials.endpoint.host,
-      port: credentials.endpoint.port,
+      host: endpoint.host,
+      port: endpoint.port,
       path: '/ws',
     );
-    _http = pinnedHttpClient(credentials.fingerprint);
+    final http = pinnedHttpClient(credentials.fingerprint);
     try {
       // Force the TLS handshake before the WebSocket upgrade so a changed
       // certificate is a hard identity failure, not a reconnect loop.
       await (() async {
-        final probe = await _http!.getUrl(baseUri);
+        final probe = await http.getUrl(baseUri);
         final probeResponse = await probe.close();
         await probeResponse.drain<void>();
       })().timeout(const Duration(seconds: 5));
       final socket = await WebSocket.connect(
         wsUri.toString(),
-        customClient: _http,
+        customClient: http,
       ).timeout(const Duration(seconds: 10));
       if (_disposed || _manualClose) {
         await socket.close();
-        return;
+        http.close(force: true);
+        return _TryConnectResult.aborted;
       }
+      _http = http;
       _socket = socket;
       _channel = IOWebSocketChannel(socket);
       _subscription = _channel!.stream.listen(
@@ -163,22 +244,28 @@ class DeskClient {
       _handshakeTimer = Timer(const Duration(seconds: 8), () {
         if (!_ready) _socket?.close();
       });
+      return _TryConnectResult.connected;
     } on TlsException {
-      _failPin();
+      http.close(force: true);
+      return _TryConnectResult.pinFailed;
     } on WebSocketException catch (error) {
+      http.close(force: true);
       if (error.message.contains('CERTIFICATE')) {
-        _failPin();
-      } else {
-        _scheduleReconnect();
+        return _TryConnectResult.pinFailed;
       }
+      return _TryConnectResult.failed;
     } on HttpException {
-      _scheduleReconnect();
+      http.close(force: true);
+      return _TryConnectResult.failed;
     } on SocketException {
-      _scheduleReconnect();
+      http.close(force: true);
+      return _TryConnectResult.failed;
     } on TimeoutException {
-      _scheduleReconnect();
-    } finally {
-      _opening = false;
+      http.close(force: true);
+      return _TryConnectResult.failed;
+    } catch (_) {
+      http.close(force: true);
+      return _TryConnectResult.failed;
     }
   }
 
