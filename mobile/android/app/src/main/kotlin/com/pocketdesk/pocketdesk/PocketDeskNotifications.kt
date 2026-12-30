@@ -21,6 +21,7 @@ class PocketDeskNotifications(private val activity: Activity) {
         const val REQUEST_CODE_NOTIFICATIONS = 4201
         private const val ALLOWED_RELEASE_PREFIX =
             "https://github.com/Abhishek-karma/PocketDesk/releases"
+        private const val NOTIFICATION_ACCENT_COLOR = 0xFF2563EB.toInt()
     }
 
     private val manager: NotificationManager?
@@ -74,7 +75,8 @@ class PocketDeskNotifications(private val activity: Activity) {
             android.app.Notification.Builder(activity)
         }
         val notification = builder
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_pocketdesk)
+            .setColor(NOTIFICATION_ACCENT_COLOR)
             .setContentTitle(safeTitle)
             .setContentText(safeBody)
             .setContentIntent(pending)
@@ -123,7 +125,8 @@ class PocketDeskNotifications(private val activity: Activity) {
             android.app.Notification.Builder(activity)
         }
         val notification = builder
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_pocketdesk)
+            .setColor(NOTIFICATION_ACCENT_COLOR)
             .setContentTitle(safeTitle)
             .setContentText(safeBody)
             .setContentIntent(pending)

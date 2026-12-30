@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Monitor bezel notched behind phone -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M4,4H17C18.1,4 19,4.9 19,6V8.8H17.2V6.3C17.2,6.02 16.98,5.8 16.7,5.8H4.3C4.02,5.8 3.8,6.02 3.8,6.3V13.2C3.8,13.48 4.02,13.7 4.3,13.7H12.8V15.5H4C2.9,15.5 2,14.6 2,13.5V6C2,4.9 2.9,4 4,4Z" />
+    <!-- Monitor stand neck -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M9.2,15.5H11.4V17.6H9.2Z" />
+    <!-- Monitor stand base -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M7.1,17.5H11.7A0.9,0.9 0 0,1 12.6,18.4A0.9,0.9 0 0,1 11.7,19.3H7.1A0.9,0.9 0 0,1 6.2,18.4A0.9,0.9 0 0,1 7.1,17.5Z" />
+    <!-- Pointer arrow inside monitor -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M6.8,7.6L10.8,10.7L9.1,11.0L10.0,12.7L8.9,13.2L8.0,11.4L6.8,12.4Z" />
+    <!-- Phone silhouette with hollow screen and home dot -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M15.8,10.0H20.0A1.8,1.8 0 0,1 21.8,11.8V19.2A1.8,1.8 0 0,1 20.0,21.0H15.8A1.8,1.8 0 0,1 14.0,19.2V11.8A1.8,1.8 0 0,1 15.8,10.0ZM15.9,11.7H19.9A0.5,0.5 0 0,1 20.4,12.2V17.5A0.5,0.5 0 0,1 19.9,18.0H15.9A0.5,0.5 0 0,1 15.4,17.5V12.2A0.5,0.5 0 0,1 15.9,11.7ZM17.2,19.6A0.7,0.7 0 1,0 18.6,19.6A0.7,0.7 0 1,0 17.2,19.6Z" />
+</vector>
