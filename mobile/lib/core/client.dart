@@ -25,6 +25,8 @@ class DeskClient {
     required this.onAuthFailed,
     required this.onFatal,
     this.onPermissions,
+    this.pingInterval = const Duration(seconds: 5),
+    this.pongTimeout = const Duration(seconds: 15),
   });
 
   final DeviceCredentials credentials;
@@ -37,6 +39,8 @@ class DeskClient {
   final void Function(String message) onAuthFailed;
   final void Function(String message) onFatal;
   final void Function(List<String> permissions)? onPermissions;
+  final Duration pingInterval;
+  final Duration pongTimeout;
 
   final StreamController<ScreenInfo> _screenInfos =
       StreamController<ScreenInfo>.broadcast();
@@ -85,9 +89,8 @@ class DeskClient {
     if (_disposed || _manualClose) return;
     if (_ready && _socket != null) {
       final lastPong = _lastPongAt;
-      if (lastPong != null &&
-          DateTime.now().difference(lastPong) > const Duration(seconds: 15)) {
-        _socket?.close();
+      if (lastPong != null && DateTime.now().difference(lastPong) > pongTimeout) {
+        _handlePongTimeout();
         return;
       }
       _sendPing();

@@ -28,7 +28,8 @@ addresses only (`SECURITY.md` §6). No relay, no internet profile.
   Credit-mode clients may use chunks up to 256 KiB and wait for `file_credit`
   before each send; legacy clients keep the 65,536 B chunk behaviour.
 - Keepalive: `ping`/`pong` every 5 s; `n` is the client epoch-millisecond
-  timestamp; 15 s of no traffic → close **4000**.
+  timestamp; 15 s of no traffic → close **4000**. The client also treats 15 s
+  without a pong as a dead link and reconnects.
 - Unknown text `t` → `error: unknown_type`, keep the socket open.
 - Unknown binary type → `error: bad_message`, keep the socket open.
 

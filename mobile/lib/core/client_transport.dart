@@ -61,11 +61,32 @@ extension DeskClientTransport on DeskClient {
   void _startPing() {
     _stopPing();
     _sendPing();
-    _pingTimer = Timer.periodic(const Duration(seconds: 5), (_) => _sendPing());
+    _pingTimer = Timer.periodic(pingInterval, (_) => _sendPing());
   }
 
   void _sendPing() {
+    if (!_ready) return;
+    final lastPong = _lastPongAt;
+    if (lastPong != null && DateTime.now().difference(lastPong) > pongTimeout) {
+      _handlePongTimeout();
+      return;
+    }
     send({'t': 'ping', 'n': DateTime.now().millisecondsSinceEpoch});
+  }
+
+  void _handlePongTimeout() {
+    if (_disposed || _manualClose) return;
+    _ready = false;
+    _stopPing();
+    _handshakeTimer?.cancel();
+    unawaited(_dropDeadConnection());
+  }
+
+  Future<void> _dropDeadConnection() async {
+    await _closeTransport();
+    if (_disposed || _manualClose) return;
+    onStatus(LinkStatus.reconnecting);
+    _scheduleReconnect();
   }
 
   void _stopPing() {
