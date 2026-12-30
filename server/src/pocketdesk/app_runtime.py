@@ -24,7 +24,7 @@ from pocketdesk.transport.ws_server import ClientInfo
 LOGGER = logging.getLogger("pocketdesk.app")
 # Only advertise features the current build can route. Files arrive
 # in M5; system is conditional on the PC setting.
-BASE_CAPS: tuple[str, ...] = ("mouse", "keyboard", "media", "files")
+BASE_CAPS: tuple[str, ...] = ("mouse", "keyboard", "key_batch", "media", "files")
 _UNSET: Final = object()
 
 

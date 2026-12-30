@@ -170,6 +170,13 @@ class Key(_Model):
     a: Literal["press", "down", "up"]
 
 
+class KeyBatch(_Model):
+    """Ordered batch of key-press actions in one text message (additive)."""
+
+    t: Literal["key_batch"]
+    keys: list[str] = Field(min_length=1, max_length=64)
+
+
 class Hotkey(_Model):
     t: Literal["hotkey"]
     keys: list[str] = Field(min_length=2, max_length=4)
@@ -274,6 +281,7 @@ CLIENT_MODELS = (
     PointerAbs,
     Text,
     Key,
+    KeyBatch,
     Hotkey,
     Media,
     Present,
@@ -307,6 +315,7 @@ MESSAGE_TYPES: frozenset[str] = frozenset(
         "pointer_abs",
         "text",
         "key",
+        "key_batch",
         "hotkey",
         "media",
         "present",
@@ -341,6 +350,7 @@ ClientMessage = Annotated[
     | PointerAbs
     | Text
     | Key
+    | KeyBatch
     | Hotkey
     | Media
     | Present
@@ -383,6 +393,10 @@ def parse_client_message(raw: str | bytes) -> BaseModel:
 
     if msg_type == "key" and payload.get("k") not in ALLOWED_KEYS:
         raise ProtocolError("bad_key", "key is not on the allowlist")
+    if msg_type == "key_batch":
+        keys = payload.get("keys")
+        if isinstance(keys, list) and any(key not in ALLOWED_KEYS for key in keys):
+            raise ProtocolError("bad_key", "key is not on the allowlist")
     if msg_type == "hotkey":
         keys = payload.get("keys")
         if not isinstance(keys, list) or any(key not in ALLOWED_KEYS for key in keys):

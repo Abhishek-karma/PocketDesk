@@ -101,7 +101,7 @@ Server → client:
 {"t": "hello_ok", "v": 1, "server": "MY-PC", "os": "windows", "caps": ["mouse", "keyboard", "screen", "media", "files", "system"]}
 ```
 - `os` ∈ `windows | macos | linux`.
-- `caps` reflects **what is actually usable right now**: omit `screen` when capture is unavailable, `clipboard` when no clipboard backend is available, and `system` unless `allow_system_actions` is enabled on the PC. `mouse`, `keyboard`, `media`, `files` are always present when the server is healthy.
+- `caps` reflects **what is actually usable right now**: omit `screen` when capture is unavailable, `clipboard` when no clipboard backend is available, and `system` unless `allow_system_actions` is enabled on the PC. `mouse`, `keyboard`, `key_batch`, `media`, `files` are always present when the server is healthy.
 - The server may push `{"t":"caps","caps":[...]}` when the usable feature set changes while connected (for example after enabling system actions in the tray). Clients must update their UI from it. This message is additive to v1.
 - `device`: 1–64 characters after trimming. It is used for display and logging; the authoritative stored name is the one from `/pair`. A mismatch is not an auth failure.
 - Before a valid `hello`, the server sends **nothing** to the socket and processes no other message.
@@ -145,6 +145,7 @@ All fields are required unless marked *optional*. Numbers are integers unless st
 |---|---|---|
 | `text` | `s` (string, 1–256 **characters**, Unicode) | Types literal text. `\n` → Enter, `\t` → Tab; other control characters → `bad_message`. Injection uses a platform Unicode mechanism (§7), never key-name translation. |
 | `key` | `k` (allowlist, lowercase exact), `a` ∈ `press|down|up` | Single key action. |
+| `key_batch` | `keys` (array of 1–64 allowlisted names) | Additive; advertised by the `key_batch` cap. Types each key as a press in array order (a batch carries presses only; held keys use `key` down/up). |
 | `hotkey` | `keys` (array of 2–4 allowlisted names) | Press in array order, release in reverse. Must include ≥ 1 modifier and ≤ 1 non-modifier. |
 
 **Allowed key names** (exact, lowercase): `a`–`z`, `0`–`9`, `f1`–`f24`, `enter`, `esc`, `tab`, `space`, `backspace`, `delete`, `home`, `end`, `pageup`, `pagedown`, `up`, `down`, `left`, `right`, `shift`, `ctrl`, `alt`, `win`, `cmd`, `capslock`, `insert`, `printscreen`.
@@ -270,7 +271,7 @@ v1 ships **Windows only**. The macOS/Linux behaviours below are specified now fo
 | Bucket | Message types | Limit |
 |---|---|---|
 | pointer | `move`, `click`, `down`, `up`, `scroll`, `zoom`, `tap_abs`, `pointer_abs` | 200 msg/s |
-| text | `text`, `key` | 20 msg/s |
+| text | `text`, `key`, `key_batch` | 20 msg/s |
 | hotkey | `hotkey` | 10 msg/s |
 | clipboard | `clipboard_set`, `clipboard_get`, `clipboard_watch` | 10 msg/s |
 | screen | `screen_start`, `screen_update`, `screen_stop`, `screen_ack` | 60 msg/s |

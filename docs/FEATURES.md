@@ -24,7 +24,7 @@ summarised in [`REQUIREMENTS.md`](REQUIREMENTS.md).
 - **Accept:** pointer follows finger smoothly; input-to-cursor < 50 ms on LAN; scroll works in a browser and a PDF reader; rate limiter never trips during normal use.
 
 ## F3. Keyboard
-- Text field uses the phone's native keyboard. The client sends only the newly committed suffix as `text` (≤ 256 chars per message), and sends `key` with `backspace` for deletions and `enter` for Return. If the field is cleared, send one `backspace` per removed character.
+- Text field uses the phone's native keyboard. The client sends only the newly committed suffix as `text` (≤ 256 chars per message), and sends `key` with `backspace` for deletions and `enter` for Return. If the field is cleared, send one `backspace` per removed character. Queued text chunks merge up to 256 chars and consecutive key presses use `key_batch` (≤ 64, capability-gated) in order, with client-side token buckets staying below the server `text`/`hotkey` rate limits so fast typing/deleting is not dropped and input is never reordered.
 - Special-key bar: Esc, Tab, Ctrl, Alt, Shift, Win, arrows, F1–F12, Del, Home, End, PgUp/PgDn.
 - Sticky modifiers: tap Ctrl then C → `hotkey: ["ctrl","c"]`; modifier stays lit until used or tapped again.
 - Shortcut presets: Copy, Paste, Undo, Alt+Tab, Win+D. Ctrl+Alt+Del is **not** supported (OS-restricted).

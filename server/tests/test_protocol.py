@@ -20,6 +20,7 @@ from pocketdesk.protocol.codec import (
 from pocketdesk.protocol.messages import (
     ALLOWED_KEYS,
     Hello,
+    KeyBatch,
     Ping,
     PointerAbs,
     Pong,
@@ -49,6 +50,12 @@ def test_parse_ping() -> None:
     [
         ('{"t": "nope"}', "unknown_type"),
         ('{"t": "key", "k": "powershell", "a": "press"}', "bad_key"),
+        ('{"t": "key_batch", "keys": ["backspace", "powershell"]}', "bad_key"),
+        ('{"t": "key_batch", "keys": []}', "bad_message"),
+        (
+            '{"t": "key_batch", "keys": ' + json.dumps(["a"] * 65) + "}",
+            "bad_message",
+        ),
         ('{"t": "hotkey", "keys": ["ctrl", "powershell"]}', "bad_key"),
         ('{"t": "hotkey", "keys": ["a", "b"]}', "bad_message"),
         ('{"t": "hotkey", "keys": ["a", "b", "c"]}', "bad_message"),
@@ -95,6 +102,14 @@ def test_tap_abs_and_pointer_abs_parse() -> None:
     move = parse_client_message('{"t": "pointer_abs", "a": "move", "x": 0.5, "y": 0.5}')
     assert isinstance(move, PointerAbs)
     assert move.b is None
+
+
+def test_key_batch_parses_in_order() -> None:
+    message = parse_client_message(
+        '{"t": "key_batch", "keys": ["backspace", "left", "a"]}'
+    )
+    assert isinstance(message, KeyBatch)
+    assert message.keys == ["backspace", "left", "a"]
 
 
 def test_hotkey_and_multiline_text_are_valid() -> None:

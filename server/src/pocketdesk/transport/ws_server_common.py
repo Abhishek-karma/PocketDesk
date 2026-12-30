@@ -99,6 +99,7 @@ _IDLE_ACTIVITY = frozenset(
         "pointer_abs",
         "text",
         "key",
+        "key_batch",
         "hotkey",
         "media",
         "present",

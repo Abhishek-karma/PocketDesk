@@ -471,6 +471,25 @@ async def test_release_messages_bypass_rate_limits(
         await instance.stop()
 
 
+async def test_key_batch_presses_in_order(
+    client: ClientSession, server: PocketDeskServer
+) -> None:
+    token = await pair_token(client, server)
+    ws, reply = await auth_ws(client, server, token)
+    assert "key_batch" in reply["caps"]
+    await ws.send_str(
+        json.dumps({"t": "key_batch", "keys": ["backspace", "backspace", "left"]})
+    )
+    await ws.send_str(json.dumps({"t": "ping", "n": 31}))
+    assert await ws.receive_json() == {"t": "pong", "n": 31}
+    assert server.injectors.keyboard.calls == [  # type: ignore[attr-defined]
+        ("key", "backspace", "press"),
+        ("key", "backspace", "press"),
+        ("key", "left", "press"),
+    ]
+    await ws.close()
+
+
 async def test_pointer_rate_limit_closes_after_abuse(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, client: ClientSession
 ) -> None:

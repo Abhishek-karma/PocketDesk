@@ -18,6 +18,7 @@ from pocketdesk.protocol.messages import (
     Down,
     Hotkey,
     Key,
+    KeyBatch,
     Media,
     Move,
     Ping,
@@ -102,6 +103,9 @@ class InputHandler:
                 session.held_keys.add(message.k)
             elif message.a == "up":
                 session.held_keys.discard(message.k)
+        elif isinstance(message, KeyBatch):
+            for key in message.keys:
+                keyboard.key(key, "press")
         elif isinstance(message, Hotkey):
             keyboard.hotkey(message.keys)
         elif isinstance(message, Media):

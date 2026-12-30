@@ -37,6 +37,7 @@ BUCKET_BY_TYPE: dict[str, str] = {
     "pointer_abs": POINTER,
     "text": TEXT,
     "key": TEXT,
+    "key_batch": TEXT,
     "hotkey": HOTKEY,
     "clipboard_set": CLIPBOARD,
     "clipboard_get": CLIPBOARD,

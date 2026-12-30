@@ -99,6 +99,7 @@ class WebSocketServerDispatch(WebSocketServerProtocol):
             Down,
             Hotkey,
             Key,
+            KeyBatch,
             Media,
             Move,
             PointerAbs,
@@ -124,6 +125,7 @@ class WebSocketServerDispatch(WebSocketServerProtocol):
                 PointerAbs,
                 Text,
                 Key,
+                KeyBatch,
                 Hotkey,
                 Media,
                 Present,
@@ -145,6 +147,7 @@ class WebSocketServerDispatch(WebSocketServerProtocol):
             FileEnd,
             Hotkey,
             Key,
+            KeyBatch,
             Media,
             Move,
             PointerAbs,
@@ -165,7 +168,7 @@ class WebSocketServerDispatch(WebSocketServerProtocol):
             message, (Move, Click, Down, Up, Scroll, Zoom, TapAbs, PointerAbs)
         ):
             return "input.pointer"
-        if isinstance(message, (Text, Key, Hotkey)):
+        if isinstance(message, (Text, Key, KeyBatch, Hotkey)):
             return "input.keyboard"
         if isinstance(message, (Media, Present)):
             return "input.media"

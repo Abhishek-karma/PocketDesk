@@ -139,7 +139,7 @@ authentication, permission and controller checks).
 | Resets idle timer | Does not reset idle timer |
 |---|---|
 | `move`, `click`, `down`, `up`, `scroll`, `zoom`, `tap_abs`, `pointer_abs` | `ping`, `pong` |
-| `text`, `key`, `hotkey` | `screen_ack` (automatic flow control) |
+| `text`, `key`, `key_batch`, `hotkey` | `screen_ack` (automatic flow control) |
 | `media`, `present`, `system` | `file_progress`, `file_credit`, `file_ok` (server replies) |
 | `clipboard_set`, `clipboard_get` | `clipboard_ok`, `clipboard_data`, `clipboard_changed` (server replies/pushes), `clipboard_watch` (foreground lifecycle) |
 | `screen_start`, `screen_update`, `screen_stop` | `hello_ok`, `caps`, `permissions`, `screen_info` and screen frames (server pushes) |
@@ -151,7 +151,7 @@ authentication, permission and controller checks).
 | Permission | Feature |
 |---|---|
 | `input.pointer` | `move`, `click`, `down`, `up`, `scroll`, `zoom`, `tap_abs`, `pointer_abs` |
-| `input.keyboard` | `text`, `key`, `hotkey` |
+| `input.keyboard` | `text`, `key`, `key_batch`, `hotkey` |
 | `input.media` | `media`, `present` |
 | `input.system` | `system` (and only when the server `system` cap is present) |
 | `clipboard.text` | `clipboard_set`, `clipboard_get`, `clipboard_watch`, `clipboard_changed` (and only when the server `clipboard` cap is present; not auto-granted to pre-v1.1 records) |
@@ -318,6 +318,9 @@ All v1 feature messages keep their v1 shape and rules unless listed here.
 ### 6.3 Input and system
 
 - Unchanged message shapes and validation.
+- Additive `key_batch` (advertised by the `key_batch` cap) types 1–64
+  allowlisted key presses in order as one `text`-bucket message; clients use
+  it only when the cap is present and keep their own pacing under the limits.
 - For v2 sessions the server checks the session permission and controller role
   before dispatch (§4).
 - `system` still requires both the `input.system` permission and the server

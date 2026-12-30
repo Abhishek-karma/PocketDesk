@@ -71,6 +71,7 @@ def test_bucket_mapping() -> None:
     assert limiter.bucket_for("tap_abs") == POINTER
     assert limiter.bucket_for("pointer_abs") == POINTER
     assert limiter.bucket_for("key") == TEXT
+    assert limiter.bucket_for("key_batch") == TEXT
     assert limiter.bucket_for("clipboard_set") == CLIPBOARD
     assert limiter.bucket_for("clipboard_get") == CLIPBOARD
     assert limiter.bucket_for("ping") == OTHER
