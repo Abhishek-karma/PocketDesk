@@ -78,6 +78,40 @@ def test_keyboard_text_uses_unicode_units() -> None:
     assert controller.calls == []
 
 
+def test_keyboard_text_normalizes_crlf_and_skips_cr() -> None:
+    controller = FakeKeyboardController()
+    sent: list[list[int]] = []
+    keyboard = SendInputKeyboard(
+        controller=controller, send_units=lambda units: sent.append(units)
+    )
+    keyboard.type_text("a\r\nb\rc\td")
+    assert sent == [[ord("a")], [ord("b"), ord("c")], [ord("d")]]
+    presses = [action for action, _ in controller.calls]
+    assert presses == ["press", "release", "press", "release"]
+
+
+def test_keyboard_resolve_uses_vk_on_windows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sys
+
+    from pynput import keyboard as pynput_kb
+
+    seen_vks: list[int] = []
+    fake_keycode = SimpleNamespace(
+        from_vk=lambda vk: seen_vks.append(vk) or f"vk:{vk}",
+        from_char=lambda ch: f"char:{ch}",
+    )
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(pynput_kb, "KeyCode", fake_keycode)
+    kb = SendInputKeyboard(
+        controller=FakeKeyboardController(), send_units=lambda _u: None
+    )
+    assert kb._resolve("c") == f"vk:{ord('C')}"
+    assert kb._resolve("5") == f"vk:{ord('5')}"
+    assert seen_vks == [ord("C"), ord("5")]
+
+
 def test_mouse_maps_buttons_and_zoom() -> None:
     controller = FakeMouseController()
     keyboard = FakeKeyboardController()

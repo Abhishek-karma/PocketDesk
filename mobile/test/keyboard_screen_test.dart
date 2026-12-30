@@ -107,4 +107,108 @@ void main() {
     ]);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('pinned Bksp works on empty field and Clear resets locally',
+      (tester) async {
+    final client = FakeDeskClient();
+    await tester.pumpWidget(keyboardApp(client));
+    await tester.tap(find.text('Bksp').last);
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(client.sent, [
+      {'t': 'key', 'k': 'backspace', 'a': 'press'},
+    ]);
+
+    client.sent.clear();
+    await tester.enterText(find.byType(TextField), 'hello');
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(client.sent, [
+      {'t': 'text', 's': 'hello'},
+    ]);
+    client.sent.clear();
+    await tester.tap(find.byTooltip('Clear field'));
+    await tester.pump(const Duration(milliseconds: 60));
+    final field = tester.widget<TextField>(find.byType(TextField));
+    expect(field.controller?.text, isEmpty);
+    expect(client.sent, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('sticky modifier intercepts typed char and double-tap locks',
+      (tester) async {
+    final client = FakeDeskClient();
+    await tester.pumpWidget(keyboardApp(client));
+    // One tap: Ctrl is one-shot.
+    await tester.tap(find.text('Ctrl').last);
+    await tester.pump();
+    await tester.enterText(find.byType(TextField), 'a');
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(client.sent, [
+      {
+        't': 'hotkey',
+        'keys': ['ctrl', 'a'],
+      },
+    ]);
+    expect(find.text('Release all'), findsNothing);
+
+    // Double tap: Ctrl is locked and stays active across multiple keys.
+    client.sent.clear();
+    await tester.tap(find.text('Ctrl').last);
+    await tester.pump();
+    await tester.tap(find.text('Ctrl').last);
+    await tester.pump();
+    expect(find.textContaining('CTRL (locked)'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'c');
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.enterText(find.byType(TextField), 'v');
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(client.sent, [
+      {
+        't': 'hotkey',
+        'keys': ['ctrl', 'c'],
+      },
+      {
+        't': 'hotkey',
+        'keys': ['ctrl', 'v'],
+      },
+    ]);
+    await tester.tap(find.text('Release all'));
+    await tester.pump();
+    expect(find.text('Release all'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('Switch app holds alt and releases on Done', (tester) async {
+    final client = FakeDeskClient();
+    await tester.pumpWidget(keyboardApp(client));
+    await tester.tap(find.text('Switch app'));
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(find.text('Alt+Tab active'), findsOneWidget);
+    await tester.tap(find.text('→').first);
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tap(find.text('Done'));
+    await tester.pump(const Duration(milliseconds: 60));
+
+    expect(client.sent, [
+      {'t': 'key', 'k': 'alt', 'a': 'down'},
+      {'t': 'key', 'k': 'tab', 'a': 'press'},
+      {'t': 'key', 'k': 'right', 'a': 'press'},
+      {'t': 'key', 'k': 'alt', 'a': 'up'},
+    ]);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('Private mode obscures text and disables IME learning',
+      (tester) async {
+    final client = FakeDeskClient();
+    await tester.pumpWidget(keyboardApp(client));
+    await tester.tap(find.text('Private'));
+    await tester.pump();
+    final field = tester.widget<TextField>(find.byType(TextField));
+    expect(field.obscureText, isTrue);
+    expect(field.autocorrect, isFalse);
+    expect(field.enableSuggestions, isFalse);
+    expect(field.enableIMEPersonalizedLearning, isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }

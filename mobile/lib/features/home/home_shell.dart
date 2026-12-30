@@ -207,6 +207,7 @@ class _HomeShellState extends ConsumerState<HomeShell>
                 client: state.client,
                 connected: state.status == LinkStatus.connected,
                 caps: state.caps,
+                haptics: settings.haptics,
                 clipboardAllowed: _clipboardAllowed(state),
                 autoSync: settings.clipboardAutoSync,
                 onAutoSyncChanged: (value) => ref

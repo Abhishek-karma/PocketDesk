@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import sys
 from collections.abc import Callable
 from typing import Any, Protocol
 
@@ -153,6 +154,8 @@ class SendInputKeyboard:
         from pynput.keyboard import Key, KeyCode
 
         if len(name) == 1:
+            if sys.platform == "win32" and name.isascii() and name.isalnum():
+                return KeyCode.from_vk(ord(name.upper()))
             return KeyCode.from_char(name)
         if name.startswith("f") and name[1:].isdigit():
             return getattr(Key, name)
@@ -187,7 +190,10 @@ class SendInputKeyboard:
                 self._send_units(utf16_units("".join(buffer)))
                 buffer.clear()
 
-        for char in text:
+        normalized = text.replace("\r\n", "\n")
+        for char in normalized:
+            if char == "\r":
+                continue
             if char == "\n":
                 flush()
                 self.key("enter", "press")
