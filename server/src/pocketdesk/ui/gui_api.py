@@ -7,8 +7,10 @@ import io
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
+from pocketdesk import __version__
 from pocketdesk.startup import (
     StartupStatus,
     get_startup_status,
@@ -16,6 +18,13 @@ from pocketdesk.startup import (
 )
 from pocketdesk.ui.status import StatusKind, tray_state, ui_state
 from pocketdesk.ui.tray import DEVICE_PERMISSIONS, format_last_seen
+from pocketdesk.updater import (
+    UpdateCheckResult,
+    UpdateError,
+    check_for_update,
+    download_and_verify_update,
+    launch_verified_update,
+)
 
 LOGGER = logging.getLogger("pocketdesk.ui.gui")
 
@@ -107,6 +116,11 @@ class WindowApi:
         info_provider: Callable[[], WindowInfo] | None = None,
         startup_status: Callable[[], StartupStatus] = get_startup_status,
         startup_setter: Callable[[bool], StartupStatus] = set_startup_enabled,
+        update_checker: Callable[[str], UpdateCheckResult] = check_for_update,
+        update_downloader: Callable[[UpdateCheckResult], Path] = (
+            download_and_verify_update
+        ),
+        update_launcher: Callable[..., str] = launch_verified_update,
     ) -> None:
         self._snapshot = snapshot
         self._actions = actions
@@ -114,6 +128,12 @@ class WindowApi:
         self._info_provider = info_provider
         self._startup_status = startup_status
         self._startup_setter = startup_setter
+        self._update_checker = update_checker
+        self._update_downloader = update_downloader
+        self._update_launcher = update_launcher
+        # Held strictly in Python so JS never supplies update URLs or paths.
+        self._pending_update: UpdateCheckResult | None = None
+        self._verified_update_path: Path | None = None
 
     def _safe_startup(self) -> StartupStatus:
         try:
@@ -137,6 +157,7 @@ class WindowApi:
             return {
                 "status_kind": fallback.kind.value,
                 "status_label": fallback.label,
+                "current_version": __version__,
                 "paused": False,
                 "panic_hotkey": self._hotkey,
                 "allow_system_actions": False,
@@ -207,6 +228,7 @@ class WindowApi:
         return {
             "status_kind": state.kind.value,
             "status_label": state.label,
+            "current_version": __version__,
             "paused": bool(snap.paused),
             "panic_hotkey": self._hotkey,
             "allow_system_actions": bool(snap.allow_system_actions),
@@ -231,6 +253,12 @@ class WindowApi:
     def disconnect(self, digest: str) -> bool:
         self._actions.disconnect(str(digest))
         return True
+
+    def rename_device(self, digest: str, name: str) -> bool:
+        handler = getattr(self._actions, "rename_device", None)
+        if not callable(handler):
+            return False
+        return bool(handler(str(digest), str(name)))
 
     def revoke(self, digest: str) -> bool:
         self._actions.revoke(str(digest))
@@ -258,6 +286,65 @@ class WindowApi:
             LOGGER.warning("could not update Start with Windows", exc_info=True)
             return False
         return bool(status.supported and status.enabled == bool(enabled))
+
+    def check_for_updates(self) -> dict[str, Any]:
+        self._verified_update_path = None
+        result = self._update_checker(__version__)
+        self._pending_update = result if result.has_update else None
+        return result.to_dict()
+
+    def download_update(self) -> dict[str, Any]:
+        pending = self._pending_update
+        if pending is None or not pending.has_update:
+            return {"status": "error", "message": "Check for updates first."}
+        try:
+            path = self._update_downloader(pending)
+        except UpdateError as exc:
+            self._verified_update_path = None
+            return {"status": "error", "message": str(exc)}
+        except Exception:
+            LOGGER.warning("update download failed", exc_info=True)
+            self._verified_update_path = None
+            return {
+                "status": "error",
+                "message": "Could not download the update. Try again later.",
+            }
+        self._verified_update_path = path
+        action = (
+            "Click Install update to launch the verified setup."
+            if pending.is_installer
+            else "Click Open folder to replace your portable PocketDesk.exe."
+        )
+        return {
+            "status": "ready",
+            "is_installer": pending.is_installer,
+            "message": f"Downloaded and verified {pending.asset_name} (SHA-256 OK). {action}",
+        }
+
+    def install_update(self) -> dict[str, Any]:
+        pending = self._pending_update
+        path = self._verified_update_path
+        if pending is None or path is None:
+            return {
+                "status": "error",
+                "message": "Download and verify an update first.",
+            }
+        try:
+            outcome = self._update_launcher(path, is_installer=pending.is_installer)
+        except UpdateError as exc:
+            return {"status": "error", "message": str(exc)}
+        except Exception:
+            LOGGER.warning("update launch failed", exc_info=True)
+            return {
+                "status": "error",
+                "message": "Could not launch the verified installer.",
+            }
+        msg = (
+            "Installer launched. Follow the prompts to finish updating."
+            if outcome == "launched"
+            else "Opened the folder containing the verified PocketDesk.exe."
+        )
+        return {"status": outcome, "message": msg}
 
     def toggle_pause(self) -> bool:
         if self._snapshot().paused:

@@ -217,3 +217,67 @@ def test_run_blocking_returns_false_if_stopped_first(
     gui.stop()
     assert gui.run_blocking() is False
     assert calls == []
+
+
+def test_window_api_multi_device_rename_and_updates(tmp_path: Path) -> None:
+    from pocketdesk.updater import UpdateCheckResult
+
+    calls: list[tuple[object, ...]] = []
+    actions = _actions(calls)
+    actions.rename_device = lambda digest, name: (
+        calls.append(("rename_device", digest, name)) or True
+    )
+    c1 = SimpleNamespace(
+        digest="d1",
+        device="Pixel 8",
+        streaming=False,
+        presenting=False,
+        last_activity=20.0,
+    )
+    c2 = SimpleNamespace(
+        digest="d2",
+        device="Galaxy S24",
+        streaming=False,
+        presenting=False,
+        last_activity=10.0,
+    )
+    snap = _snapshot(connected=(c1, c2))
+    pending = UpdateCheckResult(
+        status="update_available",
+        current_version="0.1.3",
+        latest_version="0.1.4",
+        asset_name="PocketDesk-0.1.4-Setup.exe",
+        asset_url="https://github.com/Abhishek-karma/PocketDesk/releases/download/v0.1.4/PocketDesk-0.1.4-Setup.exe",
+        checksum_url="https://github.com/Abhishek-karma/PocketDesk/releases/download/v0.1.4/SHA256SUMS.txt",
+        message="Update available",
+    )
+    fake_file = tmp_path / "PocketDesk-0.1.4-Setup.exe"
+    fake_file.write_bytes(b"ok")
+
+    api = WindowApi(
+        lambda: snap,
+        actions,
+        update_checker=lambda _cur: pending,
+        update_downloader=lambda _info: fake_file,
+        update_launcher=lambda path, is_installer=True: (
+            calls.append(("launch", path.name, is_installer)) or "launched"
+        ),
+    )
+
+    state = api.get_state()
+    assert state["status_label"] == "Controlled by Pixel 8 (+1)"
+    assert [d["name"] for d in state["connected"]] == ["Pixel 8", "Galaxy S24"]
+    assert state["current_version"]
+
+    assert api.rename_device("d1", "Work Pixel") is True
+    assert api.download_update()["status"] == "error"
+    assert api.install_update()["status"] == "error"
+
+    checked = api.check_for_updates()
+    assert checked["status"] == "update_available"
+    assert api.download_update()["status"] == "ready"
+    assert api.install_update()["status"] == "launched"
+    assert calls == [
+        ("rename_device", "d1", "Work Pixel"),
+        ("launch", "PocketDesk-0.1.4-Setup.exe", True),
+    ]

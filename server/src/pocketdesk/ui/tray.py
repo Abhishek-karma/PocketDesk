@@ -69,6 +69,7 @@ class TrayActions:
     panic: Callable[[], None]
     quit: Callable[[], None]
     show_window: Callable[[], None] | None = None
+    rename_device: Callable[[str, str], bool] | None = None
 
 
 def _format_size(size: int) -> str:

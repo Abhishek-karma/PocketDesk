@@ -118,6 +118,18 @@ class DeviceStoreMixin(DeviceStoreProtocol):
         if self.policy_hook is not None:
             self.policy_hook(device_id)
 
+    def rename(self, device_id: str, name: str) -> bool:
+        """Rename a paired device record and persist atomically."""
+        with self._lock:
+            record = self._devices.get(device_id)
+            if record is None:
+                return False
+            if record.name == name:
+                return True
+            self._devices[device_id] = replace(record, name=name)
+            self._save()
+            return True
+
     def revoke(self, device_id: str) -> bool:
         """Revoke one device by id, remove its token and notify the revoke hook."""
         with self._lock:

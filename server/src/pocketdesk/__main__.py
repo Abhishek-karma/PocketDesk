@@ -79,6 +79,7 @@ async def run(
         panic=server.request_panic,
         quit=server.request_stop,
         show_window=active_gui.show,
+        rename_device=server.rename_device,
     )
     active_gui.bind(server.snapshot, actions, lambda: _window_info(server))
     tray = Tray(server.snapshot, actions, settings.panic_hotkey)

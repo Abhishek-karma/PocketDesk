@@ -96,7 +96,7 @@ def test_tray_state_uses_most_recent_device_regardless_of_order() -> None:
     older = ClientInfo(device="Old", digest="a", streaming=False, last_activity=1.0)
     newer = ClientInfo(device="New", digest="b", streaming=False, last_activity=9.0)
     state = tray_state(snapshot(paired=True, connected=(older, newer)))
-    assert state.label == "Controlled by New"
+    assert state.label == "Controlled by New (+1)"
 
 
 def test_ui_lifecycle_states_are_explicit() -> None:

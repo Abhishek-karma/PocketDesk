@@ -135,6 +135,27 @@ class PocketDeskServerRuntime(PocketDeskServerBase):
         )
         return True
 
+    def rename_device(self, digest: str, name: str) -> bool:
+        """Rename a paired device by device id or token hash (PC UI only)."""
+        from pocketdesk.protocol.messages import clean_device_name
+
+        try:
+            cleaned = clean_device_name(name)
+        except ValueError:
+            return False
+        record = self.tokens.devices.find(digest)
+        if record is None:
+            return False
+        if not self.tokens.devices.rename(record.device_id, cleaned):
+            return False
+        self.ws_server._registry.rename_device(record.device_id, cleaned)
+        self.audit.record(
+            "device_renamed",
+            device_id=record.device_id,
+            device=cleaned,
+        )
+        return True
+
     def set_notifier(self, callback: Callable[[str], None]) -> None:
         self.ws_server.on_first_connection = callback
 

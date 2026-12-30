@@ -61,13 +61,14 @@ def tray_state(snapshot: ServerSnapshot) -> TrayState:
     if snapshot.paused:
         return TrayState(StatusKind.PAUSED, IDLE_COLOR, "PocketDesk paused")
     connected = snapshot.connected
+    extra = f" (+{len(connected) - 1})" if len(connected) > 1 else ""
     streaming = [client for client in connected if client.streaming]
     if streaming:
         active = max(streaming, key=lambda client: client.last_activity)
         return TrayState(
             StatusKind.STREAMING,
             STREAMING_COLOR,
-            f"Screen shared with {active.device}",
+            f"Screen shared with {active.device}{extra}",
         )
     presenting = [client for client in connected if client.presenting]
     if presenting:
@@ -75,14 +76,14 @@ def tray_state(snapshot: ServerSnapshot) -> TrayState:
         return TrayState(
             StatusKind.PRESENTING,
             CONNECTED_COLOR,
-            f"Presenting: {active.device}",
+            f"Presenting: {active.device}{extra}",
         )
     if connected:
         active = max(connected, key=lambda client: client.last_activity)
         return TrayState(
             StatusKind.CONNECTED,
             CONNECTED_COLOR,
-            f"Controlled by {active.device}",
+            f"Controlled by {active.device}{extra}",
         )
     if snapshot.paired:
         return TrayState(StatusKind.PAIRED, PAIRED_COLOR, "Waiting for device")

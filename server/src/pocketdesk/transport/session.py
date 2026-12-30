@@ -109,6 +109,12 @@ class SessionRegistry:
             if client is not None:
                 client.presenting = value
 
+    def rename_device(self, device_id: str, name: str) -> None:
+        with self._lock:
+            for client in self._sessions.values():
+                if client.device_id == device_id:
+                    client.device = name
+
     def remove(self, session: Session) -> None:
         with self._lock:
             if session.digest:
