@@ -134,6 +134,8 @@ class _TouchpadSurfaceState extends State<_TouchpadSurface>
     with WidgetsBindingObserver {
   static const _doubleTapWindow = Duration(milliseconds: 210);
   static const _doubleTapSlop = 28.0;
+  // Coalesce pointer moves to at most 100 messages/s (within 60-120/s).
+  static const _moveFlushInterval = Duration(milliseconds: 10);
 
   final Map<int, Offset> _pointers = {};
   final Set<int> _ignoredPointers = {};
@@ -154,6 +156,8 @@ class _TouchpadSurfaceState extends State<_TouchpadSurface>
   bool _threeFired = false;
   double _moveAccX = 0;
   double _moveAccY = 0;
+  int _queuedMoveX = 0;
+  int _queuedMoveY = 0;
   double _zoomAcc = 0;
   double _lastDistance = 0;
   double _twoStartDistance = 0;
@@ -162,6 +166,7 @@ class _TouchpadSurfaceState extends State<_TouchpadSurface>
   Timer? _holdTimer;
   Timer? _tapTimer;
   Timer? _flingTimer;
+  Timer? _moveTimer;
 
   @override
   void initState() {
@@ -182,6 +187,7 @@ class _TouchpadSurfaceState extends State<_TouchpadSurface>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _flushMove();
     _flushPendingTap();
     _holdTimer?.cancel();
     _stopFling();
@@ -193,6 +199,7 @@ class _TouchpadSurfaceState extends State<_TouchpadSurface>
   void didUpdateWidget(covariant _TouchpadSurface oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.connected != widget.connected && !widget.connected) {
+      _clearPendingMove();
       _tapTimer?.cancel();
       _tapTimer = null;
       _stopFling();
@@ -203,6 +210,7 @@ class _TouchpadSurfaceState extends State<_TouchpadSurface>
 
   void _releaseDrag() {
     final wasHeld = _down || _dragLocked;
+    if (wasHeld) _flushMove();
     _down = false;
     _dragLocked = false;
     if (wasHeld) widget.client?.send({'t': 'up', 'b': 'left'});
@@ -211,6 +219,7 @@ class _TouchpadSurfaceState extends State<_TouchpadSurface>
 
   void _resetGesture() {
     _holdTimer?.cancel();
+    _clearPendingMove();
     _pointers.clear();
     _ignoredPointers.clear();
     _mode = 0;
@@ -232,6 +241,7 @@ class _TouchpadSurfaceState extends State<_TouchpadSurface>
     _tapTimer!.cancel();
     _tapTimer = null;
     if (widget.connected && widget.client != null) {
+      _flushMove();
       widget.client!.send({'t': 'click', 'b': 'left', 'n': 1});
       _buzz(widget.settings);
     }
@@ -243,6 +253,7 @@ class _TouchpadSurfaceState extends State<_TouchpadSurface>
     if (_dragLocked || _down) {
       _releaseDrag();
     } else {
+      _flushMove();
       setState(() => _dragLocked = true);
       widget.client!.send({'t': 'down', 'b': 'left'});
     }
@@ -262,10 +273,40 @@ class _TouchpadSurfaceState extends State<_TouchpadSurface>
     final mx = _moveAccX.truncate();
     final my = _moveAccY.truncate();
     if (mx != 0 || my != 0) {
-      widget.client!.send({'t': 'move', 'dx': mx, 'dy': my});
       _moveAccX -= mx;
       _moveAccY -= my;
+      _queuedMoveX += mx;
+      _queuedMoveY += my;
+      _scheduleMoveFlush();
     }
+  }
+
+  void _scheduleMoveFlush() {
+    if (_moveTimer != null) return;
+    _moveTimer = Timer(_moveFlushInterval, _flushMove);
+  }
+
+  void _flushMove() {
+    _moveTimer?.cancel();
+    _moveTimer = null;
+    final dx = _queuedMoveX;
+    final dy = _queuedMoveY;
+    _queuedMoveX = 0;
+    _queuedMoveY = 0;
+    if (dx == 0 && dy == 0) return;
+    if (!widget.connected || widget.client == null) return;
+    widget.client!.send({
+      't': 'move',
+      'dx': dx.clamp(-32768, 32767),
+      'dy': dy.clamp(-32768, 32767),
+    });
+  }
+
+  void _clearPendingMove() {
+    _moveTimer?.cancel();
+    _moveTimer = null;
+    _queuedMoveX = 0;
+    _queuedMoveY = 0;
   }
 
   void _sendScroll(double dx, double dy) {
@@ -285,6 +326,7 @@ class _TouchpadSurfaceState extends State<_TouchpadSurface>
       natural: widget.settings.naturalScrolling,
     );
     if (sx != 0 || sy != 0) {
+      _flushMove();
       widget.client!.send({'t': 'scroll', 'dx': sx, 'dy': sy});
       _moved = true;
     }
@@ -322,6 +364,7 @@ class _TouchpadSurfaceState extends State<_TouchpadSurface>
 
   void _onDown(PointerDownEvent event) {
     if (!widget.connected || widget.client == null) return;
+    _flushMove();
     _stopFling();
     // Palm rejection: extra fingers never drop an active hold/drag lock.
     if ((_down || _dragLocked) && _pointers.isNotEmpty) {
@@ -374,6 +417,7 @@ class _TouchpadSurfaceState extends State<_TouchpadSurface>
       return;
     }
     _flushPendingTap();
+    _flushMove();
     setState(() => _down = true);
     widget.client!.send({'t': 'down', 'b': 'left'});
     _buzz(widget.settings);
@@ -460,6 +504,7 @@ class _TouchpadSurfaceState extends State<_TouchpadSurface>
       if (hotkey != null) {
         _threeFired = true;
         _moved = true;
+        _flushMove();
         widget.client?.send({'t': 'hotkey', 'keys': hotkey});
         _buzz(widget.settings);
       }
@@ -476,6 +521,7 @@ class _TouchpadSurfaceState extends State<_TouchpadSurface>
     } else if (_mode == 3 && _pointers.isEmpty) {
       if (!_threeFired &&
           DateTime.now().difference(_started).inMilliseconds < 350) {
+        _flushMove();
         widget.client?.send({'t': 'click', 'b': 'middle', 'n': 1});
         _buzz(widget.settings);
       }
@@ -488,6 +534,7 @@ class _TouchpadSurfaceState extends State<_TouchpadSurface>
   void _finishOne(bool allowTap) {
     if (_mode != 1) return;
     _holdTimer?.cancel();
+    _flushMove();
     final elapsed = DateTime.now().difference(_started).inMilliseconds;
     if (_down) {
       setState(() => _down = false);
@@ -520,6 +567,7 @@ class _TouchpadSurfaceState extends State<_TouchpadSurface>
 
   void _finishTwo(bool allowTap) {
     if (_mode != 2) return;
+    _flushMove();
     if (allowTap && _twoIntent == 1) {
       _startFling();
     } else if (allowTap &&

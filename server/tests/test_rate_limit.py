@@ -28,6 +28,15 @@ def test_pointer_bucket_reports_once_per_window() -> None:
     assert limiter.check("move").allowed
 
 
+def test_release_is_never_rate_limited() -> None:
+    clock = FakeClock()
+    limiter = RateLimiter(clock)
+    assert all(limiter.check("move").allowed for _ in range(200))
+    assert not limiter.check("move").allowed
+    # Button releases bypass the pointer bucket and do not consume it.
+    assert all(limiter.check("up").allowed for _ in range(50))
+
+
 def test_three_violation_windows_close() -> None:
     clock = FakeClock()
     limiter = RateLimiter(clock)

@@ -116,8 +116,14 @@ class WebSocketServerHandle(WebSocketServerProtocol):
                         continue
 
                     message_type = str(getattr(parsed, "t", ""))
-                    decision = session.limiter.check(message_type)
-                    if decision.close:
+                    action = getattr(parsed, "a", None)
+                    is_release = message_type == "up" or (
+                        message_type in {"key", "pointer_abs"} and action == "up"
+                    )
+                    decision = (
+                        None if is_release else session.limiter.check(message_type)
+                    )
+                    if decision is not None and decision.close:
                         if decision.emit_error:
                             await ws.send_str(
                                 encode_message(
@@ -126,7 +132,7 @@ class WebSocketServerHandle(WebSocketServerProtocol):
                             )
                         await self._close(ws, 4413)
                         break
-                    if not decision.allowed:
+                    if decision is not None and not decision.allowed:
                         if decision.emit_error:
                             await ws.send_str(
                                 encode_message(

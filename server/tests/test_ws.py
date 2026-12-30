@@ -443,6 +443,34 @@ async def test_root_serves_app_notice_without_web_client(
         response.close()
 
 
+async def test_release_messages_bypass_rate_limits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, client: ClientSession
+) -> None:
+    clock = FakeClock()
+    instance = make_server(tmp_path, monkeypatch, clock=clock)
+    await instance.start()
+    try:
+        token = await pair_token(client, instance)
+        ws, _ = await auth_ws(client, instance, token)
+        # Exhaust the pointer bucket, then release a held button anyway.
+        for _ in range(201):
+            await ws.send_str(json.dumps({"t": "move", "dx": 1, "dy": 0}))
+        assert (await ws.receive_json())["code"] == "rate_limited"
+        await ws.send_str(json.dumps({"t": "up", "b": "left"}))
+        # Exhaust the text bucket, then release a held modifier key.
+        for _ in range(21):
+            await ws.send_str(json.dumps({"t": "text", "s": "a"}))
+        assert (await ws.receive_json())["code"] == "rate_limited"
+        await ws.send_str(json.dumps({"t": "key", "k": "ctrl", "a": "up"}))
+        await ws.send_str(json.dumps({"t": "ping", "n": 77}))
+        assert await ws.receive_json() == {"t": "pong", "n": 77}
+        assert ("up", "left") in instance.injectors.mouse.calls
+        assert ("key", "ctrl", "up") in instance.injectors.keyboard.calls
+        await ws.close()
+    finally:
+        await instance.stop()
+
+
 async def test_pointer_rate_limit_closes_after_abuse(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, client: ClientSession
 ) -> None:

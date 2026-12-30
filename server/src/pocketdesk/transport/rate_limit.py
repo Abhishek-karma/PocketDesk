@@ -89,6 +89,10 @@ class RateLimiter:
         return BUCKET_BY_TYPE.get(message_type, OTHER)
 
     def check(self, message_type: str) -> RateDecision:
+        # Button releases must never be dropped: losing an "up" leaves the PC
+        # mouse button stuck down. They also do not consume the pointer bucket.
+        if message_type == "up":
+            return ALLOW
         now = self._clock.now()
         bucket = self._buckets[self.bucket_for(message_type)]
         elapsed = max(0.0, now - bucket.last)

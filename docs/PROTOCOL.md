@@ -277,7 +277,7 @@ v1 ships **Windows only**. The macOS/Linux behaviours below are specified now fo
 | file credit | `file_credit_request` | 1,024 msg/s (one per 256 KiB window) |
 | other | `ping`, `file_begin`, `file_end`, remaining text types | 20 msg/s |
 
-Token-bucket, 1 s window. Exceeding a bucket drops the message and emits one `rate_limited` per window; after 3 violations in 10 s close **4413**. `0x02` file chunks are not text messages: legacy chunks use the 65,536 B frame cap; credit chunks use the 256 KiB cap and granted allowance. Transfers also use `max_concurrent_transfers` and the storage quotas.
+Token-bucket, 1 s window. Exceeding a bucket drops the message and emits one `rate_limited` per window; after 3 violations in 10 s close **4413**. `0x02` file chunks are not text messages: legacy chunks use the 65,536 B frame cap; credit chunks use the 256 KiB cap and granted allowance. Transfers also use `max_concurrent_transfers` and the storage quotas. Release messages (`up`, `key` with `a:"up"`, `pointer_abs` with `a:"up"`) are never dropped by rate limits and do not consume a bucket, so a held button or key can always be released. Clients coalesce touchpad `move` deltas to 60–120 messages/s.
 
 ## 9. Versioning
 - Additive optional fields keep `v = 1`; unknown fields are ignored. Additive message types also keep `v = 1`, but an older peer that does not know the type replies `unknown_type` and stays connected (§1), so senders must degrade gracefully.
