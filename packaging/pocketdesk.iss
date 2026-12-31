@@ -1,8 +1,8 @@
 ; PocketDesk per-machine installer (Inno Setup 6).
-; Build with: ISCC.exe /DMyAppVersion=0.1.7 pocketdesk.iss
+; Build with: ISCC.exe /DMyAppVersion=0.1.8 pocketdesk.iss
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.1.7"
+  #define MyAppVersion "0.1.8"
 #endif
 
 #define MyAppName "PocketDesk"
