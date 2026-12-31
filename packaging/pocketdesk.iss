@@ -1,8 +1,8 @@
 ; PocketDesk per-machine installer (Inno Setup 6).
-; Build with: ISCC.exe /DMyAppVersion=0.1.6 pocketdesk.iss
+; Build with: ISCC.exe /DMyAppVersion=0.1.7 pocketdesk.iss
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.1.6"
+  #define MyAppVersion "0.1.7"
 #endif
 
 #define MyAppName "PocketDesk"
@@ -40,6 +40,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 Name: "startup"; Description: "Start PocketDesk when Windows starts"; GroupDescription: "Startup:"; Flags: unchecked
 Name: "publicnet"; Description: "Also allow phones when Windows marks the network as Public (same subnet only)"; GroupDescription: "Network:"; Flags: unchecked
+Name: "securehelper"; Description: "Enable secure desktop control (lock screen, sign-in, and UAC prompts)"; GroupDescription: "Secure desktop:"; Flags: checkedonce
 
 [Files]
 Source: "..\dist\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
@@ -70,13 +71,25 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
+  PowerShellPath: String;
   TaskkillPath: String;
   ResultCode: Integer;
   Attempts: Integer;
   WasRunning: Boolean;
 begin
   Result := '';
+  PowerShellPath := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
   TaskkillPath := ExpandConstant('{sys}\taskkill.exe');
+  { Stop PocketDeskHelper first if installed so SCM does not hold PocketDesk.exe
+    open or restart the worker while files are replaced. }
+  Exec(
+    PowerShellPath,
+    '-NoProfile -ExecutionPolicy Bypass -Command "$s=sc.exe query PocketDeskHelper 2>$null; if($s){sc.exe stop PocketDeskHelper 2>$null|Out-Null; $d=(Get-Date).AddSeconds(10); while((Get-Date)-lt $d){if(((sc.exe query PocketDeskHelper 2>$null)-join '''') -match ''STOPPED''){break}; Start-Sleep -Milliseconds 300}}"',
+    '',
+    SW_HIDE,
+    ewWaitUntilTerminated,
+    ResultCode
+  );
   WasRunning := IsPocketDeskRunning;
   { Older builds hide to tray on WM_CLOSE instead of exiting, and PyInstaller
     one-file holds a parent + child lock on PocketDesk.exe. Stop it before
@@ -104,4 +117,48 @@ begin
     end;
     Sleep(500);
   end;
+end;
+
+procedure InstallAndStartHelper;
+var
+  ScPath: String;
+  BinPath: String;
+  ResultCode: Integer;
+begin
+  ScPath := ExpandConstant('{sys}\sc.exe');
+  BinPath := '"\"' + ExpandConstant('{app}\{#MyAppExeName}') + '\" --helper-service"';
+  Exec(ScPath, 'query PocketDeskHelper', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  if ResultCode = 0 then
+    Exec(
+      ScPath,
+      'config PocketDeskHelper binPath= ' + BinPath + ' obj= LocalSystem start= auto',
+      '',
+      SW_HIDE,
+      ewWaitUntilTerminated,
+      ResultCode
+    )
+  else
+    Exec(
+      ScPath,
+      'create PocketDeskHelper binPath= ' + BinPath + ' obj= LocalSystem start= auto DisplayName= "PocketDesk Secure Desktop Helper"',
+      '',
+      SW_HIDE,
+      ewWaitUntilTerminated,
+      ResultCode
+    );
+  Exec(
+    ScPath,
+    'failure PocketDeskHelper reset= 86400 actions= restart/5000/restart/15000/none/0',
+    '',
+    SW_HIDE,
+    ewWaitUntilTerminated,
+    ResultCode
+  );
+  Exec(ScPath, 'start PocketDeskHelper', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if (CurStep = ssPostInstall) and WizardIsTaskSelected('securehelper') then
+    InstallAndStartHelper;
 end;
