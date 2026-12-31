@@ -468,8 +468,9 @@ def test_verify_server_is_system_fallback_checks_pipe_owner(
         ctypes,
         "WinDLL",
         lambda name, **kw: fake_kernel32 if name == "kernel32" else fake_advapi32,
+        raising=False,
     )
-    monkeypatch.setattr(ctypes, "get_last_error", lambda: 5)
+    monkeypatch.setattr(ctypes, "get_last_error", lambda: 5, raising=False)
     monkeypatch.setattr(helper_pipe, "_pipe_owner_sid", lambda h: "S-1-5-32-544")
     assert helper_pipe.verify_server_is_system(1) is True
 
@@ -481,6 +482,6 @@ def test_verify_server_is_system_fallback_checks_pipe_owner(
     )
     assert helper_pipe.verify_server_is_system(1) is False
 
-    monkeypatch.setattr(ctypes, "get_last_error", lambda: 87)
+    monkeypatch.setattr(ctypes, "get_last_error", lambda: 87, raising=False)
     monkeypatch.setattr(helper_pipe, "_pipe_owner_sid", lambda h: "S-1-5-18")
     assert helper_pipe.verify_server_is_system(1) is False
