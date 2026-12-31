@@ -36,6 +36,8 @@ _ERROR_PIPE_CONNECTED = 535
 _ERROR_BROKEN_PIPE = 109
 _ERROR_NO_DATA = 232
 _ERROR_PIPE_BUSY = 231
+_ERROR_ACCESS_DENIED = 5
+_TRUSTED_PIPE_OWNER_SIDS = frozenset({"S-1-5-18", "S-1-5-32-544"})
 _WTS_USERNAME = 5
 _WTS_DOMAINNAME = 7
 
@@ -246,8 +248,29 @@ def create_server_pipe(
     )
 
 
+def _pipe_owner_sid(handle: Any) -> str:
+    """Return the kernel owner SID string of a named-pipe handle."""
+    import win32security
+
+    sd = win32security.GetSecurityInfo(
+        handle,
+        win32security.SE_KERNEL_OBJECT,
+        win32security.OWNER_SECURITY_INFORMATION,
+    )
+    owner = sd.GetSecurityDescriptorOwner()
+    if owner is None:
+        return ""
+    return str(win32security.ConvertSidToStringSid(owner) or "")
+
+
 def verify_server_is_system(handle: Any) -> bool:
-    """Verify the connected named-pipe server PID runs as LocalSystem (S-1-5-18)."""
+    """Verify the connected named-pipe server runs as LocalSystem/Admins.
+
+    A normal-user client cannot ``OpenProcess`` a ``LocalSystem`` worker
+    (``ERROR_ACCESS_DENIED``), so on access-denied we fall back to verifying
+    the pipe object's kernel owner SID is ``SYSTEM`` or ``Administrators``
+    (which an unprivileged process cannot assign).
+    """
     if sys.platform != "win32":
         return True
     from ctypes import wintypes
@@ -292,6 +315,11 @@ def verify_server_is_system(handle: Any) -> bool:
     TokenUser = 1
     proc = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
     if not proc:
+        if ctypes.get_last_error() == _ERROR_ACCESS_DENIED:
+            try:
+                return _pipe_owner_sid(handle) in _TRUSTED_PIPE_OWNER_SIDS
+            except Exception:  # noqa: BLE001 - fail closed
+                return False
         return False
     try:
         tok = wintypes.HANDLE()

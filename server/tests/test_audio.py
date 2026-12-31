@@ -541,3 +541,35 @@ def test_build_audio_backend_logs_warning_when_opus_missing(
         assert build_audio_backend() is None
     assert "audio streaming unavailable" in caplog.text
     assert "Opus" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_audio_start_reports_missing_playback_device(tmp_path: Path) -> None:
+    sent: list[str] = []
+
+    class FakeWs:
+        closed = False
+
+        async def send_str(self, data: str) -> None:
+            sent.append(data)
+
+    class NoSpeakerCapture(FakeCapture):
+        def open(self) -> None:
+            raise RuntimeError(
+                "no active playback device (connect speakers or headphones)"
+            )
+
+    class FakeBackend:
+        def capture(self) -> FakeCapture:
+            return NoSpeakerCapture()
+
+        def encoder(self) -> object:
+            return SimpleNamespace(encode=lambda pcm: b"opus")
+
+    handler = AudioStreamHandler(Settings(config_dir=tmp_path), FakeBackend())  # type: ignore[arg-type]
+    await handler.start(SimpleNamespace(ws=FakeWs()))  # type: ignore[arg-type]
+    assert len(sent) == 1
+    payload = json.loads(sent[0])
+    assert payload["t"] == "error"
+    assert payload["code"] == "not_available"
+    assert "playback device" in payload["msg"].lower()

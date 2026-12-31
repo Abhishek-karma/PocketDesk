@@ -432,3 +432,55 @@ def test_pynput_mouse_uses_relative_move_callback() -> None:
     )
     mouse.move(7, -3)
     assert calls == [(7, -3)]
+
+
+def test_verify_server_is_system_fallback_checks_pipe_owner(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import ctypes
+    import sys
+    from types import SimpleNamespace
+
+    from pocketdesk import helper_pipe
+
+    class _FakeFn:
+        def __init__(self, impl: object) -> None:
+            self._impl = impl
+            self.argtypes: object = None
+            self.restype: object = None
+
+        def __call__(self, *args: object) -> object:
+            return self._impl(*args)  # type: ignore[operator]
+
+    fake_kernel32 = SimpleNamespace(
+        GetNamedPipeServerProcessId=_FakeFn(lambda h, pid: True),
+        OpenProcess=_FakeFn(lambda access, inherit, pid: 0),
+        CloseHandle=_FakeFn(lambda h: True),
+        LocalFree=_FakeFn(lambda p: None),
+    )
+    fake_advapi32 = SimpleNamespace(
+        OpenProcessToken=_FakeFn(lambda *a: False),
+        GetTokenInformation=_FakeFn(lambda *a: False),
+        ConvertSidToStringSidW=_FakeFn(lambda *a: False),
+    )
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(
+        ctypes,
+        "WinDLL",
+        lambda name, **kw: fake_kernel32 if name == "kernel32" else fake_advapi32,
+    )
+    monkeypatch.setattr(ctypes, "get_last_error", lambda: 5)
+    monkeypatch.setattr(helper_pipe, "_pipe_owner_sid", lambda h: "S-1-5-32-544")
+    assert helper_pipe.verify_server_is_system(1) is True
+
+    monkeypatch.setattr(helper_pipe, "_pipe_owner_sid", lambda h: "S-1-5-18")
+    assert helper_pipe.verify_server_is_system(1) is True
+
+    monkeypatch.setattr(
+        helper_pipe, "_pipe_owner_sid", lambda h: "S-1-5-21-111-222-333-1001"
+    )
+    assert helper_pipe.verify_server_is_system(1) is False
+
+    monkeypatch.setattr(ctypes, "get_last_error", lambda: 87)
+    monkeypatch.setattr(helper_pipe, "_pipe_owner_sid", lambda h: "S-1-5-18")
+    assert helper_pipe.verify_server_is_system(1) is False

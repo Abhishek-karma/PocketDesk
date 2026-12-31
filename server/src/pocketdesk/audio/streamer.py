@@ -99,14 +99,19 @@ class AudioStreamHandler:
         except TimeoutError:
             failure = TimeoutError("audio capture start timed out")
         if failure is not None:
-            LOGGER.warning("audio start failed: %s", type(failure).__name__)
+            LOGGER.warning(
+                "audio start failed: %s: %s", type(failure).__name__, failure
+            )
             await self._shutdown(state)
             if self._active is state:
                 self._active = None
             if not ws.closed:
-                await ws.send_str(
-                    encode_message(error("not_available", "audio capture failed"))
+                msg = (
+                    "No active playback device on PC. Connect speakers or headphones and try again."
+                    if "playback device" in str(failure).lower()
+                    else "audio capture failed"
                 )
+                await ws.send_str(encode_message(error("not_available", msg)))
             return
         state.sender = loop.create_task(self._send_loop(state))
         await ws.send_str(

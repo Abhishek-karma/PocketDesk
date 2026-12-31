@@ -25,9 +25,18 @@ class WasapiLoopbackCapture:
     def open(self) -> None:
         import soundcard as sc
 
-        speaker = sc.default_speaker()
+        try:
+            speaker = sc.default_speaker()
+        except RuntimeError as exc:
+            if "0x80070490" in str(exc):
+                raise RuntimeError(
+                    "no active playback device (connect speakers or headphones)"
+                ) from exc
+            raise
         if speaker is None:
-            raise RuntimeError("no default playback device")
+            raise RuntimeError(
+                "no active playback device (connect speakers or headphones)"
+            )
         loopback: Any = None
         try:
             loopback = sc.get_microphone(id=str(speaker.id), include_loopback=True)

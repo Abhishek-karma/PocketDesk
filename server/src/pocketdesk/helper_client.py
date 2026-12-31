@@ -89,6 +89,10 @@ class HelperClient:
             handle = self._opener(self._pipe_name)
             self._handle = handle
             return handle
+        except PermissionError as exc:
+            LOGGER.warning("helper pipe refused: %s", exc)
+            self._retry_after = now + _RETRY_COOLDOWN_S
+            return None
         except Exception:  # noqa: BLE001
             self._retry_after = now + _RETRY_COOLDOWN_S
             return None
