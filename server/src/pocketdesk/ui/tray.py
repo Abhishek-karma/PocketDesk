@@ -49,7 +49,6 @@ DEVICE_PERMISSIONS = (
     "screen.view",
     "files.upload",
     "audio.listen",
-    "files.download",
 )
 TRUST_LABELS = {
     "trusted_attended": "trusted (attended)",

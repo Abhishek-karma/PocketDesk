@@ -24,6 +24,7 @@ from pocketdesk.config import Settings
 from pocketdesk.input.base import Injectors
 from pocketdesk.protocol.codec import encode_file_chunk
 from pocketdesk.ui.tray import (
+    DEVICE_PERMISSIONS,
     Tray,
     TrayActions,
     format_last_seen,
@@ -203,6 +204,23 @@ def test_snapshot_and_device_admin_update_permissions_and_audit(
     assert server.set_device_permission(record.device_id, "input.pointer", False)
     updated = server.tokens.devices.get(record.device_id)
     assert updated is not None and "input.pointer" not in updated.permissions
+
+    # Token-paired (QR) devices expose token_hash as snapshot.paired[].hash;
+    # toggling permissions with that digest must also work.
+    token = server.tokens.issue(
+        "QR Phone", public_key=_public_b64(Ed25519PrivateKey.generate())
+    )
+    token_rec = server.tokens.lookup(token)
+    assert token_rec is not None
+    assert token_rec.hash != token_rec.device_id
+    assert server.set_device_permission(token_rec.hash, "input.system", True)
+    assert server.set_device_permission(token_rec.hash, "audio.listen", True)
+    assert server.set_device_permission(token_rec.hash, "files.download", True) is False
+    assert "files.download" not in DEVICE_PERMISSIONS
+    qr_updated = server.tokens.devices.get(token_rec.device_id)
+    assert qr_updated is not None
+    assert "input.system" in qr_updated.permissions
+    assert "audio.listen" in qr_updated.permissions
 
     events = [entry["event"] for entry in server.audit.read()]
     assert "permission_changed" in events

@@ -6,6 +6,7 @@
   let lastState = null;
   let editingDigest = "";
   let editingDraft = "";
+  let errorHoldUntil = 0;
 
   const $ = (id) => document.getElementById(id);
   const pageTitle = $("page-title");
@@ -44,7 +45,8 @@
     return window.pywebview && window.pywebview.api ? window.pywebview.api : null;
   }
 
-  function showError(message) {
+  function showError(message, holdMs) {
+    errorHoldUntil = message && holdMs ? Date.now() + holdMs : 0;
     errorBanner.textContent = message || "";
     errorBanner.classList.toggle("hidden", !message);
   }
@@ -252,13 +254,18 @@
         label.className = "perm-toggle";
         const box = document.createElement("input");
         box.type = "checkbox";
+        box.className = "toggle-input";
+        box.setAttribute("role", "switch");
         box.checked = Boolean(perm.enabled);
+        box.setAttribute("aria-checked", String(box.checked));
         box.addEventListener("change", () => {
+          box.setAttribute("aria-checked", String(box.checked));
           void callAction("set_permission", device.digest, perm.name, box.checked);
         });
         const text = document.createElement("span");
+        text.className = "perm-name";
         text.textContent = perm.name;
-        label.append(box, text);
+        label.append(text, box);
         perms.appendChild(label);
       });
       row.appendChild(perms);
@@ -268,7 +275,7 @@
 
   function renderState(state) {
     lastState = state;
-    showError("");
+    if (Date.now() >= errorHoldUntil) showError("");
     statusBadge.className = badgeClass(state.status_kind);
     statusLabel.textContent = state.status_label;
     hotkeyLabel.textContent = state.panic_hotkey || "—";
@@ -325,10 +332,15 @@
     if (!bridge || typeof bridge[method] !== "function") return;
     const args = Array.prototype.slice.call(arguments, 1);
     try {
-      await bridge[method].apply(bridge, args);
+      const result = await bridge[method].apply(bridge, args);
       await refresh();
+      if (result === false) {
+        showError("Could not update that setting. Try again or re-pair the device.", 5000);
+      }
+      return result;
     } catch (_err) {
-      showError("Action could not be completed. Try again or use the tray menu.");
+      showError("Action could not be completed. Try again or use the tray menu.", 5000);
+      return false;
     }
   }
 

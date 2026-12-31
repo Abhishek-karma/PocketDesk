@@ -119,7 +119,7 @@ class PocketDeskServerRuntime(PocketDeskServerBase):
         if permission not in _VALID_PERMISSIONS:
             LOGGER.warning("ignored unknown permission toggle=%s", permission)
             return False
-        record = self.tokens.devices.get(device_id)
+        record = self.tokens.devices.find(device_id)
         if record is None:
             return False
         permissions = set(record.permissions)
@@ -130,10 +130,10 @@ class PocketDeskServerRuntime(PocketDeskServerBase):
         updated = tuple(sorted(permissions))
         if updated == record.permissions:
             return True
-        self.tokens.devices.set_permissions(device_id, updated)
+        self.tokens.devices.set_permissions(record.device_id, updated)
         self.audit.record(
             "permission_changed",
-            device_id=device_id,
+            device_id=record.device_id,
             device=record.name,
             permissions=list(updated),
         )

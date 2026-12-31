@@ -423,15 +423,78 @@ h2 {
   background: var(--surface);
   display: inline-flex;
   align-items: center;
-  gap: var(--s8);
+  justify-content: space-between;
+  gap: var(--s16);
   font-size: var(--text-secondary);
   cursor: pointer;
+  user-select: none;
+  transition: border-color 140ms ease, background-color 140ms ease;
 }
 
-.perm-toggle input {
-  width: 18px;
-  height: 18px;
-  accent-color: var(--primary);
+.perm-toggle:hover {
+  background: var(--surface-alt);
+}
+
+.perm-toggle:has(.toggle-input:checked) {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--primary-soft-text);
+}
+
+.perm-name {
+  font-family: var(--font-mono);
+  font-size: var(--text-secondary);
+}
+
+.toggle-input,
+.switch-input {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  flex-shrink: 0;
+  width: 40px;
+  height: 22px;
+  margin: 0;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.toggle-input::before,
+.switch-input::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--muted);
+  transition: transform 140ms ease, background-color 140ms ease;
+}
+
+.toggle-input:checked,
+.switch-input:checked {
+  background: var(--primary);
+  border-color: var(--primary);
+}
+
+.toggle-input:checked::before,
+.switch-input:checked::before {
+  background: var(--on-primary);
+  transform: translateX(18px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .perm-toggle,
+  .toggle-input,
+  .switch-input,
+  .toggle-input::before,
+  .switch-input::before {
+    transition: none;
+  }
 }
 
 /* Settings view */
@@ -456,12 +519,7 @@ h2 {
   font-weight: 600;
 }
 
-.switch-input {
-  width: 24px;
-  height: 24px;
-  accent-color: var(--primary);
-  cursor: pointer;
-}
+/* Switch styling shared with .toggle-input above. */
 
 .footer-note {
   margin-top: auto;
