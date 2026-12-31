@@ -254,6 +254,10 @@ async def test_audio_start_streams_ordered_opaque_frames_and_stops(
 
             await ws.send_str(json.dumps({"t": "audio_stop"}))
             await _wait_inactive(server)
+            for _ in range(200):
+                if capture.closed:
+                    break
+                await asyncio.sleep(0.01)
             assert capture.closed is True
             await ws.close()
     finally:
