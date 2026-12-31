@@ -4,7 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 /// Current Android app version (keep aligned with `mobile/pubspec.yaml`).
-const String appVersion = '0.1.5';
+const String appVersion = '0.1.6';
 
 const String _latestReleaseApi =
     'https://api.github.com/repos/Abhishek-karma/PocketDesk/releases/latest';
