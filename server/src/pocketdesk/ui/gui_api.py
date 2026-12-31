@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import io
 import logging
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -121,6 +122,7 @@ class WindowApi:
             download_and_verify_update
         ),
         update_launcher: Callable[..., str] = launch_verified_update,
+        quit_scheduler: Callable[[Callable[[], None]], object] | None = None,
     ) -> None:
         self._snapshot = snapshot
         self._actions = actions
@@ -131,9 +133,21 @@ class WindowApi:
         self._update_checker = update_checker
         self._update_downloader = update_downloader
         self._update_launcher = update_launcher
+        self._quit_scheduler = quit_scheduler
         # Held strictly in Python so JS never supplies update URLs or paths.
         self._pending_update: UpdateCheckResult | None = None
         self._verified_update_path: Path | None = None
+
+    def _schedule_quit(self) -> None:
+        quit_fn = getattr(self._actions, "quit", None)
+        if not callable(quit_fn):
+            return
+        if self._quit_scheduler is not None:
+            self._quit_scheduler(quit_fn)
+            return
+        timer = threading.Timer(0.75, quit_fn)
+        timer.daemon = True
+        timer.start()
 
     def _safe_startup(self) -> StartupStatus:
         try:
@@ -362,11 +376,11 @@ class WindowApi:
                 "status": "error",
                 "message": "Could not launch the verified installer.",
             }
-        msg = (
-            "Installer launched. Follow the prompts to finish updating."
-            if outcome == "launched"
-            else "Opened the folder containing the verified PocketDesk.exe."
-        )
+        if outcome == "launched":
+            self._schedule_quit()
+            msg = "Installer launched. PocketDesk is closing so Setup can finish updating."
+        else:
+            msg = "Opened the folder containing the verified PocketDesk.exe."
         return {"status": outcome, "message": msg}
 
     def toggle_pause(self) -> bool:

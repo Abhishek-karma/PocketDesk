@@ -22,6 +22,10 @@ def test_installer_has_private_firewall_rule_and_startup() -> None:
     assert "[UninstallRun]" in script
     assert "{commonstartup}" in script
     assert "runasoriginaluser" in script
+    # Upgrades must stop the running tray/one-file EXE before replacing it.
+    assert "PrepareToInstall" in script
+    assert "CheckForMutexes('Local\\PocketDeskServer')" in script
+    assert "taskkill.exe" in script
 
 
 def test_pyinstaller_spec_is_windowed_without_web_client() -> None:

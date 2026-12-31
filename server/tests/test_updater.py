@@ -49,9 +49,13 @@ def test_url_allowlist_and_sha256_parsing() -> None:
     assert validate_https_url(
         "https://objects.githubusercontent.com/abc/setup.exe"
     ).startswith("https://objects.githubusercontent.com/")
+    assert validate_https_url(
+        "https://release-assets.githubusercontent.com/github-production-release-asset/1/2"
+    ).startswith("https://release-assets.githubusercontent.com/")
     for bad in (
         "http://github.com/Abhishek-karma/PocketDesk/releases",
         "https://evil.example.com/setup.exe",
+        "https://evil.githubusercontent.com/setup.exe",
         "https://user:pass@github.com/Abhishek-karma/PocketDesk/releases",
         "file:///C:/Windows/System32/cmd.exe",
     ):
@@ -187,3 +191,36 @@ def test_download_refuses_missing_checksum(tmp_path: Path) -> None:
     )
     with pytest.raises(UpdateError, match="SHA256SUMS"):
         download_and_verify_update(info, dest_dir=tmp_path)
+
+
+def test_redirect_handler_allows_release_assets_and_blocks_other_hosts() -> None:
+    import urllib.request
+
+    from pocketdesk.updater import _AllowlistedRedirectHandler
+
+    handler = _AllowlistedRedirectHandler()
+    req = urllib.request.Request(
+        "https://github.com/Abhishek-karma/PocketDesk/releases/download/v0.1.5/SHA256SUMS.txt"
+    )
+    redirected = handler.redirect_request(
+        req,
+        None,
+        302,
+        "Found",
+        {},
+        "https://release-assets.githubusercontent.com/github-production-release-asset/1/2",
+    )
+    assert redirected is not None
+    assert redirected.full_url.startswith(
+        "https://release-assets.githubusercontent.com/"
+    )
+
+    with pytest.raises(UpdateError, match="untrusted"):
+        handler.redirect_request(
+            req,
+            None,
+            302,
+            "Found",
+            {},
+            "https://evil.githubusercontent.com/asset.exe",
+        )

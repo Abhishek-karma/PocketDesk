@@ -262,6 +262,7 @@ def test_window_api_multi_device_rename_and_updates(tmp_path: Path) -> None:
         update_launcher=lambda path, is_installer=True: (
             calls.append(("launch", path.name, is_installer)) or "launched"
         ),
+        quit_scheduler=lambda fn: fn(),
     )
 
     state = api.get_state()
@@ -280,4 +281,36 @@ def test_window_api_multi_device_rename_and_updates(tmp_path: Path) -> None:
     assert calls == [
         ("rename_device", "d1", "Work Pixel"),
         ("launch", "PocketDesk-0.1.4-Setup.exe", True),
+        ("quit",),
     ]
+
+
+def test_window_api_portable_update_does_not_quit(tmp_path: Path) -> None:
+    from pocketdesk.updater import UpdateCheckResult
+
+    calls: list[tuple[object, ...]] = []
+    pending = UpdateCheckResult(
+        status="update_available",
+        current_version="0.1.4",
+        latest_version="0.1.5",
+        asset_name="PocketDesk.exe",
+        asset_url="https://github.com/Abhishek-karma/PocketDesk/releases/download/v0.1.5/PocketDesk.exe",
+        checksum_url="https://github.com/Abhishek-karma/PocketDesk/releases/download/v0.1.5/SHA256SUMS.txt",
+        message="Update available",
+    )
+    fake_file = tmp_path / "PocketDesk.exe"
+    fake_file.write_bytes(b"ok")
+    api = WindowApi(
+        lambda: _snapshot(),
+        _actions(calls),
+        update_checker=lambda _cur: pending,
+        update_downloader=lambda _info: fake_file,
+        update_launcher=lambda path, is_installer=False: (
+            calls.append(("open", path.name, is_installer)) or "opened_folder"
+        ),
+        quit_scheduler=lambda fn: fn(),
+    )
+    assert api.check_for_updates()["status"] == "update_available"
+    assert api.download_update()["status"] == "ready"
+    assert api.install_update()["status"] == "opened_folder"
+    assert calls == [("open", "PocketDesk.exe", False)]

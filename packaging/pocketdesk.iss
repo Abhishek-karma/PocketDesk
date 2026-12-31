@@ -61,3 +61,47 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 [UninstallRun]
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""{#FirewallRuleName}"""; Flags: runhidden; RunOnceId: "RemovePocketDeskFirewallRule"
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""sc.exe stop PocketDeskHelper 2>$null | Out-Null; $d=(Get-Date).AddSeconds(10); while((Get-Date)-lt $d){{$s=(sc.exe query PocketDeskHelper 2>$null)-join ''; if(-not $s -or $s -match 'STOPPED'){{break}}; Start-Sleep -Milliseconds 300}}; sc.exe delete PocketDeskHelper 2>$null | Out-Null; $p=Join-Path $env:ProgramData 'PocketDesk-Helper'; if(Test-Path $p){{$i=Get-Item -LiteralPath $p -Force; if(-not ($i.Attributes -band [IO.FileAttributes]::ReparsePoint)){{Remove-Item -LiteralPath $p -Recurse -Force}}}}"""; Flags: runhidden; RunOnceId: "RemovePocketDeskHelper"
+
+[Code]
+function IsPocketDeskRunning: Boolean;
+begin
+  Result := CheckForMutexes('Local\PocketDeskServer');
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  TaskkillPath: String;
+  ResultCode: Integer;
+  Attempts: Integer;
+  WasRunning: Boolean;
+begin
+  Result := '';
+  TaskkillPath := ExpandConstant('{sys}\taskkill.exe');
+  WasRunning := IsPocketDeskRunning;
+  { Older builds hide to tray on WM_CLOSE instead of exiting, and PyInstaller
+    one-file holds a parent + child lock on PocketDesk.exe. Stop it before
+    Inno Setup replaces files so upgrades never hit Access denied (code 5). }
+  Exec(TaskkillPath, '/IM {#MyAppExeName} /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  if WasRunning or (ResultCode = 0) then
+  begin
+    Log('PocketDesk is running; waiting for exit before upgrade.');
+    Attempts := 0;
+    while IsPocketDeskRunning and (Attempts < 8) do
+    begin
+      Sleep(250);
+      Attempts := Attempts + 1;
+    end;
+    if IsPocketDeskRunning or (ResultCode = 0) then
+    begin
+      Log('PocketDesk did not exit on WM_CLOSE; force-stopping process.');
+      Exec(TaskkillPath, '/IM {#MyAppExeName} /T /F', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+      Attempts := 0;
+      while IsPocketDeskRunning and (Attempts < 16) do
+      begin
+        Sleep(250);
+        Attempts := Attempts + 1;
+      end;
+    end;
+    Sleep(500);
+  end;
+end;

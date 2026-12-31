@@ -14,7 +14,10 @@ const Set<String> _allowedHosts = {
   'api.github.com',
   'github.com',
   'objects.githubusercontent.com',
+  'release-assets.githubusercontent.com',
 };
+const Set<int> _redirectStatuses = {301, 302, 303, 307, 308};
+const int _maxRedirects = 5;
 const int _maxApiBytes = 1024 * 1024;
 final RegExp _semverPattern = RegExp(r'^v?(\d+)\.(\d+)\.(\d+)$');
 
@@ -144,18 +147,58 @@ class AppUpdater {
   }) async {
     final client = HttpClient()..connectionTimeout = timeout;
     try {
-      final request = await client
-          .getUrl(Uri.parse(_latestReleaseApi))
-          .timeout(timeout);
-      request.followRedirects = false;
-      request.headers.set(HttpHeaders.acceptHeader, 'application/vnd.github+json');
-      request.headers.set(HttpHeaders.userAgentHeader, 'PocketDesk/$currentVersion');
-      final response = await request.close().timeout(timeout);
+      var uri = Uri.parse(_latestReleaseApi);
+      HttpClientResponse? response;
+      for (var redirects = 0; redirects <= _maxRedirects; redirects++) {
+        if (!isTrustedHttpsUrl(uri.toString())) {
+          return UpdateInfo(
+            status: UpdateStatus.error,
+            currentVersion: currentVersion,
+            message: 'Blocked untrusted update URL host: ${uri.host}.',
+          );
+        }
+        final request = await client.getUrl(uri).timeout(timeout);
+        request.followRedirects = false;
+        request.headers.set(
+          HttpHeaders.acceptHeader,
+          'application/vnd.github+json',
+        );
+        request.headers.set(
+          HttpHeaders.userAgentHeader,
+          'PocketDesk/$currentVersion',
+        );
+        final current = await request.close().timeout(timeout);
+        if (_redirectStatuses.contains(current.statusCode)) {
+          final location = current.headers.value(HttpHeaders.locationHeader);
+          await current.drain<void>().timeout(timeout);
+          if (location == null ||
+              location.isEmpty ||
+              redirects == _maxRedirects) {
+            return UpdateInfo(
+              status: UpdateStatus.error,
+              currentVersion: currentVersion,
+              message: 'Too many redirects while checking GitHub Releases.',
+            );
+          }
+          uri = uri.resolve(location);
+          continue;
+        }
+        response = current;
+        break;
+      }
+      if (response == null) {
+        return UpdateInfo(
+          status: UpdateStatus.error,
+          currentVersion: currentVersion,
+          message: 'Too many redirects while checking GitHub Releases.',
+        );
+      }
       if (response.statusCode != 200) {
         return UpdateInfo(
           status: UpdateStatus.error,
           currentVersion: currentVersion,
-          message: 'Could not check GitHub Releases (HTTP ${response.statusCode}).',
+          message:
+              'Could not check GitHub Releases (HTTP ${response.statusCode}).',
         );
       }
       final builder = BytesBuilder(copy: false);

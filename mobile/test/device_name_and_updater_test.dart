@@ -28,11 +28,21 @@ void main() {
       isTrue,
     );
     expect(
+      AppUpdater.isTrustedHttpsUrl(
+        'https://release-assets.githubusercontent.com/github-production-release-asset/1/2',
+      ),
+      isTrue,
+    );
+    expect(
       AppUpdater.isTrustedHttpsUrl('http://github.com/Abhishek-karma/PocketDesk'),
       isFalse,
     );
     expect(
       AppUpdater.isTrustedHttpsUrl('https://evil.example.com/app.apk'),
+      isFalse,
+    );
+    expect(
+      AppUpdater.isTrustedHttpsUrl('https://evil.githubusercontent.com/app.apk'),
       isFalse,
     );
   });

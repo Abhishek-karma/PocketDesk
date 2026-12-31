@@ -33,7 +33,12 @@ GITHUB_REPO = "Abhishek-karma/PocketDesk"
 LATEST_RELEASE_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASES_PAGE_URL = f"https://github.com/{GITHUB_REPO}/releases"
 ALLOWED_HOSTS = frozenset(
-    {"api.github.com", "github.com", "objects.githubusercontent.com"}
+    {
+        "api.github.com",
+        "github.com",
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com",
+    }
 )
 MAX_API_BYTES = 1 * 1024 * 1024
 MAX_CHECKSUM_BYTES = 256 * 1024
