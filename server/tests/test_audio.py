@@ -499,3 +499,45 @@ def test_audio_frame_codec_validates_header_and_size() -> None:
         encode_audio_frame(1, b"x" * 5000)
     with pytest.raises(ValueError):
         encode_audio_frame(-1, b"x")
+
+
+def test_prepare_opus_search_path_adds_meipass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+    import sys
+
+    from pocketdesk.audio.factory import _prepare_opus_search_path
+
+    fake_meipass = tmp_path / "meipass"
+    fake_meipass.mkdir()
+    monkeypatch.setattr(sys, "_MEIPASS", str(fake_meipass), raising=False)
+    monkeypatch.setenv("PATH", r"C:\Windows\System32")
+    _prepare_opus_search_path()
+    parts = os.environ["PATH"].split(os.pathsep)
+    assert str(fake_meipass) in parts
+    assert parts[0] == str(fake_meipass)
+
+
+def test_build_audio_backend_logs_warning_when_opus_missing(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import builtins
+    import logging
+    import sys
+
+    from pocketdesk.audio.factory import build_audio_backend
+
+    real_import = builtins.__import__
+
+    def fake_import(name: str, *args: object, **kwargs: object) -> object:
+        if name == "opuslib":
+            raise RuntimeError("Could not find Opus library.")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(builtins, "__import__", fake_import)
+    with caplog.at_level(logging.WARNING, logger="pocketdesk.audio"):
+        assert build_audio_backend() is None
+    assert "audio streaming unavailable" in caplog.text
+    assert "Opus" in caplog.text

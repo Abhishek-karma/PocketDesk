@@ -60,6 +60,13 @@ jobs:
           pip install -e ".[dev,packaging]"
       - name: Install Inno Setup 6
         run: choco install innosetup --no-progress -y
+      - name: Build bundled opus.dll (x64 static CRT)
+        run: powershell -ExecutionPolicy Bypass -File packaging/build_opus.ps1
+      - name: Verify opus.dll loads with opuslib
+        shell: pwsh
+        run: |
+          $env:PATH = "$(Resolve-Path packaging/native);$env:PATH"
+          python -c "import opuslib; e = opuslib.Encoder(48000, 2, opuslib.APPLICATION_AUDIO); print('opus encoder OK')"
       - name: Build EXE and installer
         run: powershell -ExecutionPolicy Bypass -File packaging/build_windows.ps1 -SkipTests
       - name: Verify Windows artifacts

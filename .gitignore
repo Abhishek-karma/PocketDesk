@@ -9,5 +9,6 @@ config.toml
 *.log
 /build/
 /dist/
+/packaging/native/
 .idea/
 .vscode/

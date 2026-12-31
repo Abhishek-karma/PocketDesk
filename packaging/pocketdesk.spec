@@ -15,6 +15,11 @@ datas = [
     *webview_datas,
 ]
 
+opus_dll = project / "packaging" / "native" / "opus.dll"
+binaries = list(webview_binaries)
+if opus_dll.is_file():
+    binaries.append((str(opus_dll), "."))
+
 hiddenimports = [
     # Platform backends selected at runtime by pynput/pystray/mss/pywebview.
     "pynput.keyboard._win32",
@@ -31,17 +36,31 @@ hiddenimports = [
     "soundcard.mediafoundation",
     "opuslib",
     "opuslib.api",
-    # Local named-pipe client for optional PocketDeskHelper service.
+    # Local named-pipe client and in-EXE PocketDeskHelper service/worker modes.
+    "pocketdesk.helper_service",
+    "pocketdesk.helper_worker",
+    "pocketdesk.helper_capture",
+    "pocketdesk.helper_input",
+    "pocketdesk.helper_pipe",
+    "pocketdesk.helper_protocol",
+    "pocketdesk.agent_launch",
+    "pocketdesk.secure_dir",
     "pywintypes",
+    "servicemanager",
+    "win32event",
     "win32file",
     "win32pipe",
+    "win32security",
+    "win32service",
+    "win32serviceutil",
+    "win32timezone",
     *webview_hiddenimports,
 ]
 
 a = Analysis(
     [str(project / "server" / "src" / "pocketdesk" / "__main__.py")],
     pathex=[str(project / "server" / "src")],
-    binaries=webview_binaries,
+    binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],

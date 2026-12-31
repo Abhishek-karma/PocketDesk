@@ -217,6 +217,17 @@ def _run_with_windows_gui(settings: Settings) -> None:
 
 
 def main() -> None:
+    if len(sys.argv) >= 2:
+        flag = sys.argv[1]
+        if flag == "--helper-service":
+            from pocketdesk.helper_service import run_service_dispatcher
+
+            run_service_dispatcher()
+            return
+        if flag == "--helper-worker":
+            from pocketdesk.helper_worker import main as worker_main
+
+            raise SystemExit(worker_main())
     if _already_running():
         raise SystemExit(0)
     _enable_dpi_awareness()

@@ -35,6 +35,8 @@ def default_log_dir() -> Path:
 
 def build_helper_worker_command() -> list[str]:
     """Return the command that launches the console-session helper worker."""
+    if getattr(sys, "frozen", False):
+        return [sys.executable, "--helper-worker"]
     return [_python_executable(), "-m", "pocketdesk.helper_worker"]
 
 
@@ -124,6 +126,18 @@ if _HAS_PYWIN32:  # pragma: no cover - Windows-only
                     LOGGER.debug("could not close stop event", exc_info=True)
                 LOGGER.info("helper service stopped")
                 loop.close()
+
+
+def run_service_dispatcher() -> None:
+    """Host ``PocketDeskHelperService`` when launched by Windows SCM."""
+    if not _HAS_PYWIN32:
+        print("pywin32 is required for Windows service mode", file=sys.stderr)
+        raise SystemExit(1)
+    import servicemanager  # type: ignore[import-untyped]
+
+    servicemanager.Initialize()
+    servicemanager.PrepareToHostSingle(PocketDeskHelperService)
+    servicemanager.StartServiceCtrlDispatcher()
 
 
 def main() -> None:

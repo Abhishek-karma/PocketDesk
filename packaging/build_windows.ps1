@@ -56,6 +56,15 @@ try {
     Pop-Location
 }
 
+$opusDll = Join-Path $Root "packaging\native\opus.dll"
+if (-not (Test-Path $opusDll)) {
+    if (Get-Command cmake -ErrorAction SilentlyContinue) {
+        & (Join-Path $Root "packaging\build_opus.ps1")
+    } else {
+        Write-Warning "packaging\native\opus.dll not found and cmake unavailable; building without bundled system audio."
+    }
+}
+
 $icon = Join-Path $Root "packaging\pocketdesk.ico"
 if (-not (Test-Path $icon)) {
     Invoke-Native -FilePath $Python -Arguments @((Join-Path $Root "packaging\make_icon.py"))

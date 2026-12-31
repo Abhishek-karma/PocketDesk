@@ -26,6 +26,10 @@ def test_installer_has_private_firewall_rule_and_startup() -> None:
     assert "PrepareToInstall" in script
     assert "CheckForMutexes('Local\\PocketDeskServer')" in script
     assert "taskkill.exe" in script
+    # Installer registers and manages the in-EXE PocketDeskHelper service.
+    assert "securehelper" in script
+    assert "--helper-service" in script
+    assert "InstallAndStartHelper" in script
 
 
 def test_pyinstaller_spec_is_windowed_without_web_client() -> None:
@@ -38,3 +42,15 @@ def test_pyinstaller_spec_is_windowed_without_web_client() -> None:
     assert '"pystray._win32"' in spec
     assert '"pynput.keyboard._win32"' in spec
     assert '"webview.platforms.edgechromium"' in spec
+    assert "opus.dll" in spec
+    assert '"pocketdesk.helper_service"' in spec
+    assert '"pocketdesk.helper_worker"' in spec
+    assert '"servicemanager"' in spec
+    assert '"win32serviceutil"' in spec
+
+
+def test_build_opus_script_pins_sha256() -> None:
+    script = (PACKAGING / "build_opus.ps1").read_text(encoding="utf-8")
+    assert "xiph/opus/releases/download" in script
+    assert "65c1d2f78b9f2fb20082c38cbe47c951ad5839345876e46941612ee87f9a7ce1" in script
+    assert "MultiThreaded" in script

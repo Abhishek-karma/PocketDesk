@@ -81,3 +81,48 @@ def test_startup_error_is_visible(monkeypatch: pytest.MonkeyPatch) -> None:
     assert errors
     assert "port already in use" in errors[0]
     assert "tray icon" in errors[0]
+
+
+def test_helper_flags_dispatch_before_single_instance_guard(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+    monkeypatch.setattr(
+        "pocketdesk.__main__._already_running",
+        lambda: (_ for _ in ()).throw(AssertionError("mutex should not run")),
+    )
+    monkeypatch.setattr(
+        "pocketdesk.helper_service.run_service_dispatcher",
+        lambda: calls.append("service"),
+    )
+    monkeypatch.setattr(
+        "pocketdesk.helper_worker.main",
+        lambda: calls.append("worker") or 0,
+    )
+    monkeypatch.setattr(sys, "argv", ["PocketDesk.exe", "--helper-service"])
+    main()
+    assert calls == ["service"]
+
+    monkeypatch.setattr(sys, "argv", ["PocketDesk.exe", "--helper-worker"])
+    with pytest.raises(SystemExit) as exc:
+        main()
+    assert exc.value.code == 0
+    assert calls == ["service", "worker"]
+
+
+def test_helper_worker_command_uses_frozen_exe(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pocketdesk.helper_service import build_helper_worker_command
+
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(
+        sys, "executable", r"C:\Program Files\PocketDesk\PocketDesk.exe"
+    )
+    assert build_helper_worker_command() == [
+        r"C:\Program Files\PocketDesk\PocketDesk.exe",
+        "--helper-worker",
+    ]
+    monkeypatch.setattr(sys, "frozen", False, raising=False)
+    cmd = build_helper_worker_command()
+    assert cmd[1:] == ["-m", "pocketdesk.helper_worker"]
