@@ -22,7 +22,7 @@ dependencies = [
     "qrcode[pil]==8.2",
     "soundcard==0.4.6; sys_platform == 'win32'",
     "opuslib==3.0.1; sys_platform == 'win32'",
-    "numpy==2.6.0; sys_platform == 'win32'",
+    "numpy==2.4.6; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]
